@@ -1,4 +1,4 @@
-﻿function Write-ExcelReport([string]$Path, [object[]]$Rows, [object[]]$Timestamps, [object[]]$Environments, [object[]]$Inputs) {
+﻿function Write-ExcelReport([string]$Path, [object[]]$Rows, [object[]]$Timestamps, [object[]]$Environments, [object[]]$Inputs, [object[]]$Details) {
     # The first-available-source expression stays within Excel's nested IF limit.
     if (-not $Environments.Count -or $Environments.Count -gt 60) { throw 'Excel reports support 1 to 60 environment columns.' }
     function Get-ColumnLetter([int]$Index) {
@@ -17,7 +17,7 @@
         try { $doc=New-Object Xml.XmlDocument; $doc.PreserveWhitespace=$true; $doc.LoadXml($reader.ReadToEnd()); return ,$doc } finally { $reader.Dispose() }
     }
     function Save-ZipXml([string]$Name,$Document) {
-        $zip.GetEntry($Name).Delete()
+        if($zip.GetEntry($Name)){$zip.GetEntry($Name).Delete()}
         $entry=$zip.CreateEntry($Name,[IO.Compression.CompressionLevel]::Optimal)
         $stream=$entry.Open()
         try { $settings=New-Object Xml.XmlWriterSettings; $settings.Encoding=New-Object Text.UTF8Encoding $false; $writer=[Xml.XmlWriter]::Create($stream,$settings); try { $Document.Save($writer) } finally { $writer.Dispose() } } finally { $stream.Dispose() }
@@ -136,6 +136,58 @@
         if(-not $inputFilter){$inputFilter=$doc.CreateElement('autoFilter',$doc.DocumentElement.NamespaceURI);[void]$doc.DocumentElement.InsertAfter($inputFilter,$doc.SelectSingleNode("//*[local-name()='sheetData']"))}
         $inputFilter.SetAttribute('ref',('A1:I'+$inputLast))
         Save-ZipXml 'xl/worksheets/sheet3.xml' $doc
+        $doc=Read-ZipXml 'xl/worksheets/sheet4.xml'
+        $detailHeaders=@('種別','資材名','比較基準','比較先','行・判定','基準の内容','比較先の内容','基準ファイル','比較先ファイル')
+        $detailColumns=@('A','B','C','D','E','F','G','H','I')
+        $detailProperties=@('Category','Name','Basis','Target','Position','Left','Right','LeftFile','RightFile')
+        $detailWidths=@(14,32,16,16,36,58,58,22,22)
+        $xml=New-Object Text.StringBuilder
+        [void]$xml.Append('<row r="1" ht="28" customHeight="1">')
+        for($c=0;$c -lt 9;$c++){[void]$xml.Append((Text-Cell ($detailColumns[$c]+'1') (Get-Style $doc ($detailColumns[$c]+'1')) $detailHeaders[$c]))}
+        [void]$xml.Append('</row>');$detailIndex=2
+        $links=New-Object 'Collections.Generic.List[object]'
+        if(-not $Details.Count){$Details=@([pscustomobject]@{Category='';Name='差分はありません';Basis='';Target='';Position='';Left='';Right='';LeftFile='';RightFile=''})}
+        foreach($detail in $Details){
+            $height=28;$values=@()
+            for($c=0;$c -lt 9;$c++){
+                $value=[string]$detail.($detailProperties[$c])
+                if($c -ge 7){
+                    if($value){$links.Add([pscustomobject]@{Cell=($detailColumns[$c]+$detailIndex);Target=$value});$value='ファイルを開く'}elseif($detail.Category){$value='（なし）'}
+                }
+                $values+=$value;$lineCount=0
+                foreach($line in $value.Split("`n")){
+                    $weighted=0;foreach($ch in $line.ToCharArray()){$weighted+=$(if([int]$ch -gt 255){2}else{1})}
+                    $lineCount+=[Math]::Max(1,[Math]::Ceiling($weighted/[Math]::Max(8,$detailWidths[$c]-2)))
+                }
+                $height=[Math]::Min(409,[Math]::Max($height,14*$lineCount+4))
+            }
+            [void]$xml.Append('<row r="'+$detailIndex+'" ht="'+$height+'" customHeight="1">')
+            for($c=0;$c -lt 9;$c++){[void]$xml.Append((Text-Cell ($detailColumns[$c]+$detailIndex) (Get-Style $doc ($detailColumns[$c]+'2')) $values[$c]))}
+            [void]$xml.Append('</row>');$detailIndex++
+        }
+        $detailLast=$detailIndex-1
+        Set-SheetRows $doc $xml.ToString() ('A1:I'+$detailLast)
+        $detailFilter=$doc.SelectSingleNode("//*[local-name()='autoFilter']")
+        if(-not $detailFilter){$detailFilter=$doc.CreateElement('autoFilter',$doc.DocumentElement.NamespaceURI);[void]$doc.DocumentElement.InsertAfter($detailFilter,$doc.SelectSingleNode("//*[local-name()='sheetData']"))}
+        $detailFilter.SetAttribute('ref',('A1:I'+$detailLast))
+        foreach($oldLink in @($doc.SelectNodes("//*[local-name()='hyperlinks']"))){[void]$oldLink.ParentNode.RemoveChild($oldLink)}
+        $relationships=New-Object Xml.XmlDocument
+        $relationships.LoadXml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+        if($links.Count){
+            $hyperlinks=$doc.CreateElement('hyperlinks',$doc.DocumentElement.NamespaceURI);$linkIndex=1
+            foreach($link in $links){
+                $id='rDiff'+$linkIndex;$linkIndex++
+                $node=$doc.CreateElement('hyperlink',$doc.DocumentElement.NamespaceURI);$node.SetAttribute('ref',$link.Cell)
+                $attribute=$doc.CreateAttribute('r','id','http://schemas.openxmlformats.org/officeDocument/2006/relationships');$attribute.Value=$id;[void]$node.Attributes.Append($attribute);[void]$hyperlinks.AppendChild($node)
+                $relationship=$relationships.CreateElement('Relationship',$relationships.DocumentElement.NamespaceURI)
+                $relationship.SetAttribute('Id',$id);$relationship.SetAttribute('Type','http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink')
+                $relationship.SetAttribute('Target',(@($link.Target.Split('/')|ForEach-Object{[Uri]::EscapeDataString($_)}) -join '/'));$relationship.SetAttribute('TargetMode','External');[void]$relationships.DocumentElement.AppendChild($relationship)
+            }
+            $following=$doc.DocumentElement.SelectSingleNode("*[local-name()='printOptions' or local-name()='pageMargins' or local-name()='pageSetup' or local-name()='headerFooter' or local-name()='rowBreaks' or local-name()='colBreaks' or local-name()='drawing' or local-name()='extLst']")
+            if($following){[void]$doc.DocumentElement.InsertBefore($hyperlinks,$following)}else{[void]$doc.DocumentElement.AppendChild($hyperlinks)}
+        }
+        Save-ZipXml 'xl/worksheets/sheet4.xml' $doc
+        Save-ZipXml 'xl/worksheets/_rels/sheet4.xml.rels' $relationships
         if ($zip.GetEntry('xl/sharedStrings.xml')) {
             $empty=New-Object Xml.XmlDocument
             $empty.LoadXml('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"/>')
@@ -146,6 +198,7 @@
             if ($defined.GetAttribute('localSheetId') -eq '0') { $defined.InnerText="'比較結果'!" + '$A$1:$'+$lastColumn+'$' + $last }
             if ($defined.GetAttribute('localSheetId') -eq '1') { $defined.InnerText="'タイムスタンプ'!" + '$A$1:$B$' + $timestampLast }
             if ($defined.GetAttribute('localSheetId') -eq '2') { $defined.InnerText="'インプット情報'!" + '$A$1:$I$' + $inputLast }
+            if ($defined.GetAttribute('localSheetId') -eq '3') { $defined.InnerText="'差分詳細'!" + '$A$1:$I$' + $detailLast }
         }
         Save-ZipXml 'xl/workbook.xml' $book
     } finally { $zip.Dispose() }

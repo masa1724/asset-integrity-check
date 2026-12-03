@@ -46,6 +46,7 @@ INSERT INTO @snapshot
 SELECT 'D', N'schema:' + QUOTENAME(s.name), (SELECT s.name AS name FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
 FROM sys.schemas s JOIN @schemas x ON x.name=s.name;
 
+-- Foreign keys belong to the table definition, so their changes affect its DDL hash.
 INSERT INTO @snapshot
 SELECT 'D', N'table:' + QUOTENAME(s.name)+N'.'+QUOTENAME(t.name), j.definition
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
@@ -97,6 +98,7 @@ CROSS APPLY (SELECT (
     FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES
 ) AS definition) j;
 
+-- Each sequence is a separate DDL asset; runtime current values are excluded.
 INSERT INTO @snapshot
 SELECT 'D', N'sequence:' + QUOTENAME(s.name)+N'.'+QUOTENAME(q.name), j.definition
 FROM sys.sequences q JOIN sys.schemas s ON s.schema_id=q.schema_id

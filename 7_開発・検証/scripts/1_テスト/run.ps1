@@ -38,8 +38,11 @@ $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
 $local.FileSets=@(@{Id='app';SourcePath=(Join-Path $repo 'deploy/linux')});$local.S3Sets=@(@{Id='assets';SourcePath=(Join-Path $repo 'deploy/s3');Markers=@('empty/')})
 Write-TestConfig $local
-foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.ExpectedHost='test-rhel'};Write-TestConfig $cfg}
-$global:testDdl=@(New-DbRecord D 'table:[dbo].[CodeMaster]' ('{"columns":[{"name":"Code","definition":"'+('x'*12000)+'"}]}'))
+foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.ExpectedHost='test-linux'};Write-TestConfig $cfg}
+$tableAssetName='table:[dbo].[CodeMaster]';$sequenceAssetName='sequence:[dbo].[CodeSequence]'
+$tableDefinition='{"columns":[{"name":"Code","definition":"'+('x'*12000)+'"}],"foreign_keys":[{"name":"FK_CodeMaster_Parent","referenced_schema":"dbo","referenced_table":"ParentMaster","delete_referential_action_desc":"NO_ACTION","update_referential_action_desc":"NO_ACTION","is_disabled":false,"is_not_trusted":false,"is_not_for_replication":false,"columns":[{"parent_column":"Code","referenced_column":"Code"}]}]}'
+$sequenceDefinition='{"type_schema":"sys","type_name":"bigint","precision":19,"scale":0,"start_value":"1","increment_value":"1","minimum_value":"1","maximum_value":"9223372036854775807","is_cycling":false,"is_cached":true,"cache_size":50}'
+$global:testDdl=@(New-DbRecord D $tableAssetName $tableDefinition)+@(New-DbRecord D $sequenceAssetName $sequenceDefinition)
 $global:testDdl+=@(New-InfoRecords 'table-dates:[dbo].[CodeMaster]' @{Type='DbTable';Table='[dbo].[CodeMaster]';CreatedDate='2026-12-01T10:00:00';ModifiedDate='2026-12-02T11:00:00';TimeBasis='SQL Server local time'})
 $global:testData=@(New-DataFixture);$global:testCalls=@();$global:testDb=@{Table=$true;Rows=99;Rebuilds=0};$global:testFail=$false
 function global:sqlcmd {
@@ -120,13 +123,20 @@ function Test-Compare([int]$Expected,[string[]]$Files=$results,[switch]$NoLocal)
     if($rc -ne $Expected){throw "Compare expected $Expected, got $rc. See $testRoot/last-compare.log"}
 }
 Test-Compare 0
+$firstReportHash=Get-Sha $report
+$reportLock=[IO.FileStream]::new((Join-Path $reportDir '.comparison.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)
+try{Test-Compare 2}finally{$reportLock.Dispose()}
+if((Get-Sha $report) -cne $firstReportHash){throw 'A concurrent comparison replaced the published report.'}
+if(Test-Path -LiteralPath (Join-Path $reportDir '.comparison.lock')){throw 'The comparison lock was not cleaned up.'}
 $cicdSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
 if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D1']").InnerText -cne 'CICDのハッシュ' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D2']").InnerText -cne '（点検対象外）'){throw 'CICD report header or excluded FILE scope is wrong.'}
 $categories=@(Get-ReportRows $report|Where-Object{$_.Index -gt 1}|Select-Object -ExpandProperty A -Unique)
 foreach($category in @('FILE','S3','DB(DDL)','DB(DML)')){if($category -cnotin $categories){throw 'A report category does not use the canonical physical name.'}}
 if(@($categories|Where-Object{$_ -cnotin @('FILE','S3','DB(DDL)','DB(DML)')}).Count){throw 'An unexpected category was written to the report.'}
 $book=Read-XlsxXml $report 'xl/workbook.xml'
-if((@($book.SelectNodes("//*[local-name()='sheet']")|ForEach-Object{$_.GetAttribute('name')}) -join ',') -cne '比較結果,タイムスタンプ,インプット情報'){throw 'The three report sheets are wrong.'}
+if((@($book.SelectNodes("//*[local-name()='sheet']")|ForEach-Object{$_.GetAttribute('name')}) -join ',') -cne '比較結果,タイムスタンプ,インプット情報,差分詳細'){throw 'The four report sheets are wrong.'}
+$equalDetails=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
+if(-not $equalDetails.DocumentElement.InnerText.Contains('差分はありません')){throw 'Equal assets were included in the detail sheet.'}
 $inputSheet=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
 $stampSheet=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
 $actualTime=[DateTime]::FromOADate([double]$stampSheet.SelectSingleNode("//*[local-name()='c' and @r='B2']").InnerText)
@@ -144,6 +154,27 @@ $zip=[IO.Compression.ZipFile]::OpenRead($report)
 try{foreach($entry in $zip.Entries){if(-not $entry.FullName.EndsWith('.xml')){continue};$reader=New-Object IO.StreamReader ($entry.Open());try{$text=$reader.ReadToEnd();foreach($secret in @('local-secret','ci-secret','UNCOMMITTED_SOURCE','ORIGINAL_VALUE')){if($text.Contains($secret)){throw 'Credentials or body content leaked into the workbook.'}}}finally{$reader.Dispose()}}}finally{$zip.Dispose()}
 Test-Compare 0 -Files @($results[1],$results[2]) -NoLocal
 Test-Compare 2 -Files @($results[1]) -NoLocal
+# Foreign key changes affect the owning table; sequences have their own DDL rows.
+foreach($change in @(
+    @{Name=$tableAssetName;Body=$tableDefinition.Replace('"delete_referential_action_desc":"NO_ACTION"','"delete_referential_action_desc":"CASCADE"')},
+    @{Name=$sequenceAssetName;Body=$sequenceDefinition.Replace('"increment_value":"1"','"increment_value":"2"')}
+)){
+    $changed=Replace-FileRecord $referenceRecords D $change.Name ([Text.Encoding]::Unicode.GetBytes($change.Body))
+    [void](Save-Result IT2 $changed);Test-Compare 1
+    $ddlRow=@(Get-ReportRows $report|Where-Object{$_.A -ceq 'DB(DDL)' -and $_.B -ceq $change.Name})
+    if($ddlRow.Count -ne 1 -or $ddlRow[0].C -cne $ddlRow[0].E -or $ddlRow[0].C -ceq $ddlRow[0].F -or $ddlRow[0].F -cnotmatch '^[0-9A-F]{64}$'){throw 'A foreign key or sequence definition change was not reported in its DDL row.'}
+    $detailSheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
+    if(-not $detailSheet.DocumentElement.InnerText.Contains($change.Name) -or $detailSheet.DocumentElement.InnerText.Contains('差分はありません')){throw 'DDL differences were missing from the detail sheet.'}
+    $expected=if($change.Name -ceq $tableAssetName){'CASCADE'}else{'"increment_value": "2"'}
+    if(-not $detailSheet.DocumentElement.InnerText.Contains($expected)){throw 'The changed DDL field was not shown in the detail sheet.'}
+}
+$sequenceKey=Get-HexKey $sequenceAssetName
+$withoutSequence=@($referenceRecords|Where-Object{-not $_.StartsWith('D|'+$sequenceKey+'|') -and -not $_.StartsWith('B|D|'+$sequenceKey+'|')})
+[void](Save-Result IT2 $withoutSequence);Test-Compare 1
+$sequenceRow=@(Get-ReportRows $report|Where-Object{$_.A -ceq 'DB(DDL)' -and $_.B -ceq $sequenceAssetName})
+if($sequenceRow.Count -ne 1 -or $sequenceRow[0].F -cne '（なし）'){throw 'A missing sequence was not reported as a DDL difference.'}
+[void](Save-Result IT2 $referenceRecords)
+Write-Host 'PASS: foreign key definition changes, sequence definition changes and missing sequence detection'
 $changed=Replace-FileRecord $referenceRecords F 'app/app.conf' ([Text.Encoding]::UTF8.GetBytes('DIFFERENT'))
 [void](Save-Result IT2 $changed);Test-Compare 1 -Files @($results[1],$results[2]) -NoLocal
 $withoutMarker=@($referenceRecords|Where-Object{-not $_.StartsWith('Z|')})
@@ -151,33 +182,23 @@ $withoutMarker=@($referenceRecords|Where-Object{-not $_.StartsWith('Z|')})
 if(-not @(Get-ReportRows $report|Where-Object{$_.B.EndsWith('（0byteマーカー）') -and $_.F -eq '（なし）'}).Count){throw 'Missing S3 marker was not detected.'}
 [void](Save-Result IT2 ($referenceRecords|Where-Object{-not $_.StartsWith('B|D|')}));Test-Compare 2
 [void](Save-Result IT2 $referenceRecords)
-Write-Host 'PASS: three sheets, captured DB/Git input metadata, no secret/body leakage, available-only comparison, differences, missing marker and corrupt body rejection'
-# Reusable folder export contains a single environment and can execute without the master.
-$portable=Join-Path $testRoot 'CICD-collector'
-& (Join-Path $root '7_開発・検証/scripts/2_開発ツール/Export-Collector.ps1') -Environment CICD -ConfigDirectory $configs -DestinationDirectory $portable
-if($LASTEXITCODE){throw 'Collector folder export failed.'}
-if(@(Get-ChildItem (Join-Path $portable '1_設定') -File).Count -ne 1 -or ([IO.File]::ReadAllText((Join-Path $portable '1_設定/CICD.psd1'))).Contains('local-secret')){throw 'Unrelated config was exported.'}
-$portableText=[IO.File]::ReadAllText((Join-Path $portable '1_設定/CICD.psd1'))
-foreach($expected in @('Common_Name','Collect_Plan','Compare_DisplayName','# ===== 4_環境情報の収集')){if(-not $portableText.Contains($expected)){throw 'Collector config is missing a prefix or section heading.'}}
-& (Join-Path $portable '4_環境情報の収集/scripts/Collect.ps1')
-if($LASTEXITCODE -ne 0 -or -not @(Get-ChildItem (Join-Path $portable '4_環境情報の収集/outputs/CICD') -Filter '*.zip').Count){throw 'Standalone collector failed.'}
-if((@(Get-ChildItem -LiteralPath $portable -Directory|Sort-Object Name|Select-Object -ExpandProperty Name) -join ',') -cne '1_設定,4_環境情報の収集,6_共通処理'){throw 'Collector export changed the source hierarchy.'}
-Write-Host 'PASS: reusable environment folder, only target config, config-driven collection and one-file return'
-# The same three source folders can also be copied directly, without an export step.
+Write-Host 'PASS: four sheets, captured DB/Git input metadata, available-only comparison, differences, missing marker and corrupt body rejection'
+# Collect using a direct copy of the config, collection and shared folders.
 $carried=Join-Path $testRoot 'copied-collector'
 $carriedConfigs=Join-Path $carried '1_設定';New-Item -ItemType Directory -Path $carriedConfigs -Force|Out-Null
-foreach($name in @('LOCAL','CICD','IT1')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $carriedConfigs}
+foreach($name in @('LOCAL','CICD')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $carriedConfigs}
 foreach($name in @('4_環境情報の収集','6_共通処理')){
     $destination=Join-Path $carried $name;New-Item -ItemType Directory -Path $destination|Out-Null
     Get-ChildItem -LiteralPath (Join-Path $root $name)|Where-Object{$_.Name -ne 'outputs'}|Copy-Item -Destination $destination -Recurse
 }
 $launchers=@(Get-ChildItem -LiteralPath (Join-Path $carried '4_環境情報の収集') -File -Filter '*.cmd')
 if($launchers.Count -ne 1 -or $launchers[0].Name -cne '実行.cmd' -or -not ([IO.File]::ReadAllText($launchers[0].FullName)).Contains('%~dp0scripts\Collect.ps1')){throw 'Collection does not have one config-driven command launcher.'}
-& (Join-Path $carried '4_環境情報の収集/scripts/Collect.ps1') -Environment CICD
+& (Join-Path $carried '4_環境情報の収集/scripts/Collect.ps1')
 if($LASTEXITCODE -ne 0 -or -not @(Get-ChildItem (Join-Path $carried '4_環境情報の収集/outputs/CICD') -Filter '*.zip').Count){throw 'The unchanged three-folder copy did not collect successfully.'}
 if(@(Get-ChildItem -LiteralPath $carried -Directory).Count -ne 3){throw 'Collection created unrelated function folders.'}
 Write-Host 'PASS: copying only config, collection and shared folders unchanged; local outputs and scripts launchers'
 if(Test-Path -LiteralPath $Bash){
+    Copy-Item -LiteralPath (Join-Path $configs 'IT1.psd1') -Destination $carriedConfigs
     . (Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1')
     . (Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1')
     $context=Get-CollectionContext IT1 $carriedConfigs (Join-Path $carried '4_環境情報の収集/outputs/IT1')
@@ -187,7 +208,7 @@ if(Test-Path -LiteralPath $Bash){
     $bin=Join-Path $testRoot 'bin';New-Item -ItemType Directory -Path $bin|Out-Null
     Write-Utf8 (Join-Path $testRoot 'ddl.records') $global:testDdl;Write-Utf8 (Join-Path $testRoot 'data.records') $global:testData
     Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','set -e','while (($#)); do case "$1" in -o) output=$2; shift 2;; -i) input=$2; shift 2;; *) shift;; esac; done','case "$input" in */ddl.sql) cat "$TEST_DDL" > "$output";; *) cat "$TEST_DATA" > "$output";; esac')
-    Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "test-rhel\n"')
+    Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "test-linux\n"')
     Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23','args="$*"','if [[ $args == *length* ]]; then printf "0\n"; elif [[ $args == *list-objects-v2* ]]; then printf "assets/image.txt\t\"etag\"\t4\nassets/empty/\t\"marker\"\t0\n"; elif [[ $args == *assets/empty/* ]]; then : > "${!#}"; else printf blob > "${!#}"; fi')
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim();$unixRepo=(& $Bash -c 'cygpath -u "$1"' -- $repo).Trim()
     $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $payload.Payload)
@@ -202,7 +223,7 @@ if(Test-Path -LiteralPath $Bash){
     if($LASTEXITCODE){throw 'Tera Term archive decoding failed.'}
     $captured=Read-ArchiveSnapshot $archive;$actual=Get-SnapshotAssets (Read-SnapshotRecords @($captured|Select-Object -Skip 5))
     foreach($key in $assetMaps.Keys){if(-not $actual.ContainsKey($key) -or $actual[$key].Hash -cne $assetMaps[$key].Hash){throw 'Linux asset/hash/body differs.'}}
-    if($captured[1] -cne ('P|'+$planId)){throw 'Reusable collection plan identity failed.'}
+    if($captured[1] -cne ('P|'+$planId)){throw 'Linux collection plan identity differs from LOCAL.'}
     if($captured[3] -cne ('C|'+($scopes -join ','))){throw 'Linux collected scopes do not match the config.'}
     foreach($combination in @(@{File=$true;S3=$false;Expected='ddl,data,files'},@{File=$false;S3=$true;Expected='ddl,data,s3'})){
         $cfg=$context.Config.Clone();$cfg.CollectFILE=$combination.File;$cfg.CollectS3=$combination.S3

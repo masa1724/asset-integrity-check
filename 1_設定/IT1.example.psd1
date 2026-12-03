@@ -5,11 +5,11 @@
     Common_Name = 'IT1' # ファイル名と一致する環境ID。
     Common_Role = 'Target'
     Common_Platform = 'Linux'
-    # RHELから接続できるSQL Server・DB。収集操作だけを行います。
+    # Linuxから接続できるSQL Server・DB。収集操作だけを行います。
     Common_Server = 'it1-sql'
     Common_Database = 'AppDb'
-    # SQL認証は両方指定。統合認証は両方空文字（RHELのKerberos設定が必要）。
-    Common_User = 'check_reader'
+    # SQL認証は両方指定。統合認証は両方空文字（LinuxのKerberos設定が必要）。
+    Common_User = 'app_user'
     Common_Password = 'REPLACE_WITH_DB_PASSWORD'
 
     # ===== 4_環境情報の収集（Collect_） =====
@@ -20,9 +20,9 @@
     Collect_TeraTermPath = ''
     # SSH接続先。省略すればExpectedHostを使用。SSH認証はTera Termで行います。
     Collect_SshHost = 'it1.example.internal'
-    # RHELのhostname -fの出力と完全一致させます。接続先の取り違え防止です。
+    # Linuxのhostname -fの出力と完全一致させます。接続先の取り違え防止です。
     Collect_ExpectedHost = 'it1.example.internal'
-    # LOCALのCompare_FileSetsのIdに対するRHELの絶対ディレクトリ。
+    # LOCALのCompare_FileSetsのIdに対するLinuxの絶対ディレクトリ。
     Collect_FileRoots = @{ app='/opt/app' }
     # LOCALのCompare_S3SetsのIdに対する配置先。URIの末尾/は必須。
     Collect_S3Roots = @{ assets='s3://example-it1/assets/' }

@@ -5,11 +5,11 @@
     Common_Name = 'IT2' # コピー先のファイル名と一致させます。
     Common_Role = 'Target'
     Common_Platform = 'Linux'
-    # RHELから接続できるSQL Server・DB。収集操作だけを行います。
+    # Linuxから接続できるSQL Server・DB。収集操作だけを行います。
     Common_Server = 'it2-sql'
     Common_Database = 'AppDb'
-    # SQL認証は両方指定。統合認証は両方空文字（RHELのKerberos設定が必要）。
-    Common_User = 'check_reader'
+    # SQL認証は両方指定。統合認証は両方空文字（LinuxのKerberos設定が必要）。
+    Common_User = 'app_user'
     Common_Password = 'REPLACE_WITH_DB_PASSWORD'
 
     # ===== 4_環境情報の収集（Collect_） =====
@@ -20,7 +20,7 @@
     Collect_TeraTermPath = ''
     # SSH接続先。省略すればExpectedHostを使用。SSH認証はTera Termで行います。
     Collect_SshHost = 'it2.example.internal'
-    # RHELのhostname -fの出力と完全一致させます。
+    # Linuxのhostname -fの出力と完全一致させます。
     Collect_ExpectedHost = 'it2.example.internal'
     # キーはLOCALのCompare_FileSets / Compare_S3SetsのId。配置先だけ環境ごとに変更します。
     Collect_FileRoots = @{ app='/opt/app' }

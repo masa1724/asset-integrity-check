@@ -33,7 +33,7 @@ if (process.argv[2] === '--verify') {
   if (!(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:testCell,maxChars:1200})).ndjson.includes('FFD9D9D9')) throw new Error('An unavailable source did not become gray.');
   sh.getRange(testCell).values=original;
   book.recalculate();
-  for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${count+1}`,'timestamps'],['インプット情報','A1:I12','inputs']]) {
+  for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${count+1}`,'timestamps'],['インプット情報','A1:I12','inputs'],['差分詳細','A1:I12','differences']]) {
     console.log((await book.inspect({kind:'region',sheetId:sheet,range,maxChars:1800})).ndjson);
     const image=await book.render({sheetName:sheet,range,scale:1,format:'png'});
     await fs.writeFile(path.join(output,name+'.png'),new Uint8Array(await image.arrayBuffer()));
@@ -44,6 +44,22 @@ const wb = Workbook.create();
 const report = wb.worksheets.add('比較結果');
 const stamps = wb.worksheets.add('タイムスタンプ');
 const inputs = wb.worksheets.add('インプット情報');
+const details = wb.worksheets.add('差分詳細');
+details.showGridLines=false;
+details.getRange('A1:I2').values=[['種別','資材名','比較基準','比較先','行・判定','基準の内容','比較先の内容','基準ファイル','比較先ファイル'],['FILE','app/example.conf','Git正本','IT2環境','基準行 2–2\n比較先行 2–2','MODE=old','MODE=new','ファイルを開く','ファイルを開く']];
+details.getRange('A1:I2').format.font={name:'Helvetica Neue',size:10,color:'#222222'};
+details.getRange('A1:I2').format.verticalAlignment='center';
+details.getRange('A1:I2').format.wrapText=true;
+details.getRange('A1:I2').format.rowHeight=32;
+details.getRange('A1:I1').format.fill='#F2F2F2';
+details.getRange('A1:I1').format.font.bold=true;
+details.getRange('A1:I1').format.horizontalAlignment='center';
+details.getRange('A1:I1').format.rowHeight=28;
+details.getRange('F2').format.fill='#FCE4D6';
+details.getRange('G2').format.fill='#E2F0D9';
+details.getRange('H2:I2').format.font.color='#0563C1';
+for(const [c,width] of [['A',14],['B',32],['C',16],['D',16],['E',36],['F',58],['G',58],['H',22],['I',22]]) details.getRange(`${c}:${c}`).format.columnWidth=width;
+details.freezePanes.freezeRows(1);details.freezePanes.freezeColumns(2);
 inputs.showGridLines=false;
 inputs.getRange('A1:I2').values=[['種別','環境','資材・対象','参照先・入力ファイル','ブランチ','コミット','作成日時','定義変更日時','備考'],['FILE','ローカル','app','C:/source/scripts','main','A'.repeat(40),'未取得','未取得','収集時点の入力情報']];
 inputs.getRange('A1:I2').format.font={name:'Helvetica Neue',size:10,color:'#222222'};

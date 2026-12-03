@@ -17,7 +17,7 @@
     # Windows収集はDBのみのため両方false。Excelでは点検対象外（グレー）にします。
     Collect_FileEnabled = $false
     Collect_S3Enabled = $false
-    # スキーマ・DMLテーブルはLOCAL.psd1のCollect_セクションから配布時に組み込みます。
+    # スキーマ・DMLテーブルは、収集時に同じ1_設定配下のLOCAL.psd1から読み取ります。
 
     # ===== 5_比較レポート作成（Compare_） =====
     Compare_DisplayName = 'CICD' # Excelの環境名。日本語も使用可能。

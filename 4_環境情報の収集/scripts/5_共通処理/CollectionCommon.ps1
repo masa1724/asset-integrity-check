@@ -8,11 +8,8 @@ function Get-CollectionContext([string]$Environment,[string]$ConfigDirectory,[st
     $cfg=Read-EnvironmentConfig $ConfigDirectory $Environment
     if($cfg.Role -ne 'Target' -or $cfg.Platform -notin @('Windows','Linux')){throw 'Choose a Target environment.'}
     if(-not $OutputDirectory){$OutputDirectory=Join-Path (Get-ToolLocations).Returned $cfg.Name}
-    if($cfg.ContainsKey('CollectionPlan')){$plan=$cfg.CollectionPlan}
-    else {
-        $local=Import-EnvironmentConfigData (Join-Path $ConfigDirectory 'LOCAL.psd1')
-        $plan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds=@($local.FileSets|ForEach-Object{$_.Id});S3SetIds=@($local.S3Sets|ForEach-Object{$_.Id})}
-    }
+    $local=Import-EnvironmentConfigData (Join-Path $ConfigDirectory 'LOCAL.psd1')
+    $plan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds=@($local.FileSets|ForEach-Object{$_.Id});S3SetIds=@($local.S3Sets|ForEach-Object{$_.Id})}
     if(-not @($plan.Schemas).Count){throw 'Configure at least one schema.'}
     foreach($key in @('FileSetIds','S3SetIds')){$seen=@{};foreach($id in $plan[$key]){if($id -cnotmatch '^[a-z][a-z0-9_]*$' -or $seen.ContainsKey($id)){throw 'Invalid or duplicate asset ID.'};$seen[$id]=$true}}
     return @{Config=$cfg;Plan=$plan;PlanId=(Get-CollectionPlanId $plan);ConfigDirectory=$ConfigDirectory;OutputDirectory=$OutputDirectory}
