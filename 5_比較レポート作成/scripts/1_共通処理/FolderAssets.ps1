@@ -1,0 +1,56 @@
+﻿function Resolve-AssetFolder($Set, [string]$ConfigDirectory, [string]$LegacyRoot) {
+    if ($Set.ContainsKey('SourcePath')) {
+        if ($Set.ContainsKey('GitPath')) { throw 'Specify SourcePath or the legacy GitPath, not both.' }
+        if ($Set.SourcePath -isnot [string] -or -not $Set.SourcePath.Trim()) { throw 'SourcePath must be a folder path.' }
+        $folder=Resolve-ConfigPath $ConfigDirectory $Set.SourcePath
+    } else {
+        if (-not $Set.ContainsKey('GitPath')) { throw 'SourcePath is required for asset folders.' }
+        Assert-GitPath ([string]$Set.GitPath)
+        $folder=[IO.Path]::GetFullPath((Join-Path $LegacyRoot $Set.GitPath))
+    }
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "Source folder not found: $folder" }
+    return (Resolve-Path -LiteralPath $folder).Path.TrimEnd('\','/')
+}
+function Get-FolderAssetPaths([string]$Directory) {
+    $root=Get-Item -LiteralPath $Directory -Force
+    if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links are unsupported.' }
+    $pending=New-Object 'Collections.Generic.Stack[string]'
+    $paths=New-Object 'Collections.Generic.List[string]'
+    $pending.Push($Directory)
+    while ($pending.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath ($pending.Pop()) -Force) {
+            if ($item.Name -ieq '.git') { continue }
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links are unsupported.' }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            else { $paths.Add($item.FullName) }
+        }
+    }
+    $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
+    return $sorted
+}
+function Get-FolderAssets([string]$Directory) {
+    $paths=@(Get-FolderAssetPaths $Directory)
+    foreach ($path in $paths) {
+        $before=Get-Item -LiteralPath $path -Force
+        $length=$before.Length; $modified=$before.LastWriteTimeUtc.Ticks
+        $within=$path.Substring($Directory.Length+1).Replace('\','/')
+        $body=$null
+        $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try {
+            if (Test-TextAsset $within) {
+                $buffer=New-Object IO.MemoryStream
+                try { $stream.CopyTo($buffer); $body=$buffer.ToArray() } finally { $buffer.Dispose() }
+                $hash=Get-BytesSha $body
+            } else {
+                $sha=[Security.Cryptography.SHA256]::Create()
+                try { $hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $sha.Dispose() }
+            }
+        } finally { $stream.Dispose() }
+        $after=Get-Item -LiteralPath $path -Force
+        if ($after.Length -ne $length -or $after.LastWriteTimeUtc.Ticks -ne $modified) { throw "Source file changed during collection: $path" }
+        [pscustomobject]@{Path=$path;Within=$within;SHA256=$hash;Body=$body}
+    }
+    $afterPaths=@(Get-FolderAssetPaths $Directory)
+    if ($paths.Count -ne $afterPaths.Count) { throw 'Source folder changed during collection.' }
+    for ($i=0; $i -lt $paths.Count; $i++) { if ($paths[$i] -cne $afterPaths[$i]) { throw 'Source folder changed during collection.' } }
+}

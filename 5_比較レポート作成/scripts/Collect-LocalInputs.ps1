@@ -1,0 +1,79 @@
+﻿. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Git.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/FolderAssets.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/DB/DbSnapshot.ps1')
+function Read-SourceGitValue([string]$Folder,[string[]]$Arguments) {
+    $old=$ErrorActionPreference
+    try{$ErrorActionPreference='Continue';$value=@(& git -C $Folder @Arguments 2>$null);$code=$LASTEXITCODE}finally{$ErrorActionPreference=$old}
+    if($code -ne 0 -or $value.Count -ne 1){return ''};return [string]$value[0]
+}
+function Get-SourceGitInfo([string]$Folder,$Config) {
+    $parent=Get-Item -LiteralPath $Folder
+    while($parent -and -not (Test-Path -LiteralPath (Join-Path $parent.FullName '.git'))){$parent=$parent.Parent}
+    if(-not $parent){return [ordered]@{Repository='';Branch='';Commit=''}}
+    $head=Read-SourceGitValue $parent.FullName @('rev-parse','HEAD')
+    $branch=Read-SourceGitValue $parent.FullName @('symbolic-ref','--quiet','--short','HEAD')
+    if(-not $branch -and $Config.ContainsKey('GitSources')){
+        foreach($source in $Config.GitSources){if([IO.Path]::GetFullPath((Join-Path (Get-ToolLocations).Git $source.Folder)) -eq $parent.FullName){$branch=$source.Branch}}
+    }
+    return [ordered]@{Repository=$parent.FullName;Branch=$branch;Commit=$head}
+}
+function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirectory) {
+    $path=Join-Path $ConfigDirectory 'LOCAL.psd1'
+    if(-not (Test-Path -LiteralPath $path)){return $null}
+    $cfg=Read-EnvironmentConfig $ConfigDirectory 'LOCAL'
+    if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){return $null}
+    $plan=@{Schemas=@($cfg.Schemas);DmlTables=@($cfg.DmlTables);FileSetIds=@($cfg.FileSets|ForEach-Object{$_.Id});S3SetIds=@($cfg.S3Sets|ForEach-Object{$_.Id})}
+    $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$sources=@();$updated=''
+    $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
+    $dbGit=$null
+    if($localMetadata.ContainsKey('DbUpdate')){
+        $state=$localMetadata.DbUpdate
+        $dbGit=Get-GitContext (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot) -AllowWorkingTreeChanges
+        if($state.Status -ne 'Success' -or $state.GitCommit -cne $dbGit.Commit -or $state.PlanSHA256 -cne (Get-LocalPlanId $cfg)){throw 'LOCAL DB update is incomplete or stale. Run DB update again.'}
+        $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
+        $sql=Get-CollectionSql $plan
+        $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password))
+        $records.AddRange([string[]]@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password))
+        $scopes+=@('ddl','data')
+        $records.AddRange([string[]]@(New-InfoRecords 'input:LOCAL' ([ordered]@{Type='Environment';Name='LOCAL';DisplayName='ローカル';Server=$cfg.Server;Database=$cfg.Database;Schemas=@($cfg.Schemas);FileRoots=@{};S3Roots=@{};Scopes=@('ddl','data')})))
+        $dbSource=Get-SourceGitInfo $dbGit.Root $cfg
+        $records.AddRange([string[]]@(New-InfoRecords 'db-source' ([ordered]@{Type='DbSource';SourcePath=$dbGit.Root;Branch=$dbSource.Branch;Commit=$dbGit.Commit})))
+        $records.AddRange([string[]]@(New-InfoRecords 'db-update' ([ordered]@{Type='DbUpdate';Status=$state.Status;Commit=$state.GitCommit;PlanSHA256=$state.PlanSHA256;Database=$cfg.Database;Server=$cfg.Server})))
+    }
+    if($localMetadata.ContainsKey('GitSync')){foreach($item in $localMetadata.GitSync){$records.AddRange([string[]]@(New-InfoRecords ('git-sync:'+$item.Folder) ([ordered]@{Type='GitSync';Folder=$item.Folder;SourcePath=$item.Path;Branch=$item.Branch;RequestedCommit=$item.RequestedCommit;Commit=$item.ActualCommit})))}}
+    foreach($scope in @(@{Key='FileSets';Kind='F';Scope='files'},@{Key='S3Sets';Kind='S';Scope='s3'})){
+        if(-not @($cfg[$scope.Key]).Count){continue}
+        $scopes+=$scope.Scope;$ids=@{}
+        foreach($set in $cfg[$scope.Key]){
+            if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
+            $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
+            $git=Get-SourceGitInfo $folder $cfg
+            foreach($file in @(Get-FolderAssets $folder)){
+                $key=Get-HexKey ($set.Id+'/'+$file.Within)
+                $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
+                if(Test-TextAsset $file.Within){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
+            }
+            $afterGit=Get-SourceGitInfo $folder $cfg
+            if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
+            $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;Branch=$git.Branch;Commit=$git.Commit}
+            $sources+=$source;$records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
+            if($scope.Kind -eq 'S' -and $set.ContainsKey('Markers')){
+                $seen=@{}
+                foreach($marker in $set.Markers){if(($marker -and -not $marker.EndsWith('/')) -or $seen.ContainsKey($marker)){throw 'Invalid or duplicate S3 marker.'};$seen[$marker]=$true;$records.Add('Z|'+(Get-HexKey ($set.Id+'/'+$marker))+'|'+(Get-BytesSha ([byte[]]@())))}
+            }
+        }
+    }
+    if($dbGit -and (Get-GitContext $dbGit.Root -AllowWorkingTreeChanges).Commit -cne $dbGit.Commit){throw 'DB source HEAD changed during collection.'}
+    if(-not $scopes.Count){return $null}
+    $metadata=[ordered]@{PlanId=(Get-CollectionPlanId $plan);Scopes=$scopes;CollectedUTC=[DateTime]::UtcNow.ToString('o');LocalUpdatedUTC=$updated}
+    foreach($key in @('DbUpdate','GitSync')){if($localMetadata.ContainsKey($key)){$metadata[$key]=$localMetadata[$key]}}
+    New-Item -ItemType Directory -Force -Path $ReferenceDirectory|Out-Null
+    Write-Utf8 (Join-Path $ReferenceDirectory 'baseline.txt.partial') (@('V|2')+$records.ToArray())
+    Move-Item -LiteralPath (Join-Path $ReferenceDirectory 'baseline.txt.partial') -Destination (Join-Path $ReferenceDirectory 'baseline.txt') -Force
+    Write-Utf8 (Join-Path $ReferenceDirectory 'baseline.sha256') (Get-Sha (Join-Path $ReferenceDirectory 'baseline.txt'))
+    Write-Utf8 (Join-Path $ReferenceDirectory 'sources.json') (ConvertTo-Json -InputObject $sources -Depth 8)
+    Write-LocalMetadata (Join-Path $ReferenceDirectory 'baseline.json') $metadata
+    return $metadata
+}

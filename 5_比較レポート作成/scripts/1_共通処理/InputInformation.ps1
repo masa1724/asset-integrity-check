@@ -1,0 +1,26 @@
+﻿function Get-InputInformation($Snapshot,[string]$Environment,[string]$Archive) {
+    function Format-DatabaseDate($Value){if($Value -is [DateTime]){return $Value.ToString('yyyy-MM-ddTHH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)};return [string]$Value}
+    $rows=@()
+    foreach($record in $Snapshot.Records){
+        if($record.Kind -ne 'I'){continue}
+        $value=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
+        $row=[ordered]@{Category='';Environment=$Environment;Name='';Source='';Branch='';Commit='';Created='';Modified='';Note=''}
+        switch($value.Type){
+            'GitSync' {$row.Category='Git取得（直近成功）';$row.Name=$value.Folder;$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note='取得時の指定コミット: '+$value.RequestedCommit;$rows+=[pscustomobject]$row}
+            'DbUpdate' {$row.Category='DB最新化';$row.Name=$value.Database;$row.Source=$value.Server;$row.Commit=$value.Commit;$row.Note='成功 / 適用条件の識別ハッシュ: '+$value.PlanSHA256;$rows+=[pscustomobject]$row}
+            'DbSource' {$row.Category='DB適用資材';$row.Name='DDL・DML';$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note='LOCAL DB最新化に使用したGit確定コミット';$rows+=[pscustomobject]$row}
+            'DbTable' {$row.Category='DBテーブル';$row.Name=$value.Table;$row.Created=Format-DatabaseDate $value.CreatedDate;$row.Modified=Format-DatabaseDate $value.ModifiedDate;$row.Note='SQL Serverローカル時刻（ハッシュ対象外）';$rows+=[pscustomobject]$row}
+            'LocalSource' {$row.Category=if($value.Scope -eq 'files'){'FILE（ローカル）'}else{'S3（ローカル）'};$row.Name=$value.Id;$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note=if($value.Commit){'HEADは元となるコミット。実ファイルの内容はハッシュで比較'}else{'Git情報は未取得'};$rows+=[pscustomobject]$row}
+            'Environment' {
+                if($value.Name -cne $Environment){throw 'Input environment metadata does not match the result header.'}
+                $row.Category='DB';$row.Name=$value.Database;$row.Source=$value.Server;$row.Note='スキーマ: '+($value.Schemas -join ',');$rows+=[pscustomobject]$row
+                foreach($kind in @(@{Key='FileRoots';Category='FILE'},@{Key='S3Roots';Category='S3'})){
+                    foreach($property in $value.($kind.Key).PSObject.Properties){$rows+=[pscustomobject]@{Category=$kind.Category;Environment=$Environment;Name=$property.Name;Source=[string]$property.Value;Branch='';Commit='';Created='';Modified='';Note='収集時点の比較起点'}}
+                }
+            }
+            default {throw 'Unknown input metadata type.'}
+        }
+    }
+    if($Archive){$rows+=[pscustomobject]@{Category='収集ファイル';Environment=$Environment;Name=[IO.Path]::GetFileName($Archive);Source=[IO.Path]::GetFullPath($Archive);Branch='';Commit='';Created='';Modified='';Note='比較に使用した収集結果'}}
+    return $rows
+}

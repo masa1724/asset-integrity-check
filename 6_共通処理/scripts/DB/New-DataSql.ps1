@@ -1,0 +1,59 @@
+﻿function New-DataSql($Tables) {
+    if (-not @($Tables).Count) { throw 'At least one Collect_DmlTables entry is required.' }
+    $sql = @"
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+BEGIN TRANSACTION;
+DECLARE @snapshot TABLE (kind char(1), object_key nvarchar(1024), body nvarchar(max));
+DECLARE @object int, @columns nvarchar(max), @query nvarchar(max);
+DECLARE @completeKey bit;
+DECLARE @excluded TABLE (name sysname PRIMARY KEY);
+"@
+    $seen = @{}
+    foreach ($table in $Tables) {
+        if (-not $table.ContainsKey('ExcludeColumns') -or $table.ContainsKey('Columns')) { throw 'Use ExcludeColumns (an empty array means all columns).' }
+        $name = (Quote-Sql $table.Schema) + '.' + (Quote-Sql $table.Table)
+        if ($seen.ContainsKey($name)) { throw "Duplicate DML table: $name" }
+        $seen[$name] = $true
+        $literalName = Literal-Sql $name
+        $key = Get-HexKey $name
+        $sql += "`nDELETE FROM @excluded;`n"
+        if (@($table.ExcludeColumns).Count) {
+            $values = @($table.ExcludeColumns | ForEach-Object { '(' + (Literal-Sql $_) + ')' }) -join ','
+            $sql += "INSERT INTO @excluded VALUES $values;`n"
+        }
+        $sql += @"
+SET @object = OBJECT_ID($literalName, 'U');
+IF @object IS NULL THROW 51000, 'DML table does not exist or is not visible.', 1;
+IF EXISTS (SELECT 1 FROM @excluded e WHERE NOT EXISTS (
+    SELECT 1 FROM sys.columns c WHERE c.object_id=@object AND c.name COLLATE Latin1_General_100_BIN2=e.name COLLATE Latin1_General_100_BIN2))
+    THROW 51000, 'An excluded column does not exist (check spelling and case).', 1;
+SELECT @columns = STUFF((SELECT N', t.' + QUOTENAME(c.name) + N' AS ' + QUOTENAME(N'c' + CONVERT(nvarchar(10), ROW_NUMBER() OVER (ORDER BY c.column_id)))
+    FROM sys.columns c WHERE c.object_id=@object AND NOT EXISTS (
+        SELECT 1 FROM @excluded e WHERE e.name COLLATE Latin1_General_100_BIN2=c.name COLLATE Latin1_General_100_BIN2)
+    ORDER BY c.column_id FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, N'');
+IF ISNULL(@columns, N'')=N'' THROW 51000, 'No DML columns remain after exclusions.', 1;
+SET @completeKey=0;
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=@object AND is_primary_key=1)
+    AND NOT EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns ix ON ix.object_id=i.object_id AND ix.index_id=i.index_id
+        JOIN sys.columns c ON c.object_id=ix.object_id AND c.column_id=ix.column_id
+        JOIN @excluded e ON e.name COLLATE Latin1_General_100_BIN2=c.name COLLATE Latin1_General_100_BIN2
+        WHERE i.object_id=@object AND i.is_primary_key=1 AND ix.key_ordinal>0)
+    SET @completeKey=1;
+INSERT INTO @snapshot SELECT 'L', $literalName, (SELECT @completeKey AS hasCompleteKey,
+    JSON_QUERY((SELECT N'c'+CONVERT(nvarchar(10),ROW_NUMBER() OVER (ORDER BY c.column_id)) AS alias, c.name,
+        ISNULL((SELECT ix.key_ordinal FROM sys.indexes i JOIN sys.index_columns ix ON ix.object_id=i.object_id AND ix.index_id=i.index_id
+            WHERE i.object_id=c.object_id AND i.is_primary_key=1 AND ix.column_id=c.column_id AND ix.key_ordinal>0),0) AS keyOrdinal
+        FROM sys.columns c WHERE c.object_id=@object AND NOT EXISTS (
+            SELECT 1 FROM @excluded e WHERE e.name COLLATE Latin1_General_100_BIN2=c.name COLLATE Latin1_General_100_BIN2)
+        ORDER BY c.column_id FOR JSON PATH)) AS columns
+    FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);
+INSERT INTO @snapshot SELECT 'T', $literalName, CONVERT(nvarchar(max),COUNT_BIG(*)) FROM $name;
+SET @query = N'SELECT ''M'', ' + (N'N''' + REPLACE($literalName,N'''',N'''''') + N'''') + N', (SELECT '
+    + @columns + N' FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) FROM ' + $literalName + N' t;';
+INSERT INTO @snapshot EXEC sys.sp_executesql @query;
+"@
+    }
+    return $sql + "`nCOMMIT;`n"
+}

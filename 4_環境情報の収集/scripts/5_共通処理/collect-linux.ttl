@@ -1,0 +1,62 @@
+; Started through Tera Term /M. The operator completes SSH authentication first.
+archive = '__ARCHIVE__'
+statusfile = '__STATUS__'
+finalfile = '__OUTPUT__'
+messagebox 'Complete SSH login and wait for an idle shell prompt, then click OK.' 'Collection'
+testlink
+if result <> 2 goto failed
+sprintf2 partialfile '%s.b64.partial' finalfile
+archiveHash = ''
+fileopen handle partialfile 0
+if handle = -1 goto failed
+flushrecv
+remoteDirectory = '__REMOTE__'
+sprintf2 remoteArchive '%s/payload.tar.gz' remoteDirectory
+sprintf2 command 'umask 077; mkdir -m 700 -- "%s" && printf "MC_%%s\n" "READY"' remoteDirectory
+sendln command
+timeout = 60
+waitln 'MC_READY'
+if result = 0 goto receivefailed
+scpsend archive remoteArchive
+sprintf2 command 'f=%s; h=__HASH__; n=0; while [ "$(sha256sum "$f" 2>/dev/null | cut -d" " -f1)" != "$h" ] && [ "$n" -lt 60 ]; do n=$((n+1)); sleep 1; done' remoteArchive
+sendln command
+sendln 'if [ "$(sha256sum "$f" 2>/dev/null | cut -d" " -f1)" = "$h" ]; then umask 077; d=$(mktemp -d /tmp/mc.XXXXXXXX) && tar -xzf "$f" -C "$d" && bash "$d/scripts/linux/collect-linux.sh" __ENV__; r=$?; [ -z "$d" ] || rm -rf -- "$d"; else r=2; fi; rm -f -- "$f"; rmdir -- "${f%/*}"; if [ "$r" -ne 0 ]; then printf "MC_%s\n" "ERROR: collection"; fi'
+timeout = 3600
+:receive
+waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_ERROR:'
+if result = 0 goto receivefailed
+if result = 4 goto receivefailed
+if result = 3 goto finished
+if result = 2 then
+    strscan inputstr 'MC_HASH:'
+    offset = result + 8
+    strcopy inputstr offset 64 archiveHash
+    strtrim archiveHash #13#10
+    goto receive
+endif
+strscan inputstr 'MC_PART:'
+offset = result + 8
+strcopy inputstr offset 160 piece
+strtrim piece #13#10
+filewriteln handle piece
+goto receive
+:finished
+fileclose handle
+strlen archiveHash
+if result <> 64 goto failed
+sprintf2 command 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "__FINALIZER__" -ExpectedSHA256 "%s"' archiveHash
+exec command 'hide' 1
+if result <> 0 goto failed
+fileopen statehandle statusfile 0
+filewriteln statehandle 'OK'
+fileclose statehandle
+messagebox finalfile 'SUCCESS - Return this file'
+end
+:receivefailed
+fileclose handle
+:failed
+fileopen statehandle statusfile 0
+filewriteln statehandle 'FAILED'
+fileclose statehandle
+messagebox 'Collection failed. Do not return partial files. Contact the requester with the terminal error.' 'Collection failed'
+end

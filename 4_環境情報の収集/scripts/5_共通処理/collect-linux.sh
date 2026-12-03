@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Bash 4+, GNU coreutils/findutils, iconv, sqlcmd and AWS CLI. No Python or jq.
+set -Eeuo pipefail
+export LC_ALL=C
+export AWS_PAGER=''
+umask 077
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
+for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date hostname cp mv tar gzip base64; do
+    command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
+done
+sha256sum --status -c checksums.txt
+package_id=$(tr -d '\r\n' < package.id)
+[[ $(sha256sum checksums.txt | cut -d' ' -f1) == "${package_id,,}" ]]
+environment=${1:?Specify environment, for example IT1}
+[[ $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ && $environment != LOCAL ]]
+source "./config/$environment.env"
+[[ $ENV_NAME == "$environment" ]]
+scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
+case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
+if [[ ,$scopes, == *,s3,* ]]; then command -v aws >/dev/null; fi
+[[ $(hostname -f) == "$EXPECTED_HOST" ]] || { printf 'MC_ERROR: unexpected host\n' >&2; exit 2; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"; unset SQLCMDPASSWORD' EXIT
+auth=()
+if [[ -n $DB_USER ]]; then
+    auth=(-U "$DB_USER")
+    [[ -n $DB_PASSWORD ]]
+    export SQLCMDPASSWORD=$DB_PASSWORD
+else
+    unset SQLCMDPASSWORD
+    auth=(-E)
+fi
+unset SQLCMDINI
+aws_args=()
+[[ -z $AWS_PROFILE_NAME ]] || aws_args=(--profile "$AWS_PROFILE_NAME")
+hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
+hashfile() { sha256sum < "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
+is_text() { case "${1,,}" in *.sh|*.json|*.py|*.txt|*.conf|*.env) return 0;; *) return 1;; esac; }
+bodyfile() {
+    local kind=$1 keyhex=$2 hash=$3 source=$4 sequence=1 hex
+    if [[ ! -s $source ]]; then printf 'B|%s|%s|%s|1|\n' "$kind" "$keyhex" "$hash" >> "$work/records"; return; fi
+    od -An -v -tx1 -w1000 -- "$source" | while IFS= read -r hex; do
+        hex=$(printf '%s' "$hex" | tr -d ' ' | tr 'a-f' 'A-F')
+        printf 'B|%s|%s|%s|%s|%s\n' "$kind" "$keyhex" "$hash" "$sequence" "$hex" >> "$work/records"
+        sequence=$((sequence+1))
+    done
+}
+collect_sql() {
+    local name=$1
+    printf 'Collecting %s...\n' "$name" >&2
+    sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${auth[@]}" -b -r 1 -h -1 -y 0 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" -o "$work/sql.raw"
+    sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$work/sql.raw" > "$work/$name"
+    if grep -Ev '^([DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}|B\|[DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|([0-9A-F]{2})*)$' "$work/$name"; then
+        printf 'MC_ERROR: invalid SQL output\n' >&2; exit 2
+    fi
+    cat "$work/$name" >> "$work/records"
+}
+: > "$work/records"
+collect_sql ddl
+collect_sql data
+
+source scripts/linux/collect-files.sh
+source scripts/linux/collect-s3.sh
+
+{
+    printf 'V|2\nP|%s\nE|%s\nC|%s\nU|%s\n' "$(tr -d '\r\n' < plan.id)" "$ENV_NAME" "$scopes" "$(date -u +%FT%TZ)"
+    cat scripts/common/input.records
+    cat "$work/records"
+} > "$work/snapshot.txt"
+tar --format=ustar -czf "$work/result.tar.gz" -C "$work" snapshot.txt
+if [[ -n ${2:-} ]]; then
+    output=$2
+    [[ $output == *.tar.gz && ! -e $output && ! -e $output.partial ]]
+    cp -- "$work/result.tar.gz" "$output.partial"
+    mv -- "$output.partial" "$output"
+    printf 'SUCCESS: %s\n' "$output"
+    exit 0
+fi
+# The macro decodes one archive and validates its SHA-256 before finalizing it.
+printf 'MC_HASH:%s\n' "$(hashfile "$work/result.tar.gz")"
+base64 -w160 "$work/result.tar.gz" | while IFS= read -r part; do printf 'MC_PART:%s\n' "$part"; done
+printf 'MC_DONE: %s\n' "$ENV_NAME"
