@@ -18,9 +18,26 @@
     Collect_S3Enabled = $true
     # Tera Term 5のttermpro.exe。空なら標準インストール先を探します。
     Collect_TeraTermPath = ''
-    # SSH接続先。省略すればExpectedHostを使用。SSH認証はTera Termで行います。
+    # 1段目のSSH接続先。1段構成なら収集先、2段構成なら中継Linuxを指定します。
+    # 省略・空文字ならExpectedHostを使用します。
     Collect_SshHost = 'it1.example.internal'
-    # Linuxのhostname -fの出力と完全一致させます。接続先の取り違え防止です。
+    Collect_SshPort = 22
+    # DB認証とは別のSSH認証。両方設定すれば自動ログインします。
+    # パスワードを空にすれば、Tera Termの認証画面で入力・公開鍵等を選択します。
+    Collect_SshUser = 'app_user'
+    Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
+    # ログイン後のシェルプロンプトを待つ正規表現。通常は変更不要です。
+    Collect_SshPrompt = '[#$>] ?$'
+    # ===== 2段目のSSH接続（不要ならHost・User・Passwordを空にする） =====
+    # 設定した場合だけ1段目のLinuxから追加SSH。例: 'it1.example.internal'
+    Collect_SecondSshHost = ''
+    Collect_SecondSshPort = 22
+    Collect_SecondSshUser = ''
+    # 空ならLinuxのSSHで認証します。設定時はUserも必須です。
+    Collect_SecondSshPassword = ''
+    Collect_SecondSshPrompt = '[#$>] ?$'
+    # ===== 最終接続先での収集 =====
+    # 最終的な収集先Linuxのhostname -fと完全一致させます。1段目の名前ではありません。
     Collect_ExpectedHost = 'it1.example.internal'
     # LOCALのCompare_FileSetsのIdに対するLinuxの絶対ディレクトリ。
     Collect_FileRoots = @{ app='/opt/app' }

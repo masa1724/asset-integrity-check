@@ -1,6 +1,7 @@
 ﻿function New-LinuxPayload($Context,$Sql,[string[]]$Scopes,$Info) {
     $cfg=$Context.Config
-    if(-not $cfg.ExpectedHost){throw 'ExpectedHost is required for Linux.'}
+    if($cfg.ExpectedHost -notmatch '^[A-Za-z0-9._:-]+$'){throw 'ExpectedHost must be a Linux host name or address.'}
+    $sshSettings=Get-LinuxSshSettings $cfg
     $runtime=Join-Path $Context.OutputDirectory ('runtime-'+[Guid]::NewGuid().ToString('N'))
     $payload=Join-Path $runtime 'payload'
     try {
@@ -32,12 +33,66 @@
     $finalizeCode='param([string]$ExpectedSHA256)'+"`n"+'& '+(& $quote ([IO.Path]::GetFullPath((Join-Path $collectionRoot '5_共通処理/Finalize-Result.ps1'))))+' -EncodedPath '+(& $quote ($output+'.b64.partial'))+' -OutputPath '+(& $quote $output)+' -ExpectedSHA256 $ExpectedSHA256'+"`n"+'exit $LASTEXITCODE'
     [IO.File]::WriteAllText($finalizer,$finalizeCode,(New-Object Text.UTF8Encoding $true))
     $macro=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/collect-linux.ttl'))
-    $replacements=@{'__ARCHIVE__'=[IO.Path]::GetFullPath($archive);'__OUTPUT__'=$output;'__STATUS__'=$status;'__FINALIZER__'=$finalizer;'__REMOTE__'=('/tmp/mc-'+[Guid]::NewGuid().ToString('N'));'__HASH__'=(Get-Sha $archive).ToLowerInvariant();'__ENV__'=$cfg.Name}
-    foreach($key in $replacements.Keys){if($replacements[$key].Contains("'")){throw 'Tera Term runtime paths must not contain apostrophes.'};$macro=$macro.Replace($key,$replacements[$key])}
+    $runId=[Guid]::NewGuid().ToString('N')
+    $archiveHash=(Get-Sha $archive).ToLowerInvariant()
+    $supervisor=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/linux-session.sh')).Replace("`r`n","`n")
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($supervisor))
+    $delimiter='ASSET_CHECK_'+$runId
+    $twoHop=$null -ne $sshSettings.Second
+    $arguments=(@($runId,$cfg.Name,$archiveHash,$cfg.ExpectedHost)|ForEach-Object{Quote-Sh $_}) -join ' '
+    # bash -c leaves stdin connected to the final terminal for two-hop uploads.
+    $header=if($twoHop){'bash -c "$(base64 -d <<'+(Quote-Sh $delimiter)}else{'base64 -d <<'+(Quote-Sh $delimiter)+' | bash -s -- '+$arguments}
+    $bootstrap=@('sendln '+(ConvertTo-TtlLiteral $header))
+    for($offset=0;$offset -lt $encoded.Length;$offset+=160){$bootstrap+="sendln '"+$encoded.Substring($offset,[Math]::Min(160,$encoded.Length-$offset))+"'"}
+    $bootstrap+="sendln '$delimiter'"
+    $upload="scpsend archive '/tmp/asset-integrity-check/payload.tar.gz'"
+    if($twoHop){
+        $bootstrap+='sendln '+(ConvertTo-TtlLiteral (')" -- '+$arguments+' 3600 600 terminal'))
+        $uploadFile=Join-Path ([IO.Path]::GetFullPath($runtime)) 'payload.b64'
+        $uploadEncoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($archive))
+        $uploadLines=for($offset=0;$offset -lt $uploadEncoded.Length;$offset+=160){$uploadEncoded.Substring($offset,[Math]::Min(160,$uploadEncoded.Length-$offset))}
+        Write-Utf8 $uploadFile $uploadLines
+        $upload=Get-TerminalUploadMacro $uploadFile $runId
+    }
+    $finalizeCommand='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "'+$finalizer+'" -ExpectedSHA256 "%s"'
+    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=($bootstrap -join "`n");'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $runId)}
+    # Replace once so a literal value cannot introduce another template expansion.
+    $macro=[regex]::Replace($macro,'__[A-Z_]+__',{param($match) if(-not $replacements.ContainsKey($match.Value)){throw 'Unknown Linux macro placeholder.'};$replacements[$match.Value]})
     $macroPath=Join-Path $runtime 'collect-linux.ttl'
     Write-Utf8 $macroPath $macro
-    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status}
+    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
     } catch {Remove-LinuxRuntime $runtime $Context.OutputDirectory;throw}
+}
+function ConvertTo-TtlLiteral([string]$Value) {
+    if($Value -match '[\x00-\x1f\x7f]' -or [Text.Encoding]::UTF8.GetByteCount($Value) -gt 480){throw 'Tera Term value contains a control character or exceeds the supported length.'}
+    $parts=$Value.Split([char]39)
+    return (@(for($index=0;$index -lt $parts.Count;$index++){if($index){'#39'};"'"+$parts[$index]+"'"}) -join '')
+}
+function Get-TerminalUploadMacro([string]$Path,[string]$RunId) {
+    $lines=@(('fileopen uploadhandle '+(ConvertTo-TtlLiteral $Path)+' 0'))
+    $lines+=@'
+if uploadhandle = -1 goto receivefailed
+uploadopen = 1
+uploadsequence = 0
+:uploadnext
+filereadln uploadhandle uploadpiece
+if result = 1 goto uploadend
+uploadsequence = uploadsequence + 1
+sendln uploadpiece
+sprintf2 uploadack 'MC_UP_ACK:__RUN_ID__:%d' uploadsequence
+timeout = 30
+waitln uploadack 'MC_ABORT:' 'MC_CLEANUP_FAILED:'
+if result <> 1 goto receivefailed
+goto uploadnext
+:uploadend
+fileclose uploadhandle
+uploadopen = 0
+sendln 'MC_UPLOAD_END:__RUN_ID__'
+timeout = 30
+waitln 'MC_UPLOADED:__RUN_ID__' 'MC_ABORT:' 'MC_CLEANUP_FAILED:'
+if result <> 1 goto receivefailed
+'@.Replace('__RUN_ID__',$RunId)
+    return $lines -join "`n"
 }
 function Remove-LinuxRuntime([string]$Runtime,[string]$OutputDirectory) {
     $runtimePath=[IO.Path]::GetFullPath($Runtime)
@@ -51,21 +106,32 @@ function Invoke-LinuxCollection($Context,$Sql,[string[]]$Scopes,$Info) {
     $exe=if($cfg.ContainsKey('TeraTermPath') -and $cfg.TeraTermPath){[string]$cfg.TeraTermPath}else{''}
     if(-not $exe){foreach($candidate in @((Join-Path $env:ProgramFiles 'teraterm5/ttermpro.exe'),(Join-Path ${env:ProgramFiles(x86)} 'teraterm5/ttermpro.exe'))){if(Test-Path -LiteralPath $candidate){$exe=$candidate;break}}}
     if(-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Set TeraTermPath to ttermpro.exe in the environment config.'}
-    $hostName=if($cfg.ContainsKey('SshHost')){[string]$cfg.SshHost}else{[string]$cfg.ExpectedHost}
-    if($hostName -notmatch '^[A-Za-z0-9._:-]+$'){throw 'Invalid SshHost.'}
     $runtime=New-LinuxPayload $Context $Sql $Scopes $Info
+    $process=$null
+    $macroFinished=$false
     try {
-    # This is an interactive SSH login window; the macro is linked by Tera Term /M.
-    $process=Start-Process -FilePath $exe -ArgumentList @($hostName,'/ssh',('/M="'+$runtime.Macro+'"')) -PassThru
-    Write-Host 'Complete the SSH login in Tera Term. At the idle shell prompt, acknowledge the macro dialog.'
+    # The linked macro connects after startup; never pass SSH passwords here.
+    $process=Start-Process -FilePath $exe -ArgumentList @('/DS','/E','/NOLOG',('/M="'+$runtime.Macro+'"')) -PassThru
+    Write-Host 'SSH login and collection are controlled by the bundled Tera Term macro. If SSH credentials are empty, complete authentication in Tera Term.'
     $deadline=[DateTime]::UtcNow.AddHours(1)
     while([DateTime]::UtcNow -lt $deadline){
-        if(Test-Path -LiteralPath $runtime.Status){$state=[IO.File]::ReadAllText($runtime.Status).Trim();if($state -eq 'OK'){if(-not (Test-Path -LiteralPath $runtime.Output)){throw 'The macro reported success without an archive.'};Write-Host "SUCCESS: Return $($runtime.Output)";return $runtime.Output};if($state -eq 'FAILED'){throw 'Tera Term collection failed. Check its terminal output.'}}
+        if(Test-Path -LiteralPath $runtime.Status){
+            $state=[IO.File]::ReadAllText($runtime.Status).Trim()
+            if($state -eq 'OK'){$macroFinished=$true;if(-not (Test-Path -LiteralPath $runtime.Output)){throw 'The macro reported success without an archive.'};Write-Host "SUCCESS: $($runtime.Output) (Linux temporary directory removed)";return $runtime.Output}
+            if($state -eq 'FAILED'){$macroFinished=$true;throw 'Tera Term collection failed. Check its terminal output.'}
+            if($state -eq 'CLEANUP_UNCONFIRMED'){$macroFinished=$true;throw 'Linux cleanup could not be confirmed. Reconnect and verify /tmp/asset-integrity-check is absent before finishing the work.'}
+        }
         if($process.HasExited){throw 'Tera Term exited before collection completed.'}
         Start-Sleep -Milliseconds 250
     }
     throw 'Collection timed out; do not return partial files.'
     } finally {
+        if(-not $macroFinished -and $process){
+            # Close only the SSH process created here. Disconnect triggers Linux cleanup.
+            try {if(-not $process.HasExited){$process.Kill()}} catch {Write-Warning $_}
+            Write-Warning 'Linux cleanup was not confirmed. Reconnect and verify /tmp/asset-integrity-check is absent before finishing the work.'
+        }
         Remove-LinuxRuntime $runtime.Runtime $Context.OutputDirectory
     }
 }
+. (Join-Path $PSScriptRoot 'SshLogin.ps1')

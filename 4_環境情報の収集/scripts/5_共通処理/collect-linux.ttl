@@ -1,31 +1,35 @@
-; Started through Tera Term /M. The operator completes SSH authentication first.
-archive = '__ARCHIVE__'
-statusfile = '__STATUS__'
-finalfile = '__OUTPUT__'
-messagebox 'Complete SSH login and wait for an idle shell prompt, then click OK.' 'Collection'
-testlink
-if result <> 2 goto failed
+; Started through Tera Term /M. Login uses this tool's own generated macro.
+archive = __ARCHIVE__
+statusfile = __STATUS__
+finalfile = __OUTPUT__
+cleaned = 0
+handleopen = 0
+uploadopen = 0
+__LOGIN__
 sprintf2 partialfile '%s.b64.partial' finalfile
 archiveHash = ''
 fileopen handle partialfile 0
 if handle = -1 goto failed
+handleopen = 1
 flushrecv
-remoteDirectory = '__REMOTE__'
-sprintf2 remoteArchive '%s/payload.tar.gz' remoteDirectory
-sprintf2 command 'umask 077; mkdir -m 700 -- "%s" && printf "MC_%%s\n" "READY"' remoteDirectory
-sendln command
+; Start cleanup supervisor in memory BEFORE any files are transferred.
+__BOOTSTRAP__
 timeout = 60
-waitln 'MC_READY'
-if result = 0 goto receivefailed
-scpsend archive remoteArchive
-sprintf2 command 'f=%s; h=__HASH__; n=0; while [ "$(sha256sum "$f" 2>/dev/null | cut -d" " -f1)" != "$h" ] && [ "$n" -lt 60 ]; do n=$((n+1)); sleep 1; done' remoteArchive
-sendln command
-sendln 'if [ "$(sha256sum "$f" 2>/dev/null | cut -d" " -f1)" = "$h" ]; then umask 077; d=$(mktemp -d /tmp/mc.XXXXXXXX) && tar -xzf "$f" -C "$d" && bash "$d/scripts/linux/collect-linux.sh" __ENV__; r=$?; [ -z "$d" ] || rm -rf -- "$d"; else r=2; fi; rm -f -- "$f"; rmdir -- "${f%/*}"; if [ "$r" -ne 0 ]; then printf "MC_%s\n" "ERROR: collection"; fi'
+waitln 'MC_READY:__RUN_ID__' 'MC_ABORT:' 'MC_CLEANUP_FAILED:'
+if result <> 1 goto receivefailed
+__UPLOAD__
 timeout = 3600
 :receive
-waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_ERROR:'
+waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_CLEANED:' 'MC_ABORT:' 'MC_CLEANUP_FAILED:'
 if result = 0 goto receivefailed
-if result = 4 goto receivefailed
+if result = 6 goto cleanupfailed
+if result = 5 goto receivefailed
+if result = 4 then
+    strtrim inputstr #13#10
+    strcompare inputstr 'MC_CLEANED:__RUN_ID__'
+    if result = 0 cleaned = 1
+    goto receive
+endif
 if result = 3 goto finished
 if result = 2 then
     strscan inputstr 'MC_HASH:'
@@ -42,21 +46,52 @@ filewriteln handle piece
 goto receive
 :finished
 fileclose handle
+handleopen = 0
+if cleaned <> 1 goto failed
 strlen archiveHash
 if result <> 64 goto failed
-sprintf2 command 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "__FINALIZER__" -ExpectedSHA256 "%s"' archiveHash
+sprintf2 command __FINALIZE_COMMAND__ archiveHash
 exec command 'hide' 1
 if result <> 0 goto failed
 fileopen statehandle statusfile 0
 filewriteln statehandle 'OK'
 fileclose statehandle
-messagebox finalfile 'SUCCESS - Return this file'
+messagebox finalfile 'SUCCESS - Linux temporary directory removed'
 end
 :receivefailed
-fileclose handle
+if uploadopen = 1 fileclose uploadhandle
+uploadopen = 0
+if handleopen = 1 fileclose handle
+handleopen = 0
+if cleaned = 1 goto failed
+testlink
+if result <> 2 goto cleanupfailed
+; Interrupt the foreground supervisor; its EXIT trap stops collectors and cleans up.
+send #3
+timeout = 30
+waitln 'MC_CLEANED:__RUN_ID__' 'MC_CLEANUP_FAILED:'
+if result <> 1 goto cleanupfailed
+cleaned = 1
+goto failed
+:cleanupfailed
+if uploadopen = 1 fileclose uploadhandle
+uploadopen = 0
+if handleopen = 1 fileclose handle
+handleopen = 0
+fileopen statehandle statusfile 0
+filewriteln statehandle 'CLEANUP_UNCONFIRMED'
+fileclose statehandle
+messagebox 'Collection failed. Cleanup could not be confirmed. Reconnect and verify /tmp/asset-integrity-check is absent before finishing the work. Do not use partial files.' 'Linux cleanup not confirmed'
+end
 :failed
 fileopen statehandle statusfile 0
 filewriteln statehandle 'FAILED'
 fileclose statehandle
-messagebox 'Collection failed. Do not return partial files. Contact the requester with the terminal error.' 'Collection failed'
+messagebox 'Collection failed. Do not use partial files. Check the terminal error.' 'Collection failed'
+end
+:loginfailed
+fileopen statehandle statusfile 0
+filewriteln statehandle 'FAILED'
+fileclose statehandle
+messagebox 'SSH login or shell verification failed. Check the configured hosts, ports, authentication and prompt patterns. No collection files were created on Linux.' 'SSH login failed'
 end

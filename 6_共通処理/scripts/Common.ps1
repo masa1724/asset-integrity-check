@@ -74,6 +74,8 @@ function Get-ConfigKeyMap {
         Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
         TeraTermPath='Collect_TeraTermPath';SshHost='Collect_SshHost';ExpectedHost='Collect_ExpectedHost';AwsProfile='Collect_AwsProfile'
+        SshPort='Collect_SshPort';SshUser='Collect_SshUser';SshPassword='Collect_SshPassword';SshPrompt='Collect_SshPrompt'
+        SecondSshHost='Collect_SecondSshHost';SecondSshPort='Collect_SecondSshPort';SecondSshUser='Collect_SecondSshUser';SecondSshPassword='Collect_SecondSshPassword';SecondSshPrompt='Collect_SecondSshPrompt'
         CollectLocal='Compare_CollectLocal';FileSets='Compare_FileSets';S3Sets='Compare_S3Sets';DiffMaxLines='Compare_DiffMaxLines'
         DisplayName='Compare_DisplayName';ReportOrder='Compare_ReportOrder'
     }

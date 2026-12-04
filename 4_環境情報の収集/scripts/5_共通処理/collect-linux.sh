@@ -20,8 +20,14 @@ scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
 case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
 if [[ ,$scopes, == *,s3,* ]]; then command -v aws >/dev/null; fi
 [[ $(hostname -f) == "$EXPECTED_HOST" ]] || { printf 'MC_ERROR: unexpected host\n' >&2; exit 2; }
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"; unset SQLCMDPASSWORD' EXIT
+[[ ${ASSET_CHECK_RUN_ID:-} =~ ^[a-f0-9]{32}$ && -n ${ASSET_CHECK_RUN_ROOT:-} ]]
+[[ -d $ASSET_CHECK_RUN_ROOT && ! -L $ASSET_CHECK_RUN_ROOT ]]
+[[ $(cat "$ASSET_CHECK_RUN_ROOT/.session") == "$ASSET_CHECK_RUN_ID" ]]
+work=$ASSET_CHECK_RUN_ROOT/work
+mkdir -m 700 -- "$work"
+mkdir -m 700 -- "$work/tmp"
+export TMPDIR=$work/tmp
+trap 'unset SQLCMDPASSWORD' EXIT
 auth=()
 if [[ -n $DB_USER ]]; then
     auth=(-U "$DB_USER")
@@ -69,15 +75,7 @@ source scripts/linux/collect-s3.sh
     cat "$work/records"
 } > "$work/snapshot.txt"
 tar --format=ustar -czf "$work/result.tar.gz" -C "$work" snapshot.txt
-if [[ -n ${2:-} ]]; then
-    output=$2
-    [[ $output == *.tar.gz && ! -e $output && ! -e $output.partial ]]
-    cp -- "$work/result.tar.gz" "$output.partial"
-    mv -- "$output.partial" "$output"
-    printf 'SUCCESS: %s\n' "$output"
-    exit 0
-fi
 # The macro decodes one archive and validates its SHA-256 before finalizing it.
 printf 'MC_HASH:%s\n' "$(hashfile "$work/result.tar.gz")"
 base64 -w160 "$work/result.tar.gz" | while IFS= read -r part; do printf 'MC_PART:%s\n' "$part"; done
-printf 'MC_DONE: %s\n' "$ENV_NAME"
+# linux-session.sh acknowledges completion only after removing the whole session.

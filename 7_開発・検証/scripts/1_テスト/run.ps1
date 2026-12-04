@@ -213,9 +213,26 @@ if(Test-Path -LiteralPath $Bash){
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim();$unixRepo=(& $Bash -c 'cygpath -u "$1"' -- $repo).Trim()
     $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $payload.Payload)
     $env:TEST_DDL=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'ddl.records')).Trim();$env:TEST_DATA=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'data.records')).Trim()
+    function Invoke-TestLinuxSession($Payload,[string]$LogName){
+        # The production root is fixed; tests substitute an isolated output folder.
+        & tar.exe -czf $Payload.Archive -C $Payload.Payload .
+        if($LASTEXITCODE){throw 'Test payload tar creation failed.'}
+        $fixture=Join-Path $testRoot ('linux-session-'+[Guid]::NewGuid().ToString('N'))
+        $supervisor=Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/linux-session.sh'
+        $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh'
+        $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
+        $driverAction=if($Payload.Transport -eq 'terminal'){'collect-terminal'}else{'collect'}
+        $lines=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" "$6" "$5"' -- $unixBin $driver.Replace('\','/') $supervisor.Replace('\','/') $fixture.Replace('\','/') $Payload.Archive.Replace('\','/') $driverAction 2> (Join-Path $testRoot $LogName))
+        $script:linuxExitCode=$LASTEXITCODE;$ErrorActionPreference=$old
+        return $lines
+    }
+    $generatedMacro=[IO.File]::ReadAllText($payload.Macro)
+    if($generatedMacro -match '__[A-Z_]+__' -or -not $generatedMacro.Contains('MC_CLEANED:'+$payload.RunId) -or -not $generatedMacro.Contains('/tmp/asset-integrity-check/payload.tar.gz')){throw 'Linux macro does not require the session cleanup acknowledgement.'}
+    $bootstrapChunks=@([regex]::Matches($generatedMacro,"(?m)^sendln '([A-Za-z0-9+/=]{1,160})'$")|ForEach-Object{$_.Groups[1].Value}) -join ''
+    if([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($bootstrapChunks)) -cne [IO.File]::ReadAllText((Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/linux-session.sh')).Replace("`r`n","`n")){throw 'In-memory Linux bootstrap differs from its source.'}
     $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
-    $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" IT1' -- $unixBin (Join-Path $payload.Payload 'scripts/linux/collect-linux.sh').Replace('\','/') 2> (Join-Path $testRoot 'linux.stderr'))
-    $rc=$LASTEXITCODE;$ErrorActionPreference=$old
+    $wire=@(Invoke-TestLinuxSession $payload 'linux.stderr')
+    $rc=$script:linuxExitCode;$ErrorActionPreference=$old
     if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux collection failed. See $testRoot/linux.stderr"}
     $encoded=Join-Path $testRoot 'linux.b64.partial';[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
     $archive=Join-Path $testRoot 'IT1.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
@@ -225,6 +242,20 @@ if(Test-Path -LiteralPath $Bash){
     foreach($key in $assetMaps.Keys){if(-not $actual.ContainsKey($key) -or $actual[$key].Hash -cne $assetMaps[$key].Hash){throw 'Linux asset/hash/body differs.'}}
     if($captured[1] -cne ('P|'+$planId)){throw 'Linux collection plan identity differs from LOCAL.'}
     if($captured[3] -cne ('C|'+($scopes -join ','))){throw 'Linux collected scopes do not match the config.'}
+    $twoHopContext=$context.Clone();$twoHopContext.Config=$context.Config.Clone();$twoHopContext.Config.SecondSshHost='final-linux.example.internal'
+    $twoHopPayload=New-LinuxPayload $twoHopContext (Get-CollectionSql $context.Plan) $scopes $info
+    $twoHopMacro=[IO.File]::ReadAllText($twoHopPayload.Macro)
+    if($twoHopPayload.Transport -ne 'terminal' -or $twoHopMacro -match '(?m)^scpsend ' -or -not $twoHopMacro.Contains('MC_UPLOAD_END:'+$twoHopPayload.RunId)){throw 'Two-hop collection must send its payload to the final terminal instead of SCP hop one.'}
+    $cfgFile=Join-Path $twoHopPayload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $twoHopPayload.Payload)
+    $twoHopWire=@(Invoke-TestLinuxSession $twoHopPayload 'linux-two-hop.stderr')
+    if($script:linuxExitCode -ne 0 -or $twoHopWire[-1] -cne 'MC_DONE: IT1'){throw "Two-hop terminal collection failed. See $testRoot/linux-two-hop.stderr"}
+    $twoHopBody=Join-Path $testRoot 'linux-two-hop.b64.partial';[IO.File]::WriteAllText($twoHopBody,(@($twoHopWire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
+    $twoHopArchive=Join-Path $testRoot 'IT1-two-hop.tar.gz';$twoHopHash=@($twoHopWire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
+    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $twoHopBody -OutputPath $twoHopArchive -ExpectedSHA256 $twoHopHash
+    if($LASTEXITCODE){throw 'Two-hop collection archive decoding failed.'}
+    $twoHopRecords=Read-ArchiveSnapshot $twoHopArchive;$twoHopAssets=Get-SnapshotAssets (Read-SnapshotRecords @($twoHopRecords|Select-Object -Skip 5))
+    foreach($key in $assetMaps.Keys){if(-not $twoHopAssets.ContainsKey($key) -or $twoHopAssets[$key].Hash -cne $assetMaps[$key].Hash){throw 'Two-hop upload changed the DB/FILE/S3 snapshot contents.'}}
+    Write-Host 'PASS: two-hop terminal transfer reaches the final session; DB/FILE/S3 hashes and archive validation remain identical'
     foreach($combination in @(@{File=$true;S3=$false;Expected='ddl,data,files'},@{File=$false;S3=$true;Expected='ddl,data,s3'})){
         $cfg=$context.Config.Clone();$cfg.CollectFILE=$combination.File;$cfg.CollectS3=$combination.S3
         if((@(Get-TargetScopes $cfg) -join ',') -cne $combination.Expected){throw 'Independent FILE/S3 collection settings were not applied.'}
@@ -237,8 +268,8 @@ if(Test-Path -LiteralPath $Bash){
     $dbInfo=Get-InputMetadata $dbContext.Config $dbContext.Plan $dbScopes
     $dbPayload=New-LinuxPayload $dbContext (Get-CollectionSql $dbContext.Plan) $dbScopes $dbInfo
     $env:TEST_AWS_FAIL='1';$old=$ErrorActionPreference;$ErrorActionPreference='Continue'
-    $dbWire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" IT1' -- $unixBin (Join-Path $dbPayload.Payload 'scripts/linux/collect-linux.sh').Replace('\','/') 2> (Join-Path $testRoot 'linux-db.stderr'))
-    $rc=$LASTEXITCODE;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null
+    $dbWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db.stderr')
+    $rc=$script:linuxExitCode;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null
     if($rc -ne 0 -or $dbWire[-1] -cne 'MC_DONE: IT1'){throw 'DB-only collection accessed FILE or S3.'}
     Test-Compare 0 -Files @($results[0],$archive,$results[2])
     Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar/base64 return'
