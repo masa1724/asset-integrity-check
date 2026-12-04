@@ -53,24 +53,24 @@ flowchart LR
 
 | 区分 | 作成元（実行場所） | 出力物 | 出力場所 | 参照元・用途 |
 |---|---|---|---|---|
-| 生成物 | 2_Git資材の取得（比較用Windows） | Git資材のフォルダ | `2_Git資材の取得/outputs/<Folder>/` | 2の再取得、3のSQL適用、5のFILE・S3比較元として参照 |
-| 生成物 | 2_Git資材の取得（比較用Windows） | Git取得記録（git-sync.json） | `2_Git資材の取得/outputs/git-sync.json` | 5が取得日時・ブランチ・コミット等をレポートに記録 |
-| 生成物 | 3_ローカルDB最新化（比較用Windows） | 比較専用DB | LOCALの `Common_Server` で指定したSQL Server内の、`Common_Database` で指定したDB | 5が比較元のDDL・登録済みデータを取得 |
-| 生成物 | 3_ローカルDB最新化（比較用Windows） | DB最新化記録（db-update.json） | `3_ローカルDB最新化/outputs/db-update.json` | 5がローカルDBの最新化状態・適用コミット・設定を確認 |
-| 生成物 | 4_環境情報の収集（踏み台Windowsから起動） | 環境の収集アーカイブ（ZIP／tar.gz） | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux） | 今回使用する1つを比較用Windowsの同じ相対パスへコピーし、5が読み取る |
-| 一時資材 | 4のLinuxBridge.ps1（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/runtime-<GUID>/` | SQL・SH・環境設定・ログイン情報を含む生成マクロ、二段階SSH用のpayload.b64等を使用。LinuxBridge.ps1の終了処理で削除 |
-| 一時資材 | 4のlinux-session.sh（Linux。マクロからメモリ上で起動） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check/`（実行識別用の `.session` を含む） | 転送・展開・収集作業を集約。正常・異常終了時にフォルダごと削除し、削除確認後に収集完了を通知 |
-| 一時資材 | 4のcollect-linux.ttl（踏み台WindowsからLinuxへ転送） | 転送アーカイブ（Linux） | `/tmp/asset-integrity-check/payload.tar.gz` | Linuxへの転送・展開に使用。linux-session.shが一時フォルダごと削除 |
-| 一時資材 | 4のlinux-session.sh（最終接続先Linux） | 端末転送用Base64ファイル（Linux） | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHの端末経由で受信した資材をアーカイブへ復元。終了時に一時フォルダごと削除 |
-| 一時資材 | 4のlinux-session.sh（Linux） | 展開用一時フォルダ（Linux） | `/tmp/asset-integrity-check/payload/` | 転送したSQL・SH・環境設定の展開・実行に使用。終了時に一時フォルダごと削除 |
-| 一時資材 | 4のcollect-linux.sh（Linux） | 収集作業用一時フォルダ（Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQL結果・取得ファイル・生成アーカイブを一時保存。linux-session.shが収集プロセスの停止後に一時フォルダごと削除 |
-| 生成物 | 5_比較レポート作成（比較用Windows） | 比較レポート（comparison.xlsx） | `5_比較レポート作成/outputs/comparison.xlsx` | 比較結果・差分詳細・日時・入力情報をExcelで確認 |
-| 生成物 | 5_比較レポート作成（比較用Windows。ローカル資材を収集する場合） | ローカル資材の収集結果（baseline一式・sources.json） | `5_比較レポート作成/outputs/1_ローカル資材の収集結果/` 内の `baseline.txt`・`baseline.sha256`・`baseline.json`・`sources.json` | 5が同じ実行内で比較・入力情報の記録に使用 |
-| 生成物 | 5_比較レポート作成（比較用Windows） | 差分詳細の参照ファイル（2_差分詳細） | `5_比較レポート作成/outputs/2_差分詳細/<実行ID>/index.csv`<br>`5_比較レポート作成/outputs/2_差分詳細/<実行ID>/<環境ID>/` 内の定義・データ・テキスト本文・参照案内 | 差分詳細シートのリンクから確認。5が次回成功時に前回分を削除 |
-| 一時資材 | 5のCompare-Results.ps1（比較用Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での二重実行を防止。比較処理終了時に自動削除 |
-| 生成物 | 7_開発・検証（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | 7のテスト・Excel検証処理で使用 |
-| 生成物 | 2・3、およびローカル資材を収集する5（比較用Windows） | DDL比較対象テーブル一覧（ddl-targets.json） | `1_設定/outputs/ddl-targets.json` | `LocalDb_UpdateScripts.DDL` のSQLから生成。4・5がDDL対象を決定し、収集先へは `1_設定` と一緒にコピー |
-| 一時資材 | 3・4・5のSQL実行処理（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQL・収集結果に使用。各SQL実行処理の終了時に削除 |
+| 生成物 | 2_Git資材の取得<br>（比較用Windows） | Git資材のフォルダ | `2_Git資材の取得/outputs/<Folder>/` | 2の再取得、3のSQL適用、5のFILE・S3比較元として参照 |
+| 生成物 | 2_Git資材の取得<br>（比較用Windows） | Git取得記録（git-sync.json） | `2_Git資材の取得/outputs/git-sync.json` | 5が取得日時・ブランチ・コミット等をレポートに記録 |
+| 生成物 | 3_ローカルDB最新化<br>（比較用Windows） | 比較専用DB | LOCALの `Common_Server` で指定したSQL Server内の、`Common_Database` で指定したDB | 5が比較元のDDL・登録済みデータを取得 |
+| 生成物 | 3_ローカルDB最新化<br>（比較用Windows） | DB最新化記録（db-update.json） | `3_ローカルDB最新化/outputs/db-update.json` | 5がローカルDBの最新化状態・適用コミット・設定を確認 |
+| 生成物 | 4_環境情報の収集<br>（踏み台Windowsから起動） | 環境の収集アーカイブ（ZIP／tar.gz） | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux） | 今回使用する1つを比較用Windowsの同じ相対パスへコピーし、5が読み取る |
+| 一時資材 | 4のLinuxBridge.ps1<br>（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/runtime-<GUID>/` | SQL・SH・環境設定・ログイン情報を含む生成マクロ、二段階SSH用のpayload.b64等を使用。LinuxBridge.ps1の終了処理で削除 |
+| 一時資材 | 4のlinux-session.sh<br>（Linux。マクロからメモリ上で起動） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check/`（実行識別用の `.session` を含む） | 転送・展開・収集作業を集約。正常・異常終了時にフォルダごと削除し、削除確認後に収集完了を通知 |
+| 一時資材 | 4のcollect-linux.ttl<br>（踏み台WindowsからLinuxへ転送） | 転送アーカイブ（Linux） | `/tmp/asset-integrity-check/payload.tar.gz` | Linuxへの転送・展開に使用。linux-session.shが一時フォルダごと削除 |
+| 一時資材 | 4のlinux-session.sh<br>（最終接続先Linux） | 端末転送用Base64ファイル（Linux） | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHの端末経由で受信した資材をアーカイブへ復元。終了時に一時フォルダごと削除 |
+| 一時資材 | 4のlinux-session.sh<br>（Linux） | 展開用一時フォルダ（Linux） | `/tmp/asset-integrity-check/payload/` | 転送したSQL・SH・環境設定の展開・実行に使用。終了時に一時フォルダごと削除 |
+| 一時資材 | 4のcollect-linux.sh<br>（Linux） | 収集作業用一時フォルダ（Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQL結果・取得ファイル・生成アーカイブを一時保存。linux-session.shが収集プロセスの停止後に一時フォルダごと削除 |
+| 生成物 | 5_比較レポート作成<br>（比較用Windows） | 比較レポート（comparison.xlsx） | `5_比較レポート作成/outputs/comparison.xlsx` | 比較結果・差分詳細・日時・入力情報をExcelで確認 |
+| 生成物 | 5_比較レポート作成<br>（比較用Windows。ローカル資材を収集する場合） | ローカル資材の収集結果（baseline一式・sources.json） | `5_比較レポート作成/outputs/1_ローカル資材の収集結果/` 内の `baseline.txt`・`baseline.sha256`・`baseline.json`・`sources.json` | 5が同じ実行内で比較・入力情報の記録に使用 |
+| 生成物 | 5_比較レポート作成<br>（比較用Windows） | 差分詳細の参照ファイル（2_差分詳細） | `5_比較レポート作成/outputs/2_差分詳細/<実行ID>/index.csv`<br>`5_比較レポート作成/outputs/2_差分詳細/<実行ID>/<環境ID>/` 内の定義・データ・テキスト本文・参照案内 | 差分詳細シートのリンクから確認。5が次回成功時に前回分を削除 |
+| 一時資材 | 5のCompare-Results.ps1<br>（比較用Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での二重実行を防止。比較処理終了時に自動削除 |
+| 生成物 | 7_開発・検証<br>（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | 7のテスト・Excel検証処理で使用 |
+| 生成物 | 2・3、およびローカル資材を収集する5<br>（比較用Windows） | DDL比較対象テーブル一覧（ddl-targets.json） | `1_設定/outputs/ddl-targets.json` | `LocalDb_UpdateScripts.DDL` のSQLから生成。4・5がDDL対象を決定し、収集先へは `1_設定` と一緒にコピー |
+| 一時資材 | 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQL・収集結果に使用。各SQL実行処理の終了時に削除 |
 | 一時資材 | 2・3・4・5の各出力処理 | 確定前の出力ファイル（*.partial） | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial`<br>`5_比較レポート作成/outputs/comparison.xlsx.partial`<br>`5_比較レポート作成/outputs/1_ローカル資材の収集結果/` 内の `baseline.txt.partial`・`baseline.json.partial` | 完了後に正式名へ切り替えるか削除。比較には使用しない |
 
 `4_環境情報の収集/outputs/<環境ID>/` は、踏み台Windowsでは収集結果の出力先、比較用Windowsでは5の入力置き場です。
