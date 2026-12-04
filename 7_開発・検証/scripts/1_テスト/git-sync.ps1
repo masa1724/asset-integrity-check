@@ -60,8 +60,7 @@ $harnessScripts=Join-Path $consumer '2_Git資材の取得/scripts'
 $harnessCommon=Join-Path $consumer '6_共通処理/scripts'
 New-Item -ItemType Directory -Force -Path $harnessScripts,$harnessCommon,(Join-Path $consumer '1_設定') | Out-Null
 foreach($file in @('Sync-GitSources.ps1','GitSync.ps1')){Copy-Item -LiteralPath (Join-Path $toolRoot ('2_Git資材の取得/scripts/'+$file)) -Destination $harnessScripts}
-Copy-Item -LiteralPath (Join-Path $toolRoot '6_共通処理/scripts/Common.ps1') -Destination $harnessCommon
-Copy-Item -LiteralPath (Join-Path $toolRoot '6_共通処理/scripts/Paths.ps1') -Destination $harnessCommon
+Get-ChildItem -LiteralPath (Join-Path $toolRoot '6_共通処理/scripts') -Filter '*.ps1' -File | Copy-Item -Destination $harnessCommon
 $configText="@{ Common_Name='LOCAL'; Common_Role='Reference'; Common_Platform='Windows'; Common_Server='localhost'; Common_Database='unused'; Common_User=''; Common_Password=''; Git_Sources=@(@{Folder='wrapped';Url='"+$origin.Replace("'","''")+"';Branch='release';Commit=''}) }"
 [IO.File]::WriteAllText((Join-Path $consumer '1_設定/LOCAL.psd1'),$configText,(New-Object Text.UTF8Encoding $true))
 $engine=(Get-Process -Id $PID).Path
@@ -71,4 +70,15 @@ $metadata=[IO.File]::ReadAllText((Join-Path $consumer '2_Git資材の取得/outp
 $manifest=$metadata.GitSync
 if (@($manifest).Count -ne 1 -or $manifest.Folder -cne 'wrapped' -or -not $manifest.ActualCommit) { throw 'SyncSources success manifest is missing.' }
 if(Test-Path -LiteralPath (Join-Path $consumer '5_比較レポート作成/outputs/2_ツール管理情報')){throw 'Git sync created a management folder.'}
+Write-Utf8 (Join-Path $producer 'table-fixture.sql') 'CREATE TABLE dbo.FromGitSync (id int);'
+[void](Invoke-SourceGit @('-C',$producer,'add','table-fixture.sql'))
+[void](Invoke-SourceGit @('-C',$producer,'-c','user.name=SelfTest','-c','user.email=selftest@example.invalid','commit','-m','ddl-selection'))
+[void](Invoke-SourceGit @('-C',$producer,'push','origin','release'))
+$configText=$configText.Substring(0,$configText.LastIndexOf('}'))+"; LocalDb_GitRoot='../2_Git資材の取得/outputs/wrapped'; Collect_Schemas=@('dbo'); LocalDb_UpdateScripts=@{DDL=@('table-*.sql');DML=@()} }"
+[IO.File]::WriteAllText((Join-Path $consumer '1_設定/LOCAL.psd1'),$configText,(New-Object Text.UTF8Encoding $true))
+& $engine -NoProfile -ExecutionPolicy Bypass -File (Join-Path $harnessScripts 'Sync-GitSources.ps1') *> (Join-Path $fixture 'wrapper-ddl.log')
+if($LASTEXITCODE){throw 'Git sync with DDL target extraction failed.'}
+$selection=Read-LocalMetadata (Join-Path $consumer '1_設定/outputs/ddl-targets.json')
+if(@($selection.Tables).Count -ne 1 -or $selection.Tables[0].Table -cne 'FromGitSync'){throw 'Git retrieval did not prepare the offline DDL table selection.'}
+Write-Host 'PASS: Git retrieval prepares DDL targets without connecting to the local database'
 Write-Host "PASS: clone, pull, omitted HEAD, commit pin/repeat, branch switch, authorized discard, managed path/origin guards and gitignore. Fixtures: $fixture"

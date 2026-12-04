@@ -2,8 +2,7 @@
     # IT1.psd1にコピーして編集。起動時の-Environment IT1に対応します。
 
     # ===== 共通設定（Common_：全機能から使用） =====
-    Common_Name = 'IT1' # ファイル名と一致する環境ID。
-    Common_Role = 'Target'
+    Common_Name = 'IT1' # ファイル名と一致する環境ID。Excelの環境名にも使用します。
     Common_Platform = 'Linux'
     # Linuxから接続できるSQL Server・DB。収集操作だけを行います。
     Common_Server = 'it1-sql'
@@ -13,40 +12,32 @@
     Common_Password = 'REPLACE_WITH_DB_PASSWORD'
 
     # ===== 4_環境情報の収集（Collect_） =====
-    # 収集対象。falseなら収集せずExcelで点検対象外。両方falseならDBのみ収集。
-    Collect_FileEnabled = $true
-    Collect_S3Enabled = $true
-    # Tera Term 5のttermpro.exe。空なら標準インストール先を探します。
-    Collect_TeraTermPath = ''
-    # 1段目のSSH接続先。1段構成なら収集先、2段構成なら中継Linuxを指定します。
-    # 省略・空文字ならExpectedHostを使用します。
-    Collect_SshHost = 'it1.example.internal'
-    Collect_SshPort = 22
     # DB認証とは別のSSH認証。両方設定すれば自動ログインします。
     # パスワードを空にすれば、Tera Termの認証画面で入力・公開鍵等を選択します。
     Collect_SshUser = 'app_user'
     Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
-    # ログイン後のシェルプロンプトを待つ正規表現。通常は変更不要です。
-    Collect_SshPrompt = '[#$>] ?$'
-    # ===== 2段目のSSH接続（不要ならHost・User・Passwordを空にする） =====
-    # 設定した場合だけ1段目のLinuxから追加SSH。例: 'it1.example.internal'
-    Collect_SecondSshHost = ''
-    Collect_SecondSshPort = 22
-    Collect_SecondSshUser = ''
-    # 空ならLinuxのSSHで認証します。設定時はUserも必須です。
-    Collect_SecondSshPassword = ''
-    Collect_SecondSshPrompt = '[#$>] ?$'
-    # ===== 最終接続先での収集 =====
-    # 最終的な収集先Linuxのhostname -fと完全一致させます。1段目の名前ではありません。
-    Collect_ExpectedHost = 'it1.example.internal'
-    # LOCALのCompare_FileSetsのIdに対するLinuxの絶対ディレクトリ。
+    # SSH接続先。二段階SSHでは1段目の中継Linuxを指定します。
+    Collect_SshHost = 'it1.example.internal'
+    # キーはLOCALのCompare_FileSetsと同じ比較ID。値はLinuxの絶対パス。
+    # 起点があれば収集し、@{}なら点検対象外。FILE・S3は別々に指定します。
+    # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
+    # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
     # LOCALのCompare_S3SetsのIdに対する配置先。URIの末尾/は必須。
+    # S3の認証は、収集先LinuxのAWS CLI標準設定を使用します。
+    # falseでも起点自身と直下の末尾/オブジェクトは対象。下位のオブジェクトは取得しません。
     Collect_S3Roots = @{ assets='s3://example-it1/assets/' }
-    # 既存AWS CLIプロファイル名。空なら標準の認証情報チェーン。
-    Collect_AwsProfile = ''
 
     # ===== 5_比較レポート作成（Compare_） =====
-    Compare_DisplayName = 'IT1環境'
     Compare_ReportOrder = 20 # Excelの環境列を小さい順に並べます。
+
+    # ===== 追加設定（必要な場合だけコメントを外す） =====
+    # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
+    # 二段階SSHを行う場合だけ、2段目の接続先・認証を指定します。
+    # Collect_SecondSshHost = 'it1.example.internal'
+    # Collect_SecondSshUser = 'app_user'
+    # Collect_SecondSshPassword = 'REPLACE_WITH_SECOND_SSH_PASSWORD'
+    # 標準以外の設定を使用する場合。SSHポートは省略時22です。
+    # Collect_SshPort = 2222
+    # Collect_TeraTermPath = 'C:/Program Files/teraterm5/ttermpro.exe'
 }

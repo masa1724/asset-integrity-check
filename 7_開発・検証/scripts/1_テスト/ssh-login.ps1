@@ -11,11 +11,12 @@ function Assert-Rejected($Action,[string]$Label) {
 }
 $secret='unique-ssh-'+[char]39+'"; $%\tail'
 $secondSecret='second-ssh-'+[char]39+'"% $\tail'
-$base=@{Name='IT1';ExpectedHost='final.example.internal';SshHost='gateway.example.internal';SshPort=2222;SshUser='ssh_operator';SshPassword=$secret;Server='sql';Database='db';User='db_operator';Password='only-db-secret';FileRoots=@{};S3Roots=@{}}
+$base=@{Name='IT1';SshHost='gateway.example.internal';SshPort=2222;SshUser='ssh_operator';SshPassword=$secret;Server='sql';Database='db';User='db_operator';Password='only-db-secret';FileRoots=@{};S3Roots=@{}}
 $direct=Get-LinuxSshSettings $base
 if($direct.First.Port -ne 2222 -or $null -ne $direct.Second){throw 'Direct SSH selected a second hop.'}
-$fallback=$base.Clone();$fallback.SshHost=''
-if((Get-LinuxSshSettings $fallback).First.Host -cne $base.ExpectedHost){throw 'Empty SSH host did not fall back to ExpectedHost.'}
+$missing=$base.Clone();$missing.Remove('SshHost');Assert-Rejected {Get-LinuxSshSettings $missing} 'missing SSH host'
+$empty=$base.Clone();$empty.SshHost='';Assert-Rejected {Get-LinuxSshSettings $empty} 'empty SSH host'
+foreach($data in @(@{Collect_ExpectedHost='removed'},@{Collect_AwsProfile='removed'})){Assert-Rejected {ConvertFrom-EnvironmentConfig $data} 'removed config key'}
 $interactive=$base.Clone();$interactive.SshUser='';$interactive.SshPassword=''
 $manual=New-SshLoginMacro (Get-LinuxSshSettings $interactive) ('a'*32)
 if(-not $manual.Contains('/ask4passwd') -or $manual.Contains('/passwd=')){throw 'Interactive authentication was not retained when credentials were empty.'}
@@ -42,6 +43,7 @@ foreach($entry in @(@{Name='direct';Config=$base;Transport='scp'},@{Name='two-ho
         $rendered=[IO.File]::ReadAllText($payload.Macro)
         if($rendered -match '__[A-Z_]+__' -or $payload.Transport -ne $entry.Transport){throw 'SSH macro rendering did not preserve the selected route.'}
         $environmentText=[IO.File]::ReadAllText((Join-Path $payload.Payload 'config/IT1.env'))
+        if($environmentText.Contains('EXPECTED_HOST=') -or $environmentText.Contains('AWS_PROFILE_NAME=')){throw 'Removed configuration was included in the Linux payload.'}
         if($environmentText.Contains('unique-ssh-') -or $environmentText.Contains('second-ssh-') -or $environmentText.Contains('ssh_operator') -or $environmentText.Contains('final_operator')){throw 'SSH credentials were included in the Linux payload.'}
         if($entry.Transport -eq 'terminal' -and ($rendered -match '(?m)^scpsend ' -or -not $rendered.Contains('MC_UPLOAD_END:'))){throw 'Two-hop route did not use final-terminal upload.'}
         if($entry.Transport -eq 'scp' -and $rendered.Contains('LOGIN2:')){throw 'The direct route executed a second login.'}

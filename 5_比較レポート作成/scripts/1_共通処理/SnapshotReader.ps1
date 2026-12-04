@@ -104,7 +104,8 @@ function Read-SnapshotRecords([string[]]$Lines) {
         $required=$r.Kind -in @('D','M','T','L','I') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
         if ($required -and $null -eq $body) { throw "Required body is missing: $($r.Name)" }
-        if (-not $required -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
+        $archive=$r.Kind -in @('F','S') -and $r.Name -match '(?i)\.(jar|zip)\z'
+        if (-not $required -and -not $archive -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
         $r.Body=$body
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
         if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne (Get-ContentHash ([byte[]]@())))) { throw 'Invalid 0-byte S3 marker.' }
@@ -124,10 +125,14 @@ function Get-SnapshotAssets($Snapshot) {
     $assets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($r in $Snapshot.Records) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
+        if($r.Kind -eq 'A'){
+            $assets.Add(('A|'+$r.Key),[pscustomobject]@{Category=$r.ArchiveType;Name=$r.Name;SourceName=$r.ArchiveName;Hash=$r.Hash;Scope=$(if($r.ArchiveKind -eq 'F'){'files'}else{'s3'});ArchiveOwner=$r.ArchiveOwner;UseReference=$r.UseReference})
+            continue
+        }
         $category=switch ($r.Kind) { 'D' {'DB(DDL)'} 'F' {'FILE'} default {'S3'} }
         $name=$r.Name
         if ($r.Kind -eq 'Z') { $name+='（0byteマーカー）' }
-        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}default{'s3'}})})
+        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}default{'s3'}})})
     }
     $unicode=[Text.Encoding]::Unicode
     foreach ($table in @($Snapshot.Records | Where-Object { $_.Kind -eq 'T' })) {

@@ -1,0 +1,171 @@
+﻿param([string]$Bash='C:/Program Files/Git/bin/bash.exe')
+$ErrorActionPreference='Stop'
+$root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1')
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/Collect-LocalInputs.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/ArchiveAssets.ps1')
+. (Join-Path $PSScriptRoot 'fixtures.ps1')
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$output=Join-Path $root ('7_開発・検証/outputs/archive-test-'+[Guid]::NewGuid().ToString('N'))
+$configs=Join-Path $output '1_設定';$localFiles=Join-Path $output 'local/files';$localS3=Join-Path $output 'local/s3'
+foreach($folder in @($configs,$localFiles,$localS3)){[void][IO.Directory]::CreateDirectory($folder)}
+function Write-TestArchive([string]$Path,[object[]]$Entries,[int]$Revision=0){
+    if(Test-Path -LiteralPath $Path){Remove-Item -LiteralPath $Path}
+    $archive=[IO.Compression.ZipFile]::Open($Path,[IO.Compression.ZipArchiveMode]::Create)
+    try{foreach($item in $Entries){
+        $entry=$archive.CreateEntry($item.Name,[IO.Compression.CompressionLevel]::Optimal)
+        $entry.LastWriteTime=[DateTimeOffset]::new(2026,1,1+$Revision,0,0,0,[TimeSpan]::Zero)
+        if($item.ContainsKey('Attributes')){$entry.ExternalAttributes=$item.Attributes}
+        [byte[]]$bytes=if($item.Value -is [byte[]]){,$item.Value}else{,([Text.Encoding]::UTF8.GetBytes([string]$item.Value))}
+        $stream=$entry.Open();try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+    }}finally{$archive.Dispose()}
+}
+function Save-TestConfig($Config){[IO.File]::WriteAllText((Join-Path $configs ($Config.Name+'.psd1')),(ConvertTo-EnvironmentConfigText $Config),(New-Object Text.UTF8Encoding $true))}
+$local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
+$local.Remove('UpdateScripts')
+$local.GitRoot=$output;$local.FileSets=@(@{Id='app';SourcePath=$localFiles});$local.S3Sets=@(@{Id='assets';SourcePath=$localS3;Markers=@()})
+$local.ArchiveFiles=@(@{Type='FILE';Id='app';Path='service.jar';UseReference=$false},@{Type='FILE';Id='app';Path='release.zip';UseReference=$true},@{Type='S3';Id='assets';Path='remote.zip';UseReference=$true})
+foreach($bad in @(@{Type='FILE';Id='app';Path='../escape.zip'},@{Type='FILE';Id='app';Path='*.jar'},@{Type='FILE';Id='unknown';Path='a.zip'},@{Type='FILE';Id='app';Path='a.zip';UseReference='false'})){
+    $cfg=$local.Clone();$cfg.ArchiveFiles=@($bad);$rejected=$false
+    try{[void](Get-ArchiveFileSpecs $cfg)}catch{$rejected=$true}
+    if(-not $rejected){throw 'Invalid archive config was accepted.'}
+}
+$noArchives=$local.Clone();$noArchives.ArchiveFiles=@()
+$legacyPlan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds=@('app');S3SetIds=@('assets')}
+if((Get-CollectionPlanId (Get-InspectionPlan $noArchives)) -cne (Get-CollectionPlanId $legacyPlan)){throw 'Archive-free configurations changed the existing collection plan identity.'}
+$toggled=$local.Clone();$toggled.ArchiveFiles=@(foreach($spec in $local.ArchiveFiles){$copy=$spec.Clone();$copy.UseReference=-not $copy.UseReference;$copy})
+if((Get-CollectionPlanId (Get-InspectionPlan $toggled)) -cne (Get-CollectionPlanId (Get-InspectionPlan $local))){throw 'Comparison-only UseReference settings require unnecessary target recollection.'}
+Save-TestConfig $local
+foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -ne 'CICD'){$cfg.SshHost='archive-linux'};Save-TestConfig $cfg}
+$entries=@(@{Name='conf/app.json';Value="{`"mode`":`"old`"}`n"},@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,1)},@{Name='empty.txt';Value=''})
+Write-TestArchive (Join-Path $localFiles 'release.zip') $entries
+Write-TestArchive (Join-Path $localS3 'remote.zip') $entries
+$targets=@{}
+foreach($name in @('IT1','IT2')){
+    $files=Join-Path $output ($name+'/files');$s3=Join-Path $output ($name+'/s3')
+    foreach($folder in @($files,$s3)){[void][IO.Directory]::CreateDirectory($folder)}
+    Copy-Item (Join-Path $localFiles 'release.zip') $files;Copy-Item (Join-Path $localS3 'remote.zip') $s3
+    Write-TestArchive (Join-Path $files 'service.jar') $entries
+    $targets[$name]=@{Files=$files;S3=$s3}
+}
+$reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $reference)
+$specs=@(Get-ArchiveFileSpecs $local);$plan=Get-InspectionPlan $local;$planId=Get-CollectionPlanId $plan
+function Save-TestResult([string]$Name,[switch]$OmitBodies){
+    $records=New-Object 'Collections.Generic.List[string]'
+    foreach($kind in @('F','S')){
+        $folder=if($kind -eq 'F'){$targets[$Name].Files}else{$targets[$Name].S3}
+        $id=if($kind -eq 'F'){'app'}else{'assets'}
+        $paths=@($specs|Where-Object{$_.Kind -ceq $kind}|ForEach-Object{$_.Path})
+        foreach($file in @(Get-FolderAssets $folder $paths)){
+            $key=Get-HexKey ($id+'/'+$file.Within);$records.Add($kind+'|'+$key+'|'+$file.SHA256)
+            if(-not $OmitBodies -and $null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $kind $key $file.SHA256 $file.Body))}
+        }
+    }
+    $cfg=Read-EnvironmentConfig $configs $Name
+    $records.AddRange([string[]]@(New-InfoRecords 'environment' (Get-InputMetadata $cfg $plan @('ddl','data','files','s3'))))
+    $path=Join-Path $output ($Name+'.zip');if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}
+    Write-SnapshotZip $path (@('V|2',('P|'+$planId),('E|'+$Name),'C|ddl,data,files,s3',('U|'+[DateTime]::UtcNow.ToString('o')))+$records.ToArray())
+    return $path
+}
+$it1=Save-TestResult IT1;$it2=Save-TestResult IT2
+$compare=Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1'
+function Test-ArchiveComparison([string]$Case,[int]$Code,[string[]]$Files=@($it1,$it2),[switch]$NoLocal){
+    $report=Join-Path $output ('reports/'+$Case);[void][IO.Directory]::CreateDirectory($report)
+    $arguments=@{ConfigDirectory=$configs;Results=$Files;ReportDirectory=$report}
+    if(-not $NoLocal){$arguments.ReferenceDirectory=$reference}
+    & $compare @arguments *> (Join-Path $report 'test.log')
+    if($LASTEXITCODE -ne $Code){throw "Archive case $Case returned $LASTEXITCODE, expected $Code. See $report/test.log"}
+    return (Join-Path $report 'comparison.xlsx')
+}
+$report=Test-ArchiveComparison 'matching' 0
+$rows=@(Get-ReportRows $report)
+$jar=@($rows|Where-Object{$_.B -eq 'app/service.jar!/conf/app.json'})
+if($jar.Count -ne 1 -or $jar[0].C -cne '（比較元なし）' -or $jar[0].E -cne $jar[0].F){throw 'A JAR without Git reference was not compared between target environments.'}
+if(-not @($rows|Where-Object{$_.B -eq 'assets/remote.zip!/pkg/Main.class' -and $_.C -ceq $_.E -and $_.E -ceq $_.F}).Count){throw 'S3 archive entries did not match the Git reference.'}
+Write-Host 'PASS: Git ZIP contents and reference-free JAR contents use their own comparison bases'
+
+$changed=@(@{Name='conf/app.json';Value="{`"mode`":`"new`"}`n"},@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,2)},@{Name='new.txt';Value='added'})
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $changed
+$it2=Save-TestResult IT2
+$report=Test-ArchiveComparison 'changed' 1
+$rows=@(Get-ReportRows $report)
+foreach($name in @('app/service.jar!/conf/app.json','app/service.jar!/pkg/Main.class')){if(-not @($rows|Where-Object{$_.B -ceq $name -and $_.E -cne $_.F}).Count){throw 'Archive entry change was missed.'}}
+if(-not @($rows|Where-Object{$_.B -eq 'app/service.jar!/empty.txt' -and $_.F -eq '（なし）'}).Count -or -not @($rows|Where-Object{$_.B -eq 'app/service.jar!/new.txt' -and $_.E -eq '（なし）'}).Count){throw 'Archive entry addition/deletion was missed.'}
+$details=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
+if(-not $details.DocumentElement.InnerText.Contains('IT1環境') -or -not $details.DocumentElement.InnerText.Contains('IT2環境') -or -not $details.DocumentElement.InnerText.Contains('mode')){throw 'Archive text differences were not included in the existing detail sheet.'}
+Write-Host 'PASS: archive text, binary, added and removed entries appear in the existing four-sheet report'
+
+Remove-Item -LiteralPath (Join-Path $targets.IT2.Files 'service.jar');$it2=Save-TestResult IT2
+$report=Test-ArchiveComparison 'missing-jar' 1
+if(-not @(Get-ReportRows $report|Where-Object{$_.B -eq 'app/service.jar' -and $_.F -eq '（なし）'}).Count){throw 'Missing archive was treated as an unavailable environment.'}
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $entries;$it2=Save-TestResult IT2
+[void](Test-ArchiveComparison 'one-environment' 2 -Files @($it1))
+[void](Test-ArchiveComparison 'environment-only' 0 -NoLocal)
+Remove-Item -LiteralPath (Join-Path $targets.IT1.Files 'service.jar'),(Join-Path $targets.IT2.Files 'service.jar')
+$it1=Save-TestResult IT1;$it2=Save-TestResult IT2
+$missingReport=Test-ArchiveComparison 'missing-everywhere' 2
+if(-not @(Get-ReportRows $missingReport|Where-Object{$_.B -eq 'app/service.jar' -and $_.E -eq '（なし）' -and $_.F -eq '（なし）'}).Count){throw 'A configured archive missing everywhere disappeared from the report.'}
+foreach($name in @('IT1','IT2')){Write-TestArchive (Join-Path $targets[$name].Files 'service.jar') $entries}
+$it1=Save-TestResult IT1;$it2=Save-TestResult IT2
+Write-Host 'PASS: missing target assets differ; a single applicable environment cannot claim a match'
+
+Write-TestArchive (Join-Path $targets.IT2.Files 'release.zip') $entries 1;$it2=Save-TestResult IT2
+$report=Test-ArchiveComparison 'packaging-only' 1
+$rows=@(Get-ReportRows $report)
+if(-not @($rows|Where-Object{$_.B -eq 'app/release.zip' -and $_.C -cne $_.F}).Count -or @($rows|Where-Object{$_.B.StartsWith('app/release.zip!/') -and $_.C -cne $_.F}).Count){throw 'Packaging differences changed internal content hashes.'}
+Copy-Item -LiteralPath (Join-Path $localFiles 'release.zip') -Destination $targets.IT2.Files -Force
+$it2=Save-TestResult IT2 -OmitBodies;[void](Test-ArchiveComparison 'missing-body' 2)
+$it2=Save-TestResult IT2
+Write-Host 'PASS: archive timestamps do not affect entry hashes; missing archive bodies require recollection'
+
+foreach($case in @(@{Name='invalid-path';Entries=@(@{Name='../escape.txt';Value='bad'})},@{Name='duplicate-entry';Entries=@(@{Name='same.txt';Value='a'},@{Name='same.txt';Value='b'})},@{Name='symlink-entry';Entries=@(@{Name='link';Value='target';Attributes=-1610612736})})){
+    Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $case.Entries;$it2=Save-TestResult IT2
+    [void](Test-ArchiveComparison $case.Name 2)
+}
+[IO.File]::WriteAllText((Join-Path $targets.IT2.Files 'service.jar'),'not a zip');$it2=Save-TestResult IT2
+[void](Test-ArchiveComparison 'corrupt-archive' 2)
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $entries;$it2=Save-TestResult IT2
+$original=$local.ArchiveFiles;$local.ArchiveFiles=@($original|Where-Object{$_.Path -ne 'release.zip'});Save-TestConfig $local
+[void](Test-ArchiveComparison 'changed-collection-plan' 2)
+$local.ArchiveFiles=$original;Save-TestConfig $local
+Write-Host 'PASS: invalid paths, duplicate entries, links, corruption and stale collection plans cannot report success'
+
+if(Test-Path -LiteralPath $Bash){
+    $bin=Join-Path $output 'bin';[void][IO.Directory]::CreateDirectory($bin)
+    Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
+    Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','while (($#)); do case "$1" in -o) out=$2; shift 2;; *) shift;; esac; done',': > "$out"')
+    Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','if [[ $* == *length* ]]; then printf "0\n"; elif [[ $* == *list-objects-v2* ]]; then printf "assets/remote.zip\tetag\t%s\n" "$(wc -c < "$TEST_ARCHIVE_S3" | tr -d " ")"; else cp -- "$TEST_ARCHIVE_S3" "${!#}"; fi')
+    $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim()
+    $unixFiles=(& $Bash -c 'cygpath -u "$1"' -- $targets.IT1.Files).Trim()
+    $env:TEST_ARCHIVE_S3=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $targets.IT1.S3 'remote.zip')).Trim()
+    $context=Get-CollectionContext IT1 $configs (Join-Path $output 'linux-payload')
+    $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan) @('ddl','data','files','s3') (Get-InputMetadata $context.Config $context.Plan @('ddl','data','files','s3'))
+    try{
+        $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh $unixFiles)));[void](Write-PackageChecksums $payload.Payload)
+        & tar.exe -czf $payload.Archive -C $payload.Payload .;if($LASTEXITCODE){throw 'Archive test payload creation failed.'}
+        $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh';$session=Join-Path $root '4_環境情報の収集/scripts/5_共通処理/linux-session.sh';$fixture=Join-Path $output 'linux-session'
+        $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
+        $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') 2> (Join-Path $output 'linux.stderr'))
+        $rc=$LASTEXITCODE;$ErrorActionPreference=$old
+        if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux archive collection failed. See $output/linux.stderr"}
+        $encoded=Join-Path $output 'linux.b64.partial';[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
+        $archive=Join-Path $output 'IT1-linux.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
+        & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
+        if($LASTEXITCODE){throw 'Linux archive decoding failed.'}
+        $lines=Read-ArchiveSnapshot $archive;$snapshot=Read-SnapshotRecords @($lines|Select-Object -Skip 5)
+        $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs)
+        if(@($expanded.Values|Where-Object{$_.Name -like '*!*'}).Count -ne 9){throw 'Linux FILE/S3 archive bodies were not captured.'}
+        [void](Test-ArchiveComparison 'linux-collection' 0 -Files @($archive,$it2))
+    }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_ARCHIVE_S3=$null}
+    Write-Host 'PASS: Linux collects selected FILE/S3 archive bodies using only existing tools and cleans up'
+}
+
+# Leave one representative report showing reference-free text/binary differences.
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $changed
+Write-TestArchive (Join-Path $targets.IT2.S3 'remote.zip') $changed
+$it2=Save-TestResult IT2
+$final=Test-ArchiveComparison 'final' 1
+Write-Host "All archive checks passed. Report: $final"

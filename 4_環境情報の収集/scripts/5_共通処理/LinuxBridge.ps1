@@ -1,6 +1,5 @@
 ﻿function New-LinuxPayload($Context,$Sql,[string[]]$Scopes,$Info) {
     $cfg=$Context.Config
-    if($cfg.ExpectedHost -notmatch '^[A-Za-z0-9._:-]+$'){throw 'ExpectedHost must be a Linux host name or address.'}
     $sshSettings=Get-LinuxSshSettings $cfg
     $runtime=Join-Path $Context.OutputDirectory ('runtime-'+[Guid]::NewGuid().ToString('N'))
     $payload=Join-Path $runtime 'payload'
@@ -11,13 +10,25 @@
         Write-Utf8 (Join-Path $payload ('scripts/linux/'+$source.To)) ([IO.File]::ReadAllText((Join-Path $collectionRoot $source.From)).Replace("`r`n","`n"))
     }
     Write-Utf8 (Join-Path $payload 'scripts/common/input.records') @(New-InfoRecords ('input:'+$cfg.Name) $Info)
-    $lines=@(('ENV_NAME='+(Quote-Sh $cfg.Name)),('COLLECT_SCOPES='+(Quote-Sh ($Scopes -join ','))),('EXPECTED_HOST='+(Quote-Sh $cfg.ExpectedHost)),('DB_SERVER='+(Quote-Sh $cfg.Server)),('DB_NAME='+(Quote-Sh $cfg.Database)),('DB_USER='+(Quote-Sh $cfg.User)),('DB_PASSWORD='+(Quote-Sh $cfg.Password)),('AWS_PROFILE_NAME='+(Quote-Sh $(if($cfg.ContainsKey('AwsProfile')){$cfg.AwsProfile}else{''}))))
+    $lines=@(('ENV_NAME='+(Quote-Sh $cfg.Name)),('COLLECT_SCOPES='+(Quote-Sh ($Scopes -join ','))),('DB_SERVER='+(Quote-Sh $cfg.Server)),('DB_NAME='+(Quote-Sh $cfg.Database)),('DB_USER='+(Quote-Sh $cfg.User)),('DB_PASSWORD='+(Quote-Sh $cfg.Password)))
     $fileIds=if('files' -in $Scopes){@($Context.Plan.FileSetIds)}else{@()}
     $s3Ids=if('s3' -in $Scopes){@($Context.Plan.S3SetIds)}else{@()}
     $lines+='FILE_IDS=('+(@($fileIds|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
     $lines+='S3_IDS=('+(@($s3Ids|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
+    $archiveSpecs=if($Context.Plan.ContainsKey('ArchiveFiles')){@($Context.Plan.ArchiveFiles)}else{@()}
+    foreach($kind in @('FILE','S3')){
+        $names=@($archiveSpecs|Where-Object{$_.Type -ceq $kind}|ForEach-Object{Quote-Sh ($_.Id+'/'+$_.Path)})
+        $lines+='ARCHIVE_'+$kind+'_PATHS=('+($names -join ' ')+')'
+    }
     foreach($id in $fileIds){$lines+='FILE_'+$id+'='+(Quote-Sh $Info.FileRoots[$id])}
     foreach($id in $s3Ids){$lines+='S3_'+$id+'='+(Quote-Sh $Info.S3Roots[$id])}
+    foreach($scope in @(@{Type='FILE';Ids=$fileIds;Key='FileRecursive'},@{Type='S3';Ids=$s3Ids;Key='S3Recursive'})){
+        foreach($id in $scope.Ids){
+            $recursive=$true
+            if($Info.Contains($scope.Key) -and $Info[$scope.Key].ContainsKey($id)){$recursive=$Info[$scope.Key][$id]}
+            $lines+=$scope.Type+'_RECURSIVE_'+$id+'='+$(if($recursive){'1'}else{'0'})
+        }
+    }
     Write-Utf8 (Join-Path $payload ('config/'+$cfg.Name+'.env')) $lines
     # File integrity and comparison-plan identity are distinct for reusable collectors.
     [void](Write-PackageChecksums $payload)
@@ -39,7 +50,7 @@
     $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($supervisor))
     $delimiter='ASSET_CHECK_'+$runId
     $twoHop=$null -ne $sshSettings.Second
-    $arguments=(@($runId,$cfg.Name,$archiveHash,$cfg.ExpectedHost)|ForEach-Object{Quote-Sh $_}) -join ' '
+    $arguments=(@($runId,$cfg.Name,$archiveHash)|ForEach-Object{Quote-Sh $_}) -join ' '
     # bash -c leaves stdin connected to the final terminal for two-hop uploads.
     $header=if($twoHop){'bash -c "$(base64 -d <<'+(Quote-Sh $delimiter)}else{'base64 -d <<'+(Quote-Sh $delimiter)+' | bash -s -- '+$arguments}
     $bootstrap=@('sendln '+(ConvertTo-TtlLiteral $header))

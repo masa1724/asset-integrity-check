@@ -24,7 +24,9 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if(-not (Test-Path -LiteralPath $path)){return $null}
     $cfg=Read-EnvironmentConfig $ConfigDirectory 'LOCAL'
     if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){return $null}
-    $plan=@{Schemas=@($cfg.Schemas);DmlTables=@($cfg.DmlTables);FileSetIds=@($cfg.FileSets|ForEach-Object{$_.Id});S3SetIds=@($cfg.S3Sets|ForEach-Object{$_.Id})}
+    Update-DdlTableSelection $ConfigDirectory $cfg
+    $plan=Get-InspectionPlan $cfg $ConfigDirectory
+    $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
     $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$sources=@();$updated=''
     $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
     $dbGit=$null
@@ -37,7 +39,9 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password))
         $records.AddRange([string[]]@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password))
         $scopes+=@('ddl','data')
-        $records.AddRange([string[]]@(New-InfoRecords 'input:LOCAL' ([ordered]@{Type='Environment';Name='LOCAL';DisplayName='ローカル';Server=$cfg.Server;Database=$cfg.Database;Schemas=@($cfg.Schemas);FileRoots=@{};S3Roots=@{};Scopes=@('ddl','data')})))
+        $dbInfo=[ordered]@{Type='Environment';Name='LOCAL';Server=$cfg.Server;Database=$cfg.Database;Schemas=@($cfg.Schemas);FileRoots=@{};S3Roots=@{};Scopes=@('ddl','data')}
+        if($plan.ContainsKey('DdlTables')){$dbInfo.DdlTables=@($plan.DdlTables)}
+        $records.AddRange([string[]]@(New-InfoRecords 'input:LOCAL' $dbInfo))
         $dbSource=Get-SourceGitInfo $dbGit.Root $cfg
         $records.AddRange([string[]]@(New-InfoRecords 'db-source' ([ordered]@{Type='DbSource';SourcePath=$dbGit.Root;Branch=$dbSource.Branch;Commit=$dbGit.Commit})))
         $records.AddRange([string[]]@(New-InfoRecords 'db-update' ([ordered]@{Type='DbUpdate';Status=$state.Status;Commit=$state.GitCommit;PlanSHA256=$state.PlanSHA256;Database=$cfg.Database;Server=$cfg.Server})))
@@ -50,18 +54,19 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
             $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
             $git=Get-SourceGitInfo $folder $cfg
-            foreach($file in @(Get-FolderAssets $folder)){
+            $archivePaths=@($archiveSpecs|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id -and $_.UseReference}|ForEach-Object{$_.Path})
+            $recursive=Get-AssetSetRecursive $set
+            foreach($file in @(Get-FolderAssets $folder $archivePaths $recursive)){
                 $key=Get-HexKey ($set.Id+'/'+$file.Within)
                 $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
-                if(Test-TextAsset $file.Within){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
+                if((Test-TextAsset $file.Within) -or $file.Within -cin $archivePaths){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
             }
             $afterGit=Get-SourceGitInfo $folder $cfg
             if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
-            $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;Branch=$git.Branch;Commit=$git.Commit}
+            $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;Branch=$git.Branch;Commit=$git.Commit;Recursive=$recursive}
             $sources+=$source;$records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
             if($scope.Kind -eq 'S' -and $set.ContainsKey('Markers')){
-                $seen=@{}
-                foreach($marker in $set.Markers){if(($marker -and -not $marker.EndsWith('/')) -or $seen.ContainsKey($marker)){throw 'Invalid or duplicate S3 marker.'};$seen[$marker]=$true;$records.Add('Z|'+(Get-HexKey ($set.Id+'/'+$marker))+'|'+(Get-BytesSha ([byte[]]@())))}
+                foreach($marker in @(Get-ScopedS3Markers $set)){$records.Add('Z|'+(Get-HexKey ($set.Id+'/'+$marker))+'|'+(Get-BytesSha ([byte[]]@())))}
             }
         }
     }

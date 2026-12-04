@@ -48,8 +48,8 @@ function ConvertTo-EnvironmentConfigText([Collections.IDictionary]$Config) {
         @{Prefix='Common_';Title='共通設定';Help=@('全機能で使用。環境IDはファイル名と一致。DB認証はここに一度だけ設定します。','SQL認証はCommon_User / Common_Passwordを両方指定。統合認証は両方空文字。')},
         @{Prefix='Git_';Title='2_Git資材の取得';Help=@('Git_SourcesにURL・取得フォルダ・ブランチを指定。Commit未指定・空・HEADなら最新。')},
         @{Prefix='LocalDb_';Title='3_ローカルDB最新化';Help=@('SQL資材のGitルートと適用順。専用DBを削除・再作成しDDL→DMLの順に適用します。')},
-        @{Prefix='Collect_';Title='4_環境情報の収集';Help=@('Collect_FileEnabled / Collect_S3Enabledで収集対象を指定。両方falseならDDL・DMLのみ収集します。','Collect_FileRootsはIdごとのLinux絶対パス。Collect_S3Rootsはs3://bucket/prefix/（末尾/必須）。','Collect_SshHostはSSH接続先、Collect_ExpectedHostはhostname -fの期待値。Collect_TeraTermPathはttermpro.exe。')},
-        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('Compare_DisplayName / Compare_ReportOrderはExcelの表示名・列順。','Compare_FileSets / Compare_S3SetsのIdで環境側の起点と対応付けます。')}
+        @{Prefix='Collect_';Title='4_環境情報の収集';Help=@('Collect_FileRoots / Collect_S3Rootsに起点があれば収集し、空なら点検対象外です。','Collect_FileRootsは比較IDごとのLinux絶対パス。Collect_S3Rootsはs3://bucket/prefix/（末尾/必須）。','Collect_SshHostは必須のSSH接続先。Collect_TeraTermPathはttermpro.exe。AWS認証は収集先のAWS CLI標準設定を使用します。')},
+        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('Excelの環境名はCommon_Name、列順はCompare_ReportOrderで指定します。','Compare_FileSets / Compare_S3Setsの比較IDで環境側の起点と対応付けます。')}
     )
     $lines=@('@{')
     foreach($section in $sections){

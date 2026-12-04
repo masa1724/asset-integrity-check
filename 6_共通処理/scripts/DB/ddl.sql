@@ -8,6 +8,14 @@ IF ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION'), 0) <> 1
 
 DECLARE @schemas TABLE (name sysname PRIMARY KEY);
 INSERT INTO @schemas VALUES __SCHEMAS__;
+__DDL_TABLE_SELECTION__
+DECLARE @ddlObjects TABLE (object_id int PRIMARY KEY);
+INSERT INTO @ddlObjects
+SELECT t.object_id FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN @schemas x ON x.name=s.name
+WHERE @ddlAll=1 OR EXISTS (SELECT 1 FROM @ddlTargets d
+    WHERE d.schema_name COLLATE Latin1_General_100_BIN2=s.name COLLATE Latin1_General_100_BIN2
+      AND d.table_name COLLATE Latin1_General_100_BIN2=t.name COLLATE Latin1_General_100_BIN2);
 -- Informational metadata is stored separately and never participates in DDL hashes.
 INSERT INTO @snapshot(kind,object_key,body)
 SELECT 'I', N'table-dates:'+QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),
@@ -15,28 +23,28 @@ SELECT 'I', N'table-dates:'+QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),
       CONVERT(nvarchar(33),t.create_date,126) AS CreatedDate,
       CONVERT(nvarchar(33),t.modify_date,126) AS ModifiedDate,
       N'SQL Server local time' AS TimeBasis FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @schemas x ON x.name=s.name;
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id;
 IF EXISTS (SELECT 1 FROM @schemas x WHERE SCHEMA_ID(x.name) IS NULL)
     THROW 51000, 'A configured schema is missing.', 1;
 -- Refuse features which this version cannot fully describe.
 IF EXISTS (SELECT 1 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-    JOIN @schemas x ON x.name=s.name
+    JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE t.is_memory_optimized=1 OR t.temporal_type<>0 OR t.is_filetable=1)
     THROW 51000, 'Unsupported table: memory optimized, temporal or FileTable.', 1;
 IF EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
-    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @schemas x ON x.name=s.name
+    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE i.type NOT IN (0,1,2) OR i.is_hypothetical=1)
     THROW 51000, 'Only ordinary rowstore indexes are supported.', 1;
 IF EXISTS (SELECT 1 FROM sys.partitions p JOIN sys.tables t ON t.object_id=p.object_id
-    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @schemas x ON x.name=s.name
+    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE p.partition_number>1)
     THROW 51000, 'Partitioned objects are unsupported.', 1;
 IF EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
-    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @schemas x ON x.name=s.name
+    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     JOIN sys.data_spaces ds ON ds.data_space_id=i.data_space_id WHERE ds.type='PS')
     THROW 51000, 'Partition schemes are unsupported.', 1;
 IF EXISTS (SELECT 1 FROM sys.columns c JOIN sys.tables t ON t.object_id=c.object_id
-    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @schemas x ON x.name=s.name
+    JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE c.encryption_type IS NOT NULL OR c.generated_always_type<>0 OR c.is_hidden=1
         OR c.xml_collection_id<>0 OR c.rule_object_id<>0
         OR (c.default_object_id<>0 AND NOT EXISTS (SELECT 1 FROM sys.default_constraints d WHERE d.object_id=c.default_object_id)))
@@ -50,7 +58,7 @@ FROM sys.schemas s JOIN @schemas x ON x.name=s.name;
 INSERT INTO @snapshot
 SELECT 'D', N'table:' + QUOTENAME(s.name)+N'.'+QUOTENAME(t.name), j.definition
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN @schemas x ON x.name=s.name
+JOIN @ddlObjects x ON x.object_id=t.object_id
 CROSS APPLY (SELECT (
     SELECT t.uses_ansi_nulls, t.large_value_types_out_of_row, t.lock_escalation_desc,
         JSON_QUERY((SELECT c.name, c.column_id, ts.name AS type_schema, ty.name AS type_name,

@@ -4,7 +4,6 @@
 
     # ===== 共通設定（Common_：全機能から使用） =====
     Common_Name = 'LOCAL' # ファイル名と一致する環境ID。LOCALは比較元専用です。
-    Common_Role = 'Reference'
     Common_Platform = 'Windows'
     # ローカルSQL Serverのみ。例：localhost、.\SQLEXPRESS、(localdb)\MSSQLLocalDB
     Common_Server = 'localhost'
@@ -23,50 +22,76 @@
     # ハッシュ指定なら、そのブランチに含まれる指定コミットへ切り替えます。
     # 同期時は管理先のローカル変更・未追跡・無視されたファイルを破棄します。
     Git_Sources = @(
-        # @{ Folder='shell'; Url='https://example.com/team/shell.git'; Branch='main'; Commit='' }
-        # @{ Folder='python'; Url='https://example.com/team/python.git'; Branch='release'; Commit='HEAD' }
-        # @{ Folder='database'; Url='https://example.com/team/database.git'; Branch='main'; Commit='' }
+        # @{ Folder='shell'; Url='https://example.com/team/shell.git'; Branch='main' }
+        # @{ Folder='python'; Url='https://example.com/team/python.git'; Branch='release' }
+        # @{ Folder='database'; Url='https://example.com/team/database.git'; Branch='main' }
     )
 
     # ===== 3_ローカルDB最新化（LocalDb_） =====
     # DBに適用するSQL資材のGitルート。configのあるフォルダからの相対パス、または絶対パス。
     LocalDb_GitRoot = '../2_Git資材の取得/outputs/database'
-    # 空なら既存DBの照合順序を維持。初回はSQL Server既定値。固定例：Japanese_CI_AS
-    LocalDb_DatabaseCollation = ''
+    # 照合順序を固定する場合だけ指定。省略時は既存DBの設定、初回はSQL Server既定値。
+    # LocalDb_DatabaseCollation = 'Japanese_CI_AS'
     # Gitルートからの相対パス。Gitの確定コミットにあるSQLをDDL→DMLの順に適用します。
+    # ファイル名に *（0文字以上）・?（1文字）を指定できます。フォルダ名には指定できません。
+    # 配列に記載した順で展開し、1つの指定に複数一致した場合はファイル名の文字コード順に適用します。
+    # 例：DDL = @('database/ddl/00_*.sql', 'database/ddl/10_*.sql')
+    # 大文字小文字を区別し、直下のファイルだけに照合します。末尾は.sqlとしてください。
+    # 一致0件や同じSQLの重複指定は、DB再作成前にエラーにします。
     # 空DBから構築できるSQL一式を指定。毎回再作成するので通常のCREATE/INSERTで構いません。
     # 区分を省略するなら空配列@()。両区分空はエラーです。
+    # DDLは比較対象テーブルの抽出元としても使用します。CREATE TABLEのテーブルを対象にします。
+    # Git取得・DB最新化・比較時に、1_設定/outputs/ddl-targets.jsonへ対象一覧を生成します。
+    # 収集先へは、生成された一覧も含めて1_設定フォルダをコピーしてください。
     LocalDb_UpdateScripts = @{
-        DDL = @('database/ddl/refresh.sql')
-        DML = @('database/dml/refresh.sql')
+        DDL = @('database/ddl/*.sql')
+        DML = @('database/dml/*.sql')
     }
 
     # ===== 4_環境情報の収集（Collect_：全環境共通の収集範囲） =====
     # 収集時はLOCAL.psd1から参照します。収集用資材にLOCAL.psd1を含めてください。
     Collect_Schemas = @('dbo')
     # 登録済みの全行が対象。除外する列だけ指定。@()なら全列を比較します。
-    # Schema / Table / ExcludeColumnsは、この配列内の項目なのでプレフィックス不要です。
+    # Collect_Schemasが1件ならSchemaを省略可能。複数なら各テーブルにSchemaを指定します。
+    # ExcludeColumnsを省略すると全列を比較。例：@{ Table='OtherMaster' }
     # 除外列名は大文字小文字まで一致させます。
     Collect_DmlTables = @(
-        @{ Schema='dbo'; Table='CodeMaster'; ExcludeColumns=@('UpdatedAt', 'UpdatedBy') }
+        @{ Table='CodeMaster'; ExcludeColumns=@('UpdatedAt', 'UpdatedBy') }
     )
 
     # ===== 5_比較レポート作成（Compare_） =====
-    # trueなら比較時にローカルDB・指定フォルダも収集。環境間だけを比較するならfalse。
-    Compare_CollectLocal = $true
-    # 差分詳細シートに表示する上限行数（1資材・比較先あたり、削除行＋追加行）。1～2000、未指定は200。
-    # 上限を超える場合は、実行.cmdが自動出力する参照ファイルへの案内を表示します。
-    Compare_DiffMaxLines = 200
-    # SourcePathはconfig起点の相対パス、または絶対パス。フォルダ内の実ファイルを比較します。
+    # キーが比較ID。値はconfig起点のフォルダパス、または絶対パス。
     # Git管理・コミット済みかは検査しません。シェル・Pythonで別リポジトリでも指定できます。
-    # Idは英小文字始まりの英小文字・数字・_。対象環境のCollect_FileRootsのキーと合わせます。
-    # 例：@{ Id='python'; SourcePath='C:/work/python-repo/src' }
-    Compare_FileSets = @(@{ Id='app'; SourcePath='../2_Git資材の取得/outputs/shell/scripts' })
+    # 比較IDは英小文字始まりの英小文字・数字・_。対象環境のCollect_FileRootsのキーと合わせます。
+    # RecursiveはLOCALの起点にだけ適用。true・省略なら再帰検索、falseなら直下のみ。
+    # 対象環境は各環境configのCollect_FileRoots / Collect_S3Rootsで別々に指定します。
+    # 直下のみの例：@{ python=@{ Path='C:/work/python-repo/src'; Recursive=$false } }
+    Compare_FileSets = @{ app='../2_Git資材の取得/outputs/shell/scripts' }
     # S3比較元のIdは対象環境のCollect_S3Rootsと合わせます。
     # Markersは期待する0byte・末尾/オブジェクト（プレフィックス相対）。
     # @()ならマーカーなし。@('', 'logs/')ならプレフィックス自体とlogs/の存在を期待します。
     # Git上の通常ディレクトリとは別に指定します。
-    Compare_S3Sets = @(@{ Id='assets'; SourcePath='../2_Git資材の取得/outputs/assets'; Markers=@() })
+    # LOCAL側のRecursive=falseは、この比較元フォルダとMarkersの範囲にだけ適用します。
+    # 対象環境のS3は、それぞれのCollect_S3Rootsで再帰検索の有無を設定します。
+    # この場合、Markersには''や'logs/'までを指定し、'logs/sub/'のような下位は指定しません。
+    # マーカー指定例：@{ assets=@{ Path='C:/source/static'; Markers=@('', 'logs/') } }
+    Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
+
+    # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。
+    # TypeはFILE/S3、Idは上の比較ID、Pathは起点からの相対パス（/区切り）。
+    # UseReferenceはGit正本と比較するか。GitにないJAR等はfalseで環境間のみ比較します。
+    # 例：@{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
+    # 例：@{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$true }
+    # 対象追加・Path変更時は各環境で再収集してください。UseReferenceだけの変更は再収集不要です。
+    # Compare_ArchiveFiles = @(
+    #     @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
+    # )
+
+    # ===== 追加設定（必要な場合だけコメントを外す） =====
+    # 環境間だけで比較する場合。省略時はローカル資材も収集します。
+    # Compare_CollectLocal = $false
+    # 差分詳細の上限。省略時は200行。1～2000で指定します。
+    # Compare_DiffMaxLines = 500
 
     # Git取得・DB最新化の結果はレポートに出力。必要な記録は各機能のoutputsに保存します。
     # DB未最新化ならDBの正本収集を省略。失敗・Git/config不一致の場合は比較を止めます。

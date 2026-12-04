@@ -44,7 +44,7 @@
     }
     try {
         $doc=Read-ZipXml 'xl/worksheets/sheet1.xml'
-        $headers=@('種別','資材名','Git正本のハッシュ')+@($Environments | ForEach-Object { $_.DisplayName+'のハッシュ' })
+        $headers=@('種別','資材名','Git正本のハッシュ')+@($Environments | ForEach-Object { $_.Name+'のハッシュ' })
         $columnCount=$headers.Count
         $letters=@(1..$columnCount | ForEach-Object { Get-ColumnLetter $_ })
         $lastColumn=$letters[-1]
@@ -78,10 +78,11 @@
         $last=[Math]::Max(1,$rowIndex-1)
         Set-SheetRows $doc $xml.ToString() ('A1:'+$lastColumn+$last)
         $sourceRange='$C2:$'+$lastColumn+'2'
-        $sourceCount='COUNTA('+$sourceRange+')-COUNTIF('+$sourceRange+',"未収集")-COUNTIF('+$sourceRange+',"（点検対象外）")'
+        $sourceCount='COUNTA('+$sourceRange+')-COUNTIF('+$sourceRange+',"未収集")-COUNTIF('+$sourceRange+',"（点検対象外）")-COUNTIF('+$sourceRange+',"（比較元なし）")'
         $reference='$'+$lastColumn+'2'
-        for ($i=$columnCount-2; $i -ge 2; $i--) { $cell='$'+$letters[$i]+'2'; $reference='IF(AND('+$cell+'<>"未収集",'+$cell+'<>"（点検対象外）"),'+$cell+','+$reference+')' }
-        $formulas=@(('OR(D2="（点検対象外）",D2="未収集",'+$sourceCount+'<2)'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,EXACT(D2,'+$reference+'))'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,NOT(EXACT(D2,'+$reference+')))'))
+        for ($i=$columnCount-2; $i -ge 2; $i--) { $cell='$'+$letters[$i]+'2'; $reference='IF(AND('+$cell+'<>"未収集",'+$cell+'<>"（点検対象外）",'+$cell+'<>"（比較元なし）"),'+$cell+','+$reference+')' }
+        $presentCount=$sourceCount+'-COUNTIF('+$sourceRange+',"（なし）")'
+        $formulas=@(('OR(D2="（点検対象外）",D2="未収集",'+$sourceCount+'<2,'+$presentCount+'=0)'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,'+$presentCount+'>0,EXACT(D2,'+$reference+'))'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,'+$presentCount+'>0,NOT(EXACT(D2,'+$reference+')))'))
         foreach ($cf in $doc.SelectNodes("//*[local-name()='conditionalFormatting']")) {
             $cf.SetAttribute('sqref',('D2:'+$lastColumn+[Math]::Max(2,$last)))
             $rules=@($cf.SelectNodes("*[local-name()='cfRule']"))

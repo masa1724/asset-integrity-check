@@ -7,21 +7,19 @@ root=/tmp/asset-integrity-check
 run_id=${1:?Missing session ID}
 environment=${2:?Missing environment}
 archive_hash=${3:?Missing payload hash}
-expected_host=${4:?Missing host}
-time_limit=${5:-3600}
-upload_limit=${6:-120}
-transport=${7:-scp}
+time_limit=${4:-3600}
+upload_limit=${5:-120}
+transport=${6:-scp}
 [[ $run_id =~ ^[a-f0-9]{32}$ && $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]]
 [[ $archive_hash =~ ^[a-f0-9]{64}$ && $time_limit =~ ^[0-9]+$ && $upload_limit =~ ^[0-9]+$ ]]
 (( time_limit >= 1 && time_limit <= 3600 && upload_limit >= 1 && upload_limit <= time_limit ))
 [[ $transport == scp || $transport == terminal ]]
-for tool in bash base64 sha256sum tar rm stat hostname nohup sleep; do
+for tool in bash base64 sha256sum tar rm stat nohup sleep; do
     command -v "$tool" >/dev/null || { printf 'MC_ABORT: missing %s\n' "$tool"; exit 2; }
 done
 if [[ $transport == terminal ]]; then
     for tool in stty tty; do command -v "$tool" >/dev/null || { printf 'MC_ABORT: missing %s\n' "$tool"; exit 2; }; done
 fi
-[[ $(hostname -f) == "$expected_host" ]] || { printf 'MC_ABORT: unexpected host\n'; exit 2; }
 
 process_identity() {
     local line rest

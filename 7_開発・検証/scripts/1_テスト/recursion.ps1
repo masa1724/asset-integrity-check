@@ -1,0 +1,102 @@
+﻿param([string]$Bash='C:/Program Files/Git/bin/bash.exe')
+$ErrorActionPreference='Stop'
+$originalAwsProfile=$env:AWS_PROFILE;$originalExpectedProfile=$env:TEST_EXPECTED_AWS_PROFILE
+$env:AWS_PROFILE='fixture-standard-profile';$env:TEST_EXPECTED_AWS_PROFILE=$env:AWS_PROFILE
+$root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1')
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/Collect-LocalInputs.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
+. (Join-Path $PSScriptRoot 'fixtures.ps1')
+$output=Join-Path $root ('7_開発・検証/outputs/recursion-test-'+[Guid]::NewGuid().ToString('N'))
+$configs=Join-Path $output '1_設定';$files=Join-Path $output 'local/files';$s3=Join-Path $output 'local/s3'
+foreach($folder in @($configs,$files,$s3)){[void][IO.Directory]::CreateDirectory($folder)}
+foreach($folder in @($files,$s3)){
+    foreach($relative in @('root.txt','.hidden.env','dir/deep.txt','dir/nested/value.conf','virtual/deep.txt')){
+        $path=Join-Path $folder $relative;[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path));[IO.File]::WriteAllText($path,('content:'+ $relative),(New-Object Text.UTF8Encoding $false))
+    }
+}
+function Save-Config($Config){[IO.File]::WriteAllText((Join-Path $configs ($Config.Name+'.psd1')),(ConvertTo-EnvironmentConfigText $Config),(New-Object Text.UTF8Encoding $true))}
+foreach($bad in @(@{Path='/srv';Recursive='false'},@{Path='/srv';recvcrive=$false},@{Recursive=$false})){
+    $rejected=$false;try{[void](Get-RootCollectionSetting $bad)}catch{$rejected=$true};if(-not $rejected){throw 'Malformed per-environment root settings were accepted.'}
+}
+if(-not (Get-RootCollectionSetting '/srv').Recursive -or -not (Get-RootCollectionSetting @{Path='/srv'}).Recursive){throw 'Legacy/default recursion changed.'}
+if(@(Get-FolderAssets $files @() $false).Count -ne 2 -or @(Get-FolderAssets $files).Count -ne 5){throw 'Local shallow traversal does not match the root files.'}
+$local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
+$local.Remove('UpdateScripts')
+$local.GitRoot=$output;$local.ArchiveFiles=@()
+$local.FileSets=@(@{Id='app';SourcePath=$files},@{Id='deep';SourcePath=$files})
+$local.S3Sets=@(@{Id='assets';SourcePath=$s3;Markers=@('','dir/','dir/nested/')},@{Id='deep_assets';SourcePath=$s3;Markers=@('','dir/','dir/nested/')})
+Save-Config $local
+$reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $reference)
+$engine=(Get-Process -Id $PID).Path
+foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));Save-Config $cfg}
+if(-not (Test-Path -LiteralPath $Bash)){throw 'This integration check needs Git Bash or Bash.'}
+$bin=Join-Path $output 'bin';[void][IO.Directory]::CreateDirectory($bin)
+Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
+Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','while (($#)); do case "$1" in -o) out=$2; shift 2;; *) shift;; esac; done',': > "$out"')
+Write-Utf8 (Join-Path $bin 'find') @('#!/usr/bin/env bash','printf "%s\n" "$*" >> "$TEST_FIND_TRACE"','exec /usr/bin/find "$@"')
+Write-Utf8 (Join-Path $bin 'aws') ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mock-s3-recursion.sh')).Replace("`r`n","`n"))
+$unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim()
+$unixFiles=(& $Bash -c 'cygpath -u "$1"' -- $files).Trim()
+$env:TEST_S3_ROOT=(& $Bash -c 'cygpath -u "$1"' -- $s3).Trim()
+$results=@();$snapshots=@{}
+function Collect-TestResult([string]$Name,[switch]$HeadFailure){
+    $context=Get-CollectionContext $Name $configs (Join-Path $output ('payload-'+$Name))
+    $info=Get-InputMetadata $context.Config $context.Plan @('ddl','data','files','s3')
+    $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan) @('ddl','data','files','s3') $info
+    $env:TEST_HEAD_ERROR=if($HeadFailure){'403'}else{$null}
+    $env:TEST_AWS_TRACE=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $output ($Name+'-aws.trace'))).Trim()
+    $env:TEST_FIND_TRACE=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $output ($Name+'-find.trace'))).Trim()
+    try{
+        $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh';$session=Join-Path $root '4_環境情報の収集/scripts/5_共通処理/linux-session.sh'
+        $fixture=Join-Path $output ($Name+'-session-'+[Guid]::NewGuid().ToString('N'))
+        $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
+        $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5" "$6"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') $Name 2> (Join-Path $output ($Name+'-linux.stderr')))
+        $code=$LASTEXITCODE;$ErrorActionPreference=$old
+        if($HeadFailure){if($code -eq 0 -or @($wire|Where-Object{$_.StartsWith('MC_DONE:')}).Count){throw 'An S3 HEAD permission error was ignored.'};if(Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check')){throw 'A failed collection left temporary files.'};return}
+        if($code -ne 0 -or $wire[-1] -cne ('MC_DONE: '+$Name)){throw "Collection failed: $Name. See $output"}
+        $encoded=Join-Path $output ($Name+'.b64.partial');[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
+        $archive=Join-Path $output ($Name+'.tar.gz');$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
+        & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
+        if($LASTEXITCODE){throw 'Archive decoding failed.'}
+        $lines=Read-ArchiveSnapshot $archive;$snapshots[$Name]=Read-SnapshotRecords @($lines|Select-Object -Skip 5)
+        return $archive
+    }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_HEAD_ERROR=$null}
+}
+foreach($name in @('IT1','IT2')){
+    $cfg=Read-EnvironmentConfig $configs $name;$cfg.SshHost='recursion-linux'
+    $cfg.FileRoots=@{app=@{Path=$unixFiles;Recursive=($name -eq 'IT2')};deep=$unixFiles}
+    $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/'}
+    Save-Config $cfg;$results+=Collect-TestResult $name
+}
+$names=@($snapshots.IT1.Records|Where-Object{$_.Kind -in @('F','S','Z')}|ForEach-Object{$_.Name})
+foreach($expected in @('app/root.txt','app/.hidden.env','deep/dir/deep.txt','assets/','assets/dir/','deep_assets/dir/nested/')){if($expected -cnotin $names){throw "Missing in-scope asset: $expected"}}
+foreach($excluded in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/','assets/virtual/')){if($excluded -cin $names){throw "Excluded/virtual asset collected: $excluded"}}
+$trace=[IO.File]::ReadAllText((Join-Path $output 'IT1-aws.trace'))
+if(-not $trace.Contains('list-objects-v2|release/static/|/|') -or $trace.Contains('get-object|||release/static/dir/deep.txt') -or $trace.Contains('list-objects-v2|release/static/dir/')){throw 'Shallow S3 collection listed or fetched descendants.'}
+$compare=Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1'
+function Test-Report([string]$Case,[int]$Code){
+    $report=Join-Path $output ('reports/'+$Case);[void][IO.Directory]::CreateDirectory($report)
+    & $compare -ConfigDirectory $configs -Results $results -ReferenceDirectory $reference -ReportDirectory $report *> (Join-Path $report 'test.log')
+    if($LASTEXITCODE -ne $Code){throw "Comparison $Case returned $LASTEXITCODE, expected $Code. See $report/test.log"}
+    return (Join-Path $report 'comparison.xlsx')
+}
+$report=Test-Report 'per-environment' 0
+foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/（0byteマーカー）')){
+    $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
+    if($row.E -cne '（点検対象外）' -or $row.C -cne $row.F){throw 'Per-environment depth was reported as a missing file or applied to another environment.'}
+}
+$inputs=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
+if(-not $inputs.DocumentElement.InnerText.Contains('無効（直下のみ）')){throw 'The input sheet omitted the captured depth policy.'}
+$cfg=Read-EnvironmentConfig $configs IT1;$cfg.FileRoots.app.Recursive=$true;Save-Config $cfg
+[void](Test-Report 'changed-config' 2)
+$cfg.FileRoots.app.Recursive=$false;Save-Config $cfg
+Collect-TestResult IT1 -HeadFailure
+$local.FileSets[0].Recursive=$false;Save-Config $local;[void](Collect-LocalInputs $configs $reference)
+$localReport=Test-Report 'local-independent' 0
+$row=@(Get-ReportRows $localReport|Where-Object{$_.B -ceq 'app/dir/deep.txt'})[0]
+if($row.C -cne '（点検対象外）' -or $row.E -cne '（点検対象外）' -or $row.F -notmatch '^[A-F0-9]{64}$'){throw 'LOCAL recursion settings were not independent.'}
+$env:TEST_S3_ROOT=$null;$env:TEST_AWS_TRACE=$null;$env:TEST_FIND_TRACE=$null
+$env:AWS_PROFILE=$originalAwsProfile;$env:TEST_EXPECTED_AWS_PROFILE=$originalExpectedProfile
+Write-Host "All recursion checks passed. Report: $report"

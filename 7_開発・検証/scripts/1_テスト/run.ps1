@@ -10,7 +10,7 @@ $testRoot=Join-Path $root ('7_開発・検証/outputs/selftest-'+[Guid]::NewGuid
 $configs=Join-Path $testRoot '1_設定';$repo=Join-Path $testRoot 'repo'
 foreach($dir in @('database/ddl','database/dml','deploy/linux','deploy/s3')){New-Item -ItemType Directory -Force -Path (Join-Path $repo $dir)|Out-Null}
 New-Item -ItemType Directory -Path $configs|Out-Null
-Write-Utf8 (Join-Path $repo 'database/ddl/refresh.sql') "PRINT 'LOCAL_DDL';"
+Write-Utf8 (Join-Path $repo 'database/ddl/refresh.sql') "PRINT 'LOCAL_DDL'; CREATE TABLE dbo.CodeMaster (Code int);"
 Write-Utf8 (Join-Path $repo 'database/dml/refresh.sql') "PRINT 'LOCAL_DML';"
 foreach($ext in @('sh','json','py','txt','conf','env')){Write-Utf8 (Join-Path $repo ('deploy/linux/app.'+$ext)) ('ORIGINAL_SECRET_'+$ext)}
 [IO.File]::WriteAllText((Join-Path $repo 'deploy/linux/empty.txt'),'')
@@ -38,7 +38,7 @@ $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
 $local.FileSets=@(@{Id='app';SourcePath=(Join-Path $repo 'deploy/linux')});$local.S3Sets=@(@{Id='assets';SourcePath=(Join-Path $repo 'deploy/s3');Markers=@('empty/')})
 Write-TestConfig $local
-foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.ExpectedHost='test-linux'};Write-TestConfig $cfg}
+foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.SshHost='test-linux'};Write-TestConfig $cfg}
 $tableAssetName='table:[dbo].[CodeMaster]';$sequenceAssetName='sequence:[dbo].[CodeSequence]'
 $tableDefinition='{"columns":[{"name":"Code","definition":"'+('x'*12000)+'"}],"foreign_keys":[{"name":"FK_CodeMaster_Parent","referenced_schema":"dbo","referenced_table":"ParentMaster","delete_referential_action_desc":"NO_ACTION","update_referential_action_desc":"NO_ACTION","is_disabled":false,"is_not_trusted":false,"is_not_for_replication":false,"columns":[{"parent_column":"Code","referenced_column":"Code"}]}]}'
 $sequenceDefinition='{"type_schema":"sys","type_name":"bigint","precision":19,"scale":0,"start_value":"1","increment_value":"1","minimum_value":"1","maximum_value":"9223372036854775807","is_cycling":false,"is_cached":true,"cache_size":50}'
@@ -130,6 +130,9 @@ if((Get-Sha $report) -cne $firstReportHash){throw 'A concurrent comparison repla
 if(Test-Path -LiteralPath (Join-Path $reportDir '.comparison.lock')){throw 'The comparison lock was not cleaned up.'}
 $cicdSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
 if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D1']").InnerText -cne 'CICDのハッシュ' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D2']").InnerText -cne '（点検対象外）'){throw 'CICD report header or excluded FILE scope is wrong.'}
+foreach($header in @(@{Cell='E1';Name='IT1'},@{Cell='F1';Name='IT2'})){
+    if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='$($header.Cell)']").InnerText -cne ($header.Name+'のハッシュ')){throw 'A report header did not use Common_Name.'}
+}
 $categories=@(Get-ReportRows $report|Where-Object{$_.Index -gt 1}|Select-Object -ExpandProperty A -Unique)
 foreach($category in @('FILE','S3','DB(DDL)','DB(DML)')){if($category -cnotin $categories){throw 'A report category does not use the canonical physical name.'}}
 if(@($categories|Where-Object{$_ -cnotin @('FILE','S3','DB(DDL)','DB(DML)')}).Count){throw 'An unexpected category was written to the report.'}
@@ -139,6 +142,9 @@ $equalDetails=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
 if(-not $equalDetails.DocumentElement.InnerText.Contains('差分はありません')){throw 'Equal assets were included in the detail sheet.'}
 $inputSheet=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
 $stampSheet=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
+foreach($name in @('CICD','IT1','IT2')){
+    if(-not $stampSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'A') and .='$name 収集']") -or -not $inputSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'B') and .='$name']")){throw 'Timestamp or input information did not use Common_Name.'}
+}
 $actualTime=[DateTime]::FromOADate([double]$stampSheet.SelectSingleNode("//*[local-name()='c' and @r='B2']").InnerText)
 $expectedTime=[DateTimeOffset]::Parse($meta.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime.AddHours(9)
 if([Math]::Abs(($actualTime-$expectedTime).TotalSeconds) -gt 1){throw 'The collection timestamp was not converted from UTC to JST.'}
@@ -165,6 +171,9 @@ foreach($change in @(
     if($ddlRow.Count -ne 1 -or $ddlRow[0].C -cne $ddlRow[0].E -or $ddlRow[0].C -ceq $ddlRow[0].F -or $ddlRow[0].F -cnotmatch '^[0-9A-F]{64}$'){throw 'A foreign key or sequence definition change was not reported in its DDL row.'}
     $detailSheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
     if(-not $detailSheet.DocumentElement.InnerText.Contains($change.Name) -or $detailSheet.DocumentElement.InnerText.Contains('差分はありません')){throw 'DDL differences were missing from the detail sheet.'}
+    foreach($detailRow in $detailSheet.SelectNodes("//*[local-name()='row' and @r!='1']")){
+        if($detailRow.SelectSingleNode("*[local-name()='c' and starts-with(@r,'C')]").InnerText -cne 'Git正本' -or $detailRow.SelectSingleNode("*[local-name()='c' and starts-with(@r,'D')]").InnerText -cne 'IT2'){throw 'Difference details did not use Common_Name and the reference label.'}
+    }
     $expected=if($change.Name -ceq $tableAssetName){'CASCADE'}else{'"increment_value": "2"'}
     if(-not $detailSheet.DocumentElement.InnerText.Contains($expected)){throw 'The changed DDL field was not shown in the detail sheet.'}
 }
@@ -187,6 +196,7 @@ Write-Host 'PASS: four sheets, captured DB/Git input metadata, available-only co
 $carried=Join-Path $testRoot 'copied-collector'
 $carriedConfigs=Join-Path $carried '1_設定';New-Item -ItemType Directory -Path $carriedConfigs -Force|Out-Null
 foreach($name in @('LOCAL','CICD')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $carriedConfigs}
+Copy-Item -LiteralPath (Join-Path $configs 'outputs') -Destination (Join-Path $carriedConfigs 'outputs') -Recurse
 foreach($name in @('4_環境情報の収集','6_共通処理')){
     $destination=Join-Path $carried $name;New-Item -ItemType Directory -Path $destination|Out-Null
     Get-ChildItem -LiteralPath (Join-Path $root $name)|Where-Object{$_.Name -ne 'outputs'}|Copy-Item -Destination $destination -Recurse
@@ -208,7 +218,7 @@ if(Test-Path -LiteralPath $Bash){
     $bin=Join-Path $testRoot 'bin';New-Item -ItemType Directory -Path $bin|Out-Null
     Write-Utf8 (Join-Path $testRoot 'ddl.records') $global:testDdl;Write-Utf8 (Join-Path $testRoot 'data.records') $global:testData
     Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','set -e','while (($#)); do case "$1" in -o) output=$2; shift 2;; -i) input=$2; shift 2;; *) shift;; esac; done','case "$input" in */ddl.sql) cat "$TEST_DDL" > "$output";; *) cat "$TEST_DATA" > "$output";; esac')
-    Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "test-linux\n"')
+    Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
     Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23','args="$*"','if [[ $args == *length* ]]; then printf "0\n"; elif [[ $args == *list-objects-v2* ]]; then printf "assets/image.txt\t\"etag\"\t4\nassets/empty/\t\"marker\"\t0\n"; elif [[ $args == *assets/empty/* ]]; then : > "${!#}"; else printf blob > "${!#}"; fi')
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim();$unixRepo=(& $Bash -c 'cygpath -u "$1"' -- $repo).Trim()
     $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $payload.Payload)
@@ -276,17 +286,17 @@ if(Test-Path -LiteralPath $Bash){
 }
 Test-Compare 0
 $stg=Import-EnvironmentConfigData (Join-Path $root '1_設定/IT1.example.psd1')
-$stg.Name='STG';$stg.DisplayName='追加環境';$stg.ReportOrder=15;$stg.CollectFILE=$false;$stg.FileRoots=@{}
+$stg.Name='STG';$stg.ReportOrder=15;$stg.CollectFILE=$false;$stg.FileRoots=@{}
 Write-TestConfig $stg
 $stgRecords=@($referenceRecords|Where-Object{$_ -notmatch '^(F\||B\|F\|)'})
 $stgResult=Save-Result STG $stgRecords 'ddl,data,s3'
 Test-Compare 0 -Files ($results+@($stgResult))
 $dynamic=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='E1']").InnerText -cne '追加環境のハッシュ'){throw 'Copied environment config did not add the ordered report column.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='E1']").InnerText -cne 'STGのハッシュ'){throw 'Copied environment config did not add the ordered report column.'}
 if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='E2']").InnerText -cne '（点検対象外）'){throw 'The copied config scope was not applied.'}
 & (Join-Path $scripts '5_比較レポート作成/scripts/Run-Comparison.ps1') -ConfigDirectory $configs -Results ($results+@($stgResult)) -ReportDirectory (Join-Path $testRoot 'workflow-report')
 if($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $testRoot 'workflow-report/1_ローカル資材の収集結果/baseline.txt'))){throw 'The full comparison entry point did not collect local inputs and create a report.'}
-Write-Host 'PASS: config-only additional environment, display/order/scope and full comparison entry point'
+Write-Host 'PASS: config-only additional environment, Common_Name/order/scope and full comparison entry point'
 # Compare returned archives using only config, comparison and shared scripts.
 $defaultRoot=Join-Path $testRoot 'default-paths'
 New-Item -ItemType Directory -Path $defaultRoot|Out-Null

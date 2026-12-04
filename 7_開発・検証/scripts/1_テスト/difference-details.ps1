@@ -60,7 +60,7 @@ foreach($side in @('left','right')){
 }
 $leftSnapshot=Read-SnapshotRecords $leftRecords;$rightSnapshot=Read-SnapshotRecords $rightRecords
 $leftAssets=Get-SnapshotAssets $leftSnapshot;$rightAssets=Get-SnapshotAssets $rightSnapshot
-$sources=@((New-DifferenceSource IT1 'IT1環境' $leftSnapshot $leftAssets @('ddl','data','files','s3')),(New-DifferenceSource IT2 'IT2環境' $rightSnapshot $rightAssets @('ddl','data','files','s3')))
+$sources=@((New-DifferenceSource IT1 IT1 $leftSnapshot $leftAssets @('ddl','data','files','s3')),(New-DifferenceSource IT2 IT2 $rightSnapshot $rightAssets @('ddl','data','files','s3')))
 $keys=@(@($leftAssets.Keys)+@($rightAssets.Keys)|Sort-Object -Unique)
 $rows=@(foreach($key in $keys){
     $asset=if($leftAssets.ContainsKey($key)){$leftAssets[$key]}else{$rightAssets[$key]}
@@ -76,7 +76,7 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
     $row=@($details.Rows|Where-Object{$_.Name -ceq $check.Name})[0]
     if(-not $row.Position.Contains($check.Text)){throw ('Incorrect fallback: '+$check.Name)}
 }
-if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1環境' -or $_.Target -cne 'IT2環境'}).Count){throw 'Detail and hash comparison sources differ.'}
+if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
 $dml=@($details.Index|Where-Object{$_.Category -eq 'DB(DML)'})[0]
 if(-not ([IO.File]::ReadAllText((Join-Path $output $dml.File))).Contains('12345678901234567890.123456789')){throw 'DML numeric precision was lost.'}
 $legacy=@($details.Index|Where-Object{$_.Name -eq 'app/legacy.conf' -and $_.Environment -eq 'IT1'})[0]
@@ -88,7 +88,7 @@ foreach($file in @($details.Index|Where-Object{$_.Category -in @('FILE','S3') -a
 Write-Host 'PASS: changed-only DDL/DML/FILE/S3, additions/deletions, markers, byte differences and bounded fallbacks'
 
 $report=Join-Path $output 'comparison.xlsx'
-$profiles=@([pscustomobject]@{Name='IT1';DisplayName='IT1環境'},[pscustomobject]@{Name='IT2';DisplayName='IT2環境'})
+$profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
 Write-ExcelReport $report $rows @() -Environments $profiles -Inputs @() -Details $details.Rows.ToArray()
 $sheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
 if(@($sheet.SelectNodes("//*[local-name()='f']")).Count){throw 'Literal content was interpreted as an Excel formula.'}

@@ -13,6 +13,7 @@ try {
     if ($config.Role -ne 'Reference' -or $config.Platform -ne 'Windows') { throw 'LOCAL must be a Windows reference config.' }
     $results=@(Sync-ManagedGitSources $config $workspace)
     Set-LocalMetadata $ConfigDirectory 'GitSync' $results
+    Update-DdlTableSelection $ConfigDirectory $config -RequireGit
     Write-Host 'SUCCESS: Git sources synchronized. Run UpdateLocal if DB SQL changed, then run comparison.'
     exit 0
 } catch { Write-Error $_ -ErrorAction Continue; exit 2 }

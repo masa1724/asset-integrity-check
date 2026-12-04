@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Workbook, SpreadsheetFile, FileBlob } from '@oai/artifact-tool';
 
 const root = process.cwd();
-if (process.argv[2] === '--verify') {
+if (['--verify','--verify-archives'].includes(process.argv[2])) {
   const file=path.resolve(process.argv[3]);
   const book=await SpreadsheetFile.importXlsx(await FileBlob.load(file));
   const output=path.join(root,'7_開発・検証/outputs',process.argv[4] || 'report-preview');
@@ -15,7 +15,7 @@ if (process.argv[2] === '--verify') {
   const col=(n)=>{let s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;};
   const last=col(count);
   const row=sh.getRange(`A2:${last}2`).values[0];
-  const available=row.map((value,i)=>i>=2 && value && !['未収集','（点検対象外）'].includes(value) ? i : -1).filter(i=>i>=0);
+  const available=row.map((value,i)=>i>=2 && value && !['未収集','（点検対象外）','（比較元なし）'].includes(value) ? i : -1).filter(i=>i>=0);
   if(available.length<2) throw new Error('The verification row needs at least two collected sources.');
   const testCell=col(available.at(-1)+1)+'2';
   const sourceCell=col(available[0]+1)+'2';
@@ -33,6 +33,25 @@ if (process.argv[2] === '--verify') {
   if (!(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:testCell,maxChars:1200})).ndjson.includes('FFD9D9D9')) throw new Error('An unavailable source did not become gray.');
   sh.getRange(testCell).values=original;
   book.recalculate();
+  if(process.argv[2] === '--verify-archives') {
+    const values=sh.getRange(`A2:${last}150`).values;
+    const index=values.findIndex(row=>row[1]==='app/service.jar!/conf/app.json');
+    if(index<0) throw new Error('Archive verification row not found.');
+    const r=index+2;
+    if(sh.getRange(`C${r}`).values[0][0]!=='（比較元なし）') throw new Error('The JAR row unexpectedly includes the Git reference.');
+    const left=`E${r}`,right=`F${r}`;
+    const leftSaved=sh.getRange(left).values,rightSaved=sh.getRange(right).values;
+    const hasColor=async(cell,color)=>(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:cell,maxChars:1200})).ndjson.includes(color);
+    if(!await hasColor(right,'FFFCE4D6')) throw new Error('A changed JAR entry did not become red.');
+    sh.getRange(right).values=leftSaved;book.recalculate();
+    if(!await hasColor(right,'FFE2F0D9')) throw new Error('An equal reference-free JAR entry did not become green.');
+    sh.getRange(left).values=[['未収集']];book.recalculate();
+    if(!await hasColor(right,'FFD9D9D9')) throw new Error('One applicable JAR source did not become gray.');
+    sh.getRange(left).values=[['（なし）']];sh.getRange(right).values=[['（なし）']];book.recalculate();
+    if(!await hasColor(right,'FFD9D9D9')) throw new Error('An archive absent everywhere was marked as matching.');
+    sh.getRange(left).values=leftSaved;sh.getRange(right).values=rightSaved;book.recalculate();
+    console.log('PASS: archive conditional formatting reacts to matches, differences, unavailable sources and missing-everywhere inputs');
+  }
   for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${count+1}`,'timestamps'],['インプット情報','A1:I12','inputs'],['差分詳細','A1:I12','differences']]) {
     console.log((await book.inspect({kind:'region',sheetId:sheet,range,maxChars:1800})).ndjson);
     const image=await book.render({sheetName:sheet,range,scale:1,format:'png'});

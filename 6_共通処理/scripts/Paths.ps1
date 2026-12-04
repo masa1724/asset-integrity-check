@@ -36,10 +36,9 @@ function Get-TargetConfigs([string]$Directory) {
         if($item.Role -ne 'Target'){continue}
         if($item.Name -cne $file.BaseName -or $item.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*$' -or $item.Name -ieq 'LOCAL'){throw 'Config Common_Name must match its filename and be a unique environment ID.'}
         [void](Get-TargetScopes $item)
-        $display=if($item.ContainsKey('DisplayName')){[string]$item.DisplayName}else{$item.Name}
         $order=if($item.ContainsKey('ReportOrder')){$item.ReportOrder}else{0}
-        if(-not $display.Trim() -or $order -isnot [int]){throw 'Invalid DisplayName or ReportOrder.'}
-        [pscustomobject]@{Name=$item.Name;DisplayName=$display;ReportOrder=$order;Scopes=@(Get-TargetScopes $item);Config=$item}
+        if($order -isnot [int]){throw 'Invalid ReportOrder.'}
+        [pscustomobject]@{Name=$item.Name;ReportOrder=$order;Scopes=@(Get-TargetScopes $item);Config=$item}
     })
     if($items.Count -gt 60){throw 'At most 60 environments are supported.'}
     return @($items | Sort-Object ReportOrder,Name)

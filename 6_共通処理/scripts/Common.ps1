@@ -73,11 +73,12 @@ function Get-ConfigKeyMap {
         GitRoot='LocalDb_GitRoot';DatabaseCollation='LocalDb_DatabaseCollation';UpdateScripts='LocalDb_UpdateScripts'
         Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
-        TeraTermPath='Collect_TeraTermPath';SshHost='Collect_SshHost';ExpectedHost='Collect_ExpectedHost';AwsProfile='Collect_AwsProfile'
+        TeraTermPath='Collect_TeraTermPath';SshHost='Collect_SshHost'
         SshPort='Collect_SshPort';SshUser='Collect_SshUser';SshPassword='Collect_SshPassword';SshPrompt='Collect_SshPrompt'
         SecondSshHost='Collect_SecondSshHost';SecondSshPort='Collect_SecondSshPort';SecondSshUser='Collect_SecondSshUser';SecondSshPassword='Collect_SecondSshPassword';SecondSshPrompt='Collect_SecondSshPrompt'
         CollectLocal='Compare_CollectLocal';FileSets='Compare_FileSets';S3Sets='Compare_S3Sets';DiffMaxLines='Compare_DiffMaxLines'
-        DisplayName='Compare_DisplayName';ReportOrder='Compare_ReportOrder'
+        ArchiveFiles='Compare_ArchiveFiles'
+        ReportOrder='Compare_ReportOrder'
     }
 }
 function ConvertFrom-EnvironmentConfig([Collections.IDictionary]$Data) {
@@ -93,7 +94,7 @@ function ConvertFrom-EnvironmentConfig([Collections.IDictionary]$Data) {
     return $normalized
 }
 function Import-EnvironmentConfigData([string]$Path) {
-    ConvertFrom-EnvironmentConfig (Import-PowerShellDataFile $Path)
+    Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig (Import-PowerShellDataFile $Path))
 }
 function Read-EnvironmentConfig([string]$Directory, [string]$Environment) {
     if ($Environment -notmatch '^[A-Za-z][A-Za-z0-9_-]*$') { throw 'Invalid environment name.' }
@@ -113,13 +114,18 @@ function Resolve-ConfigPath([string]$Directory, [string]$Path) {
     return [IO.Path]::GetFullPath((Join-Path $Directory $Path))
 }
 function Get-TargetScopes($Config) {
-    foreach ($key in @('CollectFILE','CollectS3')) {
-        if (-not $Config.ContainsKey($key) -or $Config[$key] -isnot [bool]) { throw "$((Get-ConfigKeyMap)[$key]) must be explicitly set to `$true or `$false in config: $($Config.Name)" }
-    }
-    if ($Config.Platform -eq 'Windows' -and ($Config.CollectFILE -or $Config.CollectS3)) { throw 'The Windows collector supports DB collection only. Set Collect_FileEnabled/Collect_S3Enabled to false, or use a Linux collector.' }
     $scopes=@('ddl','data')
-    if ($Config.CollectFILE) { $scopes+='files' }
-    if ($Config.CollectS3) { $scopes+='s3' }
+    foreach($item in @(@{Flag='CollectFILE';Root='FileRoots';Scope='files'},@{Flag='CollectS3';Root='S3Roots';Scope='s3'})){
+        $roots=if($Config.ContainsKey($item.Root)){$Config[$item.Root]}else{@{}}
+        if($roots -isnot [Collections.IDictionary]){throw "$((Get-ConfigKeyMap)[$item.Root]) must be a dictionary."}
+        if($Config.ContainsKey($item.Flag)){
+            # Legacy flags take precedence so existing disabled roots stay disabled.
+            if($Config[$item.Flag] -isnot [bool]){throw "$((Get-ConfigKeyMap)[$item.Flag]) must be true or false."}
+            $enabled=$Config[$item.Flag]
+        }else{$enabled=$roots.Count -gt 0}
+        if($enabled){$scopes+=$item.Scope}
+    }
+    if($Config.Platform -eq 'Windows' -and $scopes.Count -gt 2){throw 'The Windows collector supports DB collection only. Use empty Collect_FileRoots/Collect_S3Roots, or a Linux collector.'}
     return $scopes
 }
 function Get-BytesSha([byte[]]$Bytes) {
@@ -168,3 +174,7 @@ function Write-PackageChecksums([string]$Directory) {
     Write-Utf8 (Join-Path $base 'package.id') $id
     return $id
 }
+. (Join-Path $PSScriptRoot 'ArchiveSettings.ps1')
+. (Join-Path $PSScriptRoot 'AssetSettings.ps1')
+. (Join-Path $PSScriptRoot 'ConfigSettings.ps1')
+. (Join-Path $PSScriptRoot 'DdlTableSelection.ps1')

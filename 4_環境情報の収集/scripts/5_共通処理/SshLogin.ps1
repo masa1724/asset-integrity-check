@@ -3,7 +3,7 @@ function Get-LinuxSshSettings($Config) {
     foreach($prefix in @('Ssh','SecondSsh')){
         $hostKey=$prefix+'Host'
         $hostName=if($Config.ContainsKey($hostKey)){[string]$Config[$hostKey]}else{''}
-        if($prefix -eq 'Ssh' -and -not $hostName){$hostName=[string]$Config.ExpectedHost}
+        if($prefix -eq 'Ssh' -and -not $hostName){throw 'Collect_SshHost is required for Linux collection.'}
         $user=if($Config.ContainsKey($prefix+'User')){[string]$Config[$prefix+'User']}else{''}
         $password=if($Config.ContainsKey($prefix+'Password')){[string]$Config[$prefix+'Password']}else{''}
         if($prefix -eq 'SecondSsh' -and -not $hostName){

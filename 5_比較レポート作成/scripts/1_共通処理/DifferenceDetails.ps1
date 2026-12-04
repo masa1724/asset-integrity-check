@@ -96,7 +96,7 @@ function New-DifferenceSource([string]$Name,[string]$DisplayName,$Snapshot,$Asse
         if(-not $groups.ContainsKey($key)){$groups[$key]=New-Object 'Collections.Generic.List[object]'}
         $groups[$key].Add($record)
     }
-    return [pscustomobject]@{Name=$Name;DisplayName=$DisplayName;Snapshot=$Snapshot;Assets=$Assets;Scopes=$Scopes;Groups=$groups;Metadata=$metadata.ToArray()}
+    return [pscustomobject]@{Name=$Name;DisplayName=$DisplayName;Snapshot=$Snapshot;Assets=$Assets;Scopes=$Scopes;Groups=$groups;Metadata=$metadata.ToArray();Policies=(Get-SnapshotAssetPolicies $Snapshot)}
 }
 
 function Assert-DifferenceDirectory([string]$Path) {
@@ -160,7 +160,8 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
     if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
     if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Path='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true}}
     $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null
-    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $kind $records[0].Name
+    $hintKind=if($kind -eq 'A'){$records[0].ArchiveKind}else{$kind}
+    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind $records[0].Name
     if($kind -eq 'D') {
         $text=[AssetIntegrityDiff.Engine]::FormatJson([Text.Encoding]::Unicode.GetString($records[0].Body));$extension='.json';$note='DDLの構造化定義'
     } elseif($kind -eq 'M') {
@@ -180,6 +181,9 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
         $text=$lines -join "`n";$extension='.json';$note='DMLは行を文字列順に整列。行番号は整列後のJSON上の位置'
     } elseif($kind -eq 'Z') {
         $text='0byte・末尾 / オブジェクトが存在します。';$note='S3マーカーの存在'
+    } elseif($kind -in @('F','S') -and $Name -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
+        $text='アーカイブ本体のハッシュに差分があります。内部ファイルの比較結果を確認してください。'+"`n"+'収集元: '+$hint
+        $canDiff=$false;$note='アーカイブ本体のバイト列差分。内部ファイルは !/ を含む行で比較します。'
     } elseif($null -eq $records[0].Body) {
         $text='本文は収集していません（ハッシュのみ）。元のファイルを直接参照してください。'+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
         $canDiff=$false;$note='本文未収集（ハッシュのみ）。参照ファイルの案内に従って原本を確認してください。'
@@ -215,7 +219,9 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
     $details=[pscustomobject]@{Root=$root;Run=$run;Rows=(New-Object 'Collections.Generic.List[object]');Index=(New-Object 'Collections.Generic.List[object]');Cache=@{}}
     try {
         foreach($asset in $Rows){
-            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes})
+            $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
+            $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
+            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (Test-AssetDepthApplicable $_.Policies $asset.Scope $sourceName)})
             if($available.Count -lt 2){continue}
             $basis=$available[0];$basisHash=if($basis.Assets.ContainsKey($asset.Key)){$basis.Assets[$asset.Key].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){
@@ -255,3 +261,4 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
         return $details
     }catch{$failure=$_;try{Remove-DifferenceRun $root $run}catch{Write-Warning $_.Exception.Message};throw $failure}
 }
+. (Join-Path $PSScriptRoot 'AssetPolicies.ps1')

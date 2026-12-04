@@ -5,6 +5,12 @@ $dbSnapshotRoot=$PSScriptRoot
 function Get-CollectionSql($Plan) {
     $ddl=[IO.File]::ReadAllText((Join-Path $dbSnapshotRoot 'ddl.sql'))
     $schemas=@($Plan.Schemas|ForEach-Object{'('+(Literal-Sql $_)+')'}) -join ','
+    $selection="DECLARE @ddlAll bit=1;`nDECLARE @ddlTargets TABLE (schema_name sysname, table_name sysname);"
+    if($Plan.ContainsKey('DdlTables')){
+        if(-not @($Plan.DdlTables).Count){throw 'DDL table selection must not be empty.'}
+        $values=@($Plan.DdlTables|ForEach-Object{'('+(Literal-Sql $_.Schema)+','+(Literal-Sql $_.Table)+')'}) -join ','
+        $selection="DECLARE @ddlAll bit=0;`nDECLARE @ddlTargets TABLE (schema_name sysname, table_name sysname);`nINSERT INTO @ddlTargets SELECT schema_name,table_name FROM (VALUES $values) AS selected(schema_name,table_name);"
+    }
     $emitter=[IO.File]::ReadAllText((Join-Path $dbSnapshotRoot 'Emit-Snapshot.sql'))
-    return @{ddl=($ddl.Replace('__SCHEMAS__',$schemas)+"`n"+$emitter);data=((New-DataSql $Plan.DmlTables)+"`n"+$emitter)}
+    return @{ddl=($ddl.Replace('__SCHEMAS__',$schemas).Replace('__DDL_TABLE_SELECTION__',$selection)+"`n"+$emitter);data=((New-DataSql $Plan.DmlTables)+"`n"+$emitter)}
 }

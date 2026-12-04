@@ -8,6 +8,7 @@ if (-not $ConfigDirectory) { $ConfigDirectory=Join-Path $PSScriptRoot '../../1_�
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Git.ps1')
 . (Join-Path $PSScriptRoot 'New-RebuildSql.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/SqlFiles.ps1')
 $oldEncoding = [Console]::OutputEncoding
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $temp = $null
@@ -20,15 +21,11 @@ try {
     if ($hostName -notin $allowed) { throw 'LOCAL Server must refer to this Windows machine.' }
     $rebuildSql = New-RebuildSql $cfg
     $git = Get-GitContext (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
-    $scripts = @($cfg.UpdateScripts.DDL) + @($cfg.UpdateScripts.DML)
-    if (-not $scripts.Count) { throw 'Configure ordered UpdateScripts.DDL / DML SQL paths.' }
+    $scripts = @(Resolve-LocalDbUpdateScripts $git.Root $git.Commit $cfg.UpdateScripts)
     # Validate all scripts before the first DB write. Execute committed bytes only.
     $prepared = @()
-    $scriptPaths = @{}
-    foreach ($path in $scripts) {
-        if ($scriptPaths.ContainsKey($path)) { throw "Duplicate update SQL path: $path" }
-        $scriptPaths[$path]=$true
-        if (-not $path.EndsWith('.sql', [StringComparison]::OrdinalIgnoreCase)) { throw 'Update scripts must be .sql files.' }
+    foreach ($script in $scripts) {
+        $path=$script.Path
         $bytes = Get-GitBlobBytes $git.Root $git.Commit $path
         $reader = New-Object IO.StreamReader (New-Object IO.MemoryStream (,$bytes)), ([Text.Encoding]::UTF8), $true
         try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
@@ -36,7 +33,8 @@ try {
         if ($text -match '(?im)^\s*(?::|!!|USE\b)') { throw "SQLCMD directives and USE are unsupported in local updates: $path" }
         $prepared += [pscustomobject]@{ Path=$path; Bytes=$bytes }
     }
-    Set-LocalMetadata $ConfigDirectory 'DbUpdate' @{Status='Updating';GitCommit=$git.Commit}
+    Update-DdlTableSelection $ConfigDirectory $cfg -RequireGit
+    Set-LocalMetadata $ConfigDirectory 'DbUpdate' @{Status='Updating';GitCommit=$git.Commit;ResolvedScripts=@($prepared|ForEach-Object{$_.Path})}
     $temp = [IO.Path]::GetTempFileName()
     Write-Host "Recreating LOCAL reference database: $($cfg.Database)"
     [IO.File]::WriteAllText($temp, $rebuildSql, [Text.Encoding]::Unicode)
@@ -52,7 +50,7 @@ try {
     }
     $endGit = Get-GitContext $git.Root
     if ($endGit.Commit -cne $git.Commit) { throw 'Git commit changed during update.' }
-    $state = @{Status='Success';GitCommit=$git.Commit;PlanSHA256=(Get-LocalPlanId $cfg);UpdatedUTC=[DateTime]::UtcNow.ToString('o')}
+    $state = @{Status='Success';GitCommit=$git.Commit;PlanSHA256=(Get-LocalPlanId $cfg);UpdatedUTC=[DateTime]::UtcNow.ToString('o');AppliedScripts=@($prepared|ForEach-Object{$_.Path})}
     Set-LocalMetadata $ConfigDirectory 'DbUpdate' $state
     Write-Host 'SUCCESS: LOCAL database recreated and Git DDL/DML applied. No collection or packaging was performed.'
     exit 0

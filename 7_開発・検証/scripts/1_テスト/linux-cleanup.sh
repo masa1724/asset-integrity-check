@@ -11,13 +11,7 @@ root=$fixture/asset-integrity-check
 script=$fixture/session.sh
 sed "s|^root=/tmp/asset-integrity-check$|root='$root'|" "$source_script" > "$script"
 run_id=1234567890abcdef1234567890abcdef
-if ! host=$(hostname -f 2>/dev/null); then
-    host=$(hostname)
-    mkdir -p "$fixture/bin"
-    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "$host" > "$fixture/bin/hostname"
-    chmod +x "$fixture/bin/hostname"
-    export PATH=$fixture/bin:$PATH
-fi
+environment=${5:-IT1}
 log=$fixture/wire.txt
 parent=''
 upload_fd=''
@@ -40,7 +34,7 @@ start_session() {
     local hash=$1 limit=${2:-60} upload=${3:-20}
     : > "$log"
     # Exercise the same in-memory base64 -> bash -s bootstrap used by Tera Term.
-    base64 "$script" | base64 -d | bash -s -- "$run_id" IT1 "$hash" "$host" "$limit" "$upload" > "$log" 2>&1 &
+    base64 "$script" | base64 -d | bash -s -- "$run_id" "$environment" "$hash" "$limit" "$upload" > "$log" 2>&1 &
     parent=$!
     wait_for "^MC_READY:$run_id"
 }
@@ -50,7 +44,7 @@ start_terminal_session() {
     rm -f -- "$fixture/upload.pipe"
     mkfifo "$fixture/upload.pipe"
     # bash -c keeps stdin available for terminal upload after in-memory startup.
-    bash -c "$(cat "$script")" -- "$run_id" IT1 "$hash" "$host" "$limit" "$upload" terminal < "$fixture/upload.pipe" > "$log" 2>&1 &
+    bash -c "$(cat "$script")" -- "$run_id" "$environment" "$hash" "$limit" "$upload" terminal < "$fixture/upload.pipe" > "$log" 2>&1 &
     parent=$!
     exec {upload_fd}> "$fixture/upload.pipe"
     wait_for "^MC_READY:$run_id"
@@ -158,7 +152,7 @@ unset TEST_SESSION_ACTION
 # A pre-existing directory belongs to nobody known to this invocation.
 mkdir "$root"; printf keep > "$root/unrelated.txt"
 rc=0
-bash "$script" "$run_id" IT1 "$hash" "$host" > "$log" 2>&1 || rc=$?
+bash "$script" "$run_id" IT1 "$hash" > "$log" 2>&1 || rc=$?
 (( rc != 0 )); [[ $(cat "$root/unrelated.txt") == keep ]]
 rm "$root/unrelated.txt"; rmdir "$root"
 printf 'PASS: an unknown existing directory is rejected without deleting files\n'

@@ -1,0 +1,78 @@
+﻿$ErrorActionPreference='Stop'
+$root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root '6_共通処理/scripts/Common.ps1')
+. (Join-Path $root '6_共通処理/scripts/DB/DbSnapshot.ps1')
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1')
+. (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/Collect-LocalInputs.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/AssetPolicies.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
+. (Join-Path $PSScriptRoot 'fixtures.ps1')
+$output=Join-Path $root ('7_開発・検証/outputs/config-simplification-'+[Guid]::NewGuid().ToString('N'))
+$configs=Join-Path $output '1_設定';$files=Join-Path $output 'files';$s3=Join-Path $output 's3'
+foreach($path in @($configs,$files,$s3,(Join-Path $files 'nested'))){[void][IO.Directory]::CreateDirectory($path)}
+Write-Utf8 (Join-Path $files 'app.txt') 'root'
+Write-Utf8 (Join-Path $files 'nested/deep.txt') 'nested'
+Write-Utf8 (Join-Path $s3 'asset.txt') 's3'
+function Save-Config([string]$Name,$Data){[IO.File]::WriteAllText((Join-Path $configs ($Name+'.psd1')),(Convert-ConfigLiteral $Data),(New-Object Text.UTF8Encoding $true))}
+function Assert-Rejected([scriptblock]$Action,[string]$Message){$rejected=$false;try{& $Action|Out-Null}catch{$rejected=$true};if(-not $rejected){throw $Message}}
+$local=@{Common_Name='LOCAL';Common_Platform='Windows';Common_Server='localhost';Common_Database='ReferenceOnly';Common_User='';Common_Password='';LocalDb_GitRoot=$output;Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster'});Compare_FileSets=@{app=@{Path=$files;Recursive=$false}};Compare_S3Sets=@{assets=@{Path=$s3;Markers=@('logs/')}}}
+$target=@{Common_Name='IT1';Common_Platform='Linux';Common_Server='sql';Common_Database='db';Common_User='u';Common_Password='db-secret';Collect_SshHost='it1.example.internal';Collect_SshUser='operator';Collect_SshPassword='ssh-secret';Collect_FileRoots=@{app=@{Path='/opt/app';Recursive=$false}};Collect_S3Roots=@{assets='s3://bucket/prefix/'}}
+$ci=@{Common_Name='CICD';Common_Platform='Windows';Common_Server='sql';Common_Database='db';Common_User='';Common_Password='';Collect_FileRoots=@{};Collect_S3Roots=@{}}
+Save-Config LOCAL $local;Save-Config IT1 $target;Save-Config CICD $ci
+$l=Read-EnvironmentConfig $configs LOCAL;$t=Read-EnvironmentConfig $configs IT1;$c=Read-EnvironmentConfig $configs CICD
+if($l.Role -cne 'Reference' -or $t.Role -cne 'Target' -or $c.Role -cne 'Target'){throw 'Automatic roles are incorrect.'}
+if(($l.FileSets[0].Id -cne 'app') -or $l.FileSets[0].SourcePath -cne $files -or $l.DmlTables[0].Schema -cne 'dbo' -or @($l.DmlTables[0].ExcludeColumns).Count){throw 'Dictionary paths or DML defaults were not normalized.'}
+if((@(Get-TargetScopes $t) -join ',') -cne 'ddl,data,files,s3' -or (@(Get-TargetScopes $c) -join ',') -cne 'ddl,data'){throw 'Root-based collection scopes are incorrect.'}
+$plan=Get-InspectionPlan $l
+$legacy=$local.Clone();$legacy.Common_Role='Reference';$legacy.LocalDb_DatabaseCollation='';$legacy.Collect_DmlTables=@(@{Schema='dbo';Table='CodeMaster';ExcludeColumns=@()});$legacy.Compare_FileSets=@(@{Id='app';SourcePath=$files;Recursive=$false});$legacy.Compare_S3Sets=@(@{Id='assets';SourcePath=$s3;Markers=@('logs/')})
+$old=Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig $legacy)
+if((Get-CollectionPlanId $plan) -cne (Get-CollectionPlanId (Get-InspectionPlan $old)) -or (Get-LocalPlanId $l) -cne (Get-LocalPlanId $old)){throw 'Equivalent old/new config changed collection or DB-update identity.'}
+if((Get-CollectionSql $plan).data -cne (Get-CollectionSql (Get-InspectionPlan $old)).data){throw 'DML default resolution changed the SQL.'}
+$ssh=Get-LinuxSshSettings $t
+if($ssh.First.Port -ne 22 -or $ssh.First.Host -cne $t.SshHost -or $null -ne $ssh.Second -or $ssh.First.Prompt -cne '[#$>] ?$'){throw 'Omitted SSH defaults are incorrect.'}
+$profiles=@(Get-TargetConfigs $configs)
+if(($profiles.Name -join ',') -cne 'CICD,IT1' -or @($profiles|Where-Object{$_.ReportOrder -ne 0}).Count){throw 'Role discovery, environment names or report defaults changed.'}
+$info=Get-InputMetadata $t $plan @(Get-TargetScopes $t)
+if($info.Name -cne $t.Name -or $info.Contains('DisplayName')){throw 'Collected metadata retained a separate environment display name.'}
+Write-Host 'PASS: minimal environment configs, automatic roles, path dictionaries, DML/SSH/report defaults and old/new plan identity'
+
+$reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $reference)
+$snapshot=Read-SnapshotRecords @([IO.File]::ReadAllLines((Join-Path $reference 'baseline.txt'))|Select-Object -Skip 1)
+$assets=Get-SnapshotAssets $snapshot
+if(-not $assets.ContainsKey('F|'+(Get-HexKey 'app/app.txt')) -or $assets.ContainsKey('F|'+(Get-HexKey 'app/nested/deep.txt')) -or -not $assets.ContainsKey('Z|'+(Get-HexKey 'assets/logs/'))){throw 'Normalized paths lost shallow traversal or S3 markers.'}
+$policies=Get-EnvironmentAssetPolicies $t
+if($policies['files|app'] -or -not $policies['s3|assets']){throw 'Comparison policies did not use root-derived scope and per-root recursion.'}
+$onlyDb=$target.Clone();$onlyDb.Collect_FileRoots=@{};$onlyDb.Collect_S3Roots=@{};Save-Config IT1 $onlyDb
+$db=Read-EnvironmentConfig $configs IT1
+if((@(Get-TargetScopes $db) -join ',') -cne 'ddl,data' -or (Get-EnvironmentAssetPolicies $db).Count){throw 'Empty roots did not disable FILE/S3 consistently.'}
+$oldTarget=$target.Clone();$oldTarget.Collect_FileEnabled=$false;$oldTarget.Collect_S3Enabled=$true;Save-Config IT1 $oldTarget
+$oldT=Read-EnvironmentConfig $configs IT1
+if((@(Get-TargetScopes $oldT) -join ',') -cne 'ddl,data,s3'){throw 'Explicit legacy flags lost their precedence.'}
+$windows=$ci.Clone();$windows.Collect_FileRoots=@{app='/opt/app'};Save-Config CICD $windows
+Assert-Rejected {Get-TargetScopes (Read-EnvironmentConfig $configs CICD)} 'Windows accepted Linux FILE collection.'
+Save-Config CICD $ci
+Write-Host 'PASS: actual local collection, empty/independent roots, per-environment recursion, legacy flags and Windows scope guard'
+
+foreach($case in @(
+    @{Common_Name='IT1';Common_Role='Reference'},
+    @{Common_Name='LOCAL';Common_Role='Target'},
+    @{Compare_DisplayName='removed'},
+    @{Compare_FileSets=@{app=@{Path='C:/src';Recusrive=$false}}},
+    @{Compare_FileSets=@{App='C:/src'}},
+    @{Compare_FileSets=@{app=@{Recursive=$false}}},
+    @{Compare_S3Sets=@{assets=@{Path='C:/src';Recursive=$false;Markers=@('a/b/')}}},
+    @{Collect_Schemas=@('dbo','other');Collect_DmlTables=@(@{Table='CodeMaster'})},
+    @{Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster';ExludeColumns=@('changed')})},
+    @{Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster';ExcludeColumns=$null})}
+)){
+    Assert-Rejected {Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig $case)} 'Invalid/ambiguous simplified config was accepted.'
+}
+$multi=Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig @{Collect_Schemas=@('dbo','other');Collect_DmlTables=@(@{Schema='other';Table='CodeMaster'})})
+if($multi.DmlTables[0].Schema -cne 'other'){throw 'Explicit DML schema did not work with multiple schemas.'}
+$badAuth=$ci.Clone();$badAuth.Common_User='u';Save-Config CICD $badAuth
+Assert-Rejected {Read-EnvironmentConfig $configs CICD} 'Omitted role bypassed the DB password requirement.'
+$wrongName=$ci.Clone();$wrongName.Common_Name='WRONG';Save-Config CICD $wrongName
+Assert-Rejected {Read-EnvironmentConfig $configs CICD} 'Environment identity was inferred from the filename instead of validating config.'
+Write-Host 'PASS: role conflicts, ambiguous DML schemas, typo fields, invalid markers and authentication/name guards'
+Write-Host "All config simplification checks passed. Fixtures: $output"

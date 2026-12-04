@@ -6,7 +6,7 @@ export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
-for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date hostname cp mv tar gzip base64; do
+for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date cp mv tar gzip base64; do
     command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
 done
 sha256sum --status -c checksums.txt
@@ -19,7 +19,6 @@ source "./config/$environment.env"
 scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
 case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
 if [[ ,$scopes, == *,s3,* ]]; then command -v aws >/dev/null; fi
-[[ $(hostname -f) == "$EXPECTED_HOST" ]] || { printf 'MC_ERROR: unexpected host\n' >&2; exit 2; }
 [[ ${ASSET_CHECK_RUN_ID:-} =~ ^[a-f0-9]{32}$ && -n ${ASSET_CHECK_RUN_ROOT:-} ]]
 [[ -d $ASSET_CHECK_RUN_ROOT && ! -L $ASSET_CHECK_RUN_ROOT ]]
 [[ $(cat "$ASSET_CHECK_RUN_ROOT/.session") == "$ASSET_CHECK_RUN_ID" ]]
@@ -38,11 +37,18 @@ else
     auth=(-E)
 fi
 unset SQLCMDINI
-aws_args=()
-[[ -z $AWS_PROFILE_NAME ]] || aws_args=(--profile "$AWS_PROFILE_NAME")
 hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
 hashfile() { sha256sum < "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
 is_text() { case "${1,,}" in *.sh|*.json|*.py|*.txt|*.conf|*.env) return 0;; *) return 1;; esac; }
+is_archive() {
+    local kind=$1 name=$2 selected
+    if [[ $kind == FILE ]]; then
+        for selected in "${ARCHIVE_FILE_PATHS[@]-}"; do [[ $selected != "$name" ]] || return 0; done
+    else
+        for selected in "${ARCHIVE_S3_PATHS[@]-}"; do [[ $selected != "$name" ]] || return 0; done
+    fi
+    return 1
+}
 bodyfile() {
     local kind=$1 keyhex=$2 hash=$3 source=$4 sequence=1 hex
     if [[ ! -s $source ]]; then printf 'B|%s|%s|%s|1|\n' "$kind" "$keyhex" "$hash" >> "$work/records"; return; fi

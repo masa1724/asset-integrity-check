@@ -11,7 +11,7 @@
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "Source folder not found: $folder" }
     return (Resolve-Path -LiteralPath $folder).Path.TrimEnd('\','/')
 }
-function Get-FolderAssetPaths([string]$Directory) {
+function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
     $root=Get-Item -LiteralPath $Directory -Force
     if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links are unsupported.' }
     $pending=New-Object 'Collections.Generic.Stack[string]'
@@ -21,15 +21,15 @@ function Get-FolderAssetPaths([string]$Directory) {
         foreach ($item in Get-ChildItem -LiteralPath ($pending.Pop()) -Force) {
             if ($item.Name -ieq '.git') { continue }
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links are unsupported.' }
-            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            if ($item.PSIsContainer) { if($Recursive){$pending.Push($item.FullName)} }
             else { $paths.Add($item.FullName) }
         }
     }
     $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
     return $sorted
 }
-function Get-FolderAssets([string]$Directory) {
-    $paths=@(Get-FolderAssetPaths $Directory)
+function Get-FolderAssets([string]$Directory,[string[]]$ArchivePaths=@(),[bool]$Recursive=$true) {
+    $paths=@(Get-FolderAssetPaths $Directory $Recursive)
     foreach ($path in $paths) {
         $before=Get-Item -LiteralPath $path -Force
         $length=$before.Length; $modified=$before.LastWriteTimeUtc.Ticks
@@ -37,7 +37,7 @@ function Get-FolderAssets([string]$Directory) {
         $body=$null
         $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         try {
-            if (Test-TextAsset $within) {
+            if ((Test-TextAsset $within) -or $within -cin $ArchivePaths) {
                 $buffer=New-Object IO.MemoryStream
                 try { $stream.CopyTo($buffer); $body=$buffer.ToArray() } finally { $buffer.Dispose() }
                 $hash=Get-BytesSha $body
@@ -50,7 +50,7 @@ function Get-FolderAssets([string]$Directory) {
         if ($after.Length -ne $length -or $after.LastWriteTimeUtc.Ticks -ne $modified) { throw "Source file changed during collection: $path" }
         [pscustomobject]@{Path=$path;Within=$within;SHA256=$hash;Body=$body}
     }
-    $afterPaths=@(Get-FolderAssetPaths $Directory)
+    $afterPaths=@(Get-FolderAssetPaths $Directory $Recursive)
     if ($paths.Count -ne $afterPaths.Count) { throw 'Source folder changed during collection.' }
     for ($i=0; $i -lt $paths.Count; $i++) { if ($paths[$i] -cne $afterPaths[$i]) { throw 'Source folder changed during collection.' } }
 }
