@@ -64,12 +64,13 @@ try {
         $refMeta=$document.Metadata
         if($refMeta.Environment -cne 'LOCAL'){throw 'The local snapshot must identify its environment as LOCAL.'}
         $refSnapshot=Read-SnapshotRecords $document.RecordLines
+        if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'Unexpected Linux directory record in local snapshot.'}
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
         $refSnapshot=Expand-SnapshotArchives $refSnapshot $archiveSpecs $true;$reference=Get-SnapshotAssets $refSnapshot
         $planId=[string]$refMeta.PlanId
         $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL' (Join-Path $runDirectory ('snapshots/'+$localSnapshotName)))
     }
-    $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';S='s3';Z='s3'}
+    $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
     foreach($path in $Results){
         $archiveBytes=$null
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $path -SnapshotBytes ([ref]$archiveBytes))
@@ -80,6 +81,7 @@ try {
         if($planId -and $planId -cne $currentPlan){throw 'Collection plans differ. Recollect using the same schema/table/ID plan.'};$planId=$currentPlan
         $timestamp=$document.Metadata.CollectedUTC
         $scopes=$document.Metadata.Scopes;$profile=@($profiles|Where-Object{$_.Name -ceq $name})[0]
+        $fileDirectoriesCollected=$document.Metadata.PSObject.Properties['FileDirectoriesCollected'] -and $document.Metadata.FileDirectoriesCollected
         foreach($scope in $scopes){if($scope -notin $profile.Scopes){throw "Collected scope is excluded by current config: $name/$scope"}}
         [IO.File]::WriteAllBytes((Join-Path $snapshotDirectory ($name+'_snapshot.txt')),$archiveBytes)
         $archiveBytes=$null
@@ -89,12 +91,13 @@ try {
         foreach($record in $snapshot.Records){
             if($record.Kind -eq 'I'){continue}
             if($scopeFor[$record.Kind] -notin $scopes){throw "Unexpected scope in result: $name"}
+            if($record.Kind -ceq 'R' -and -not $fileDirectoriesCollected){throw "Directory records without directory collection metadata: $name"}
             if(-not (Test-AssetInCollectionScope $policies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured root or Recursive scope: $name / $($record.Name)"}
         }
         $modifiedTimes=$snapshot.ModifiedTimes
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
-        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes};$assets[$name]=Get-SnapshotAssets $snapshot
-        $inputRows=@(Get-InputInformation $snapshot $name $path);foreach($row in $inputRows){$row.Environment=$profile.Name};$inputs+=$inputRows
+        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
+        $inputRows=@(Get-InputInformation $snapshot $name $path -FileDirectoriesCollected $fileDirectoriesCollected);foreach($row in $inputRows){$row.Environment=$profile.Name};$inputs+=$inputRows
     }
     if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -108,22 +111,23 @@ try {
     }
     $rows=@();$different=$false;$uncomparedArchives=0
     foreach($key in $keys){
+        $directoryRow=$key.StartsWith('R|',[StringComparison]::Ordinal)
         $maps=@($assets.Values|Where-Object{$_.ContainsKey($key)})
         $asset=if($reference.ContainsKey($key)){$reference[$key]}elseif($maps.Count){$maps[0][$key]}else{$configuredAssets[$key]}
         $useReference=$true;$archiveRow=$false
         if($archiveOwners.ContainsKey($key)){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-        $refApplicable=$refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and (Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName)
-        $hash=if(-not $useReference){'（比較元なし）'}elseif(-not $refMeta){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($reference.ContainsKey($key)){$reference[$key].Hash}else{'（なし）'}
+        $refApplicable=-not $directoryRow -and $refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and (Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName)
+        $hash=if($directoryRow){'（点検対象外）'}elseif(-not $useReference){'（比較元なし）'}elseif(-not $refMeta){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($reference.ContainsKey($key)){$reference[$key].Hash}else{'（なし）'}
         $values=New-Object 'Collections.Generic.List[string]';if($refApplicable){$values.Add($hash)}
         $present=if($refApplicable -and $reference.ContainsKey($key)){1}else{0}
         $row=[ordered]@{Category=$asset.Category;Name=$asset.Name;SourceName=$sourceName;Key=$key;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
         foreach($profile in $profiles){
             $name=$profile.Name;$scopes=if($snapshots.ContainsKey($name)){$snapshots[$name].Scopes}else{$profile.Scopes}
             if($asset.Scope -notin $scopes -or -not (Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName)){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
-            if(-not $snapshots.ContainsKey($name)){$row.EnvironmentHashes[$name]='未収集';continue}
-            $value=if($assets[$name].ContainsKey($key)){$assets[$name][$key].Hash}else{'（なし）'}
+            if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
+            $value=if(-not $assets[$name].ContainsKey($key)){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
             if($assets[$name].ContainsKey($key)){$present++}
             $row.EnvironmentHashes[$name]=$value;$values.Add($value)
         }
@@ -141,7 +145,11 @@ try {
     if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
     if($refMeta){$detailSources+=New-DifferenceSource 'LOCAL' 'Git正本' $refSnapshot $reference $refMeta.Scopes}
-    foreach($profile in $profiles){if($snapshots.ContainsKey($profile.Name)){$detailSources+=New-DifferenceSource $profile.Name $profile.Name $snapshots[$profile.Name].Snapshot $assets[$profile.Name] $snapshots[$profile.Name].Scopes}}
+    foreach($profile in $profiles){
+        if(-not $snapshots.ContainsKey($profile.Name)){continue}
+        $captured=$snapshots[$profile.Name]
+        $detailSources+=New-DifferenceSource $profile.Name $profile.Name $captured.Snapshot $assets[$profile.Name] $captured.Scopes -FileDirectoriesCollected $captured.FileDirectoriesCollected
+    }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $summary=@(@{Name='比較判定';Value=$(if($different){'差分あり'}elseif($uncomparedArchives){'比較不可のアーカイブあり（収集数不足または全収集元で未配置）'}else{'一致（比較可能な行）'})},@{Name='比較条件の識別ハッシュ';Value=$planId},@{Name='比較対象';Value=(@($(if($refMeta){'Git正本'});foreach($profile in $profiles){if($snapshots.ContainsKey($profile.Name)){$profile.Name}}) -join ', ')})

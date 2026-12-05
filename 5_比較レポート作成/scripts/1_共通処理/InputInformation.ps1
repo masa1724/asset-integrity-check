@@ -1,4 +1,4 @@
-﻿function Get-InputInformation($Snapshot,[string]$Environment,[string]$Archive) {
+﻿function Get-InputInformation($Snapshot,[string]$Environment,[string]$Archive,[bool]$FileDirectoriesCollected=$false) {
     function Format-DatabaseDate($Value){if($Value -is [DateTime]){return $Value.ToString('yyyy-MM-ddTHH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)};return [string]$Value}
     $rows=@()
     foreach($record in $Snapshot.Records){
@@ -21,7 +21,9 @@
                     foreach($property in $value.($kind.Key).PSObject.Properties){
                         $modeKey=if($kind.Category -eq 'FILE'){'FileRecursive'}else{'S3Recursive'};$recursive=$true
                         if($value.PSObject.Properties[$modeKey] -and $value.$modeKey.PSObject.Properties[$property.Name]){$recursive=[bool]$value.$modeKey.($property.Name)}
-                        $rows+=[pscustomobject]@{Category=$kind.Category;Environment=$Environment;Name=$property.Name;Source=[string]$property.Value;Branch='';Commit='';Created='';Modified='';Note=('収集時点の比較起点 / 再帰検索: '+$(if($recursive){'有効'}else{'無効（直下のみ）'}))}
+                        $note='収集時点の比較起点 / 再帰検索: '+$(if($recursive){'有効'}else{'無効（直下のみ）'})
+                        if($kind.Category -ceq 'FILE'){$note+=' / フォルダの有無: '+$(if($FileDirectoriesCollected){'収集済み'}else{'未収集'})}
+                        $rows+=[pscustomobject]@{Category=$kind.Category;Environment=$Environment;Name=$property.Name;Source=[string]$property.Value;Branch='';Commit='';Created='';Modified='';Note=$note}
                     }
                 }
             }

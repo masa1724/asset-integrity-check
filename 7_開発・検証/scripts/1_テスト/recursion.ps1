@@ -69,13 +69,19 @@ foreach($name in @('IT1','IT2')){
     $cfg=Read-EnvironmentConfig $configs $name;$cfg.SshHost='recursion-linux'
     $cfg.FileRoots=@{app=@{Path=$unixFiles;Recursive=($name -eq 'IT2')};deep=$unixFiles;both_files=$unixFiles}
     $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/';both_s3='s3://test-bucket/deep/'}
+    $folderRoot=Join-Path $output ('folders-'+$name)
+    [void][IO.Directory]::CreateDirectory((Join-Path $folderRoot 'shared'))
+    $cfg.FileRoots.folders=(& $Bash -c 'cygpath -u "$1"' -- $folderRoot).Trim()
     if($name -eq 'IT1'){
+        [void][IO.Directory]::CreateDirectory((Join-Path $folderRoot 'cache'))
         $cfg.FileRoots.only_it1_files=@{Path=$unixFiles;Recursive=$false}
         $cfg.S3Roots.only_it1_s3=@{Path='s3://test-bucket/deep/';Recursive=$false}
     }
     Save-Config $cfg;$results+=Collect-TestResult $name
 }
 $names=@($snapshots.IT1.Records|Where-Object{$_.Kind -in @('F','S','Z')}|ForEach-Object{$_.Name})
+$directories=@($snapshots.IT1.Records|Where-Object{$_.Kind -ceq 'R'}|ForEach-Object{$_.Name})
+if('folders/cache/' -cnotin $directories -or 'app/dir/' -cnotin $directories -or 'app/dir/nested/' -cin $directories -or 'app/' -cin $directories){throw 'Directory collection did not include the empty or immediate child directories in scope.'}
 foreach($expected in @('app/root.txt','app/.hidden.env','deep/dir/deep.txt','assets/','assets/dir/','deep_assets/dir/nested/')){if($expected -cnotin $names){throw "Missing in-scope asset: $expected"}}
 foreach($excluded in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/','assets/virtual/')){if($excluded -cin $names){throw "Excluded/virtual asset collected: $excluded"}}
 $trace=[IO.File]::ReadAllText((Join-Path $output 'IT1-aws.trace'))
@@ -87,7 +93,7 @@ function Test-Report([string]$Case,[int]$Code){
     if($LASTEXITCODE -ne $Code){throw "Comparison $Case returned $LASTEXITCODE, expected $Code. See $report/test.log"}
     return (Get-TestComparisonReport $report)
 }
-$report=Test-Report 'per-environment' 0
+$report=Test-Report 'per-environment' 1
 foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/（0byteマーカー）')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
     if($row.E -cne '（点検対象外）' -or $row.C -cne $row.F){throw 'Per-environment depth was reported as a missing file or applied to another environment.'}
@@ -102,6 +108,27 @@ foreach($name in @('both_files/root.txt','both_s3/root.txt')){
 }
 $inputs=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
 if(-not $inputs.DocumentElement.InnerText.Contains('無効（直下のみ）')){throw 'The input sheet omitted the captured depth policy.'}
+$reportRows=@(Get-ReportRows $report)
+$missingFolder=@($reportRows|Where-Object{$_.B -ceq 'folders/cache/'})[0]
+if($missingFolder.A -cne 'FILE' -or $missingFolder.C -cne '（点検対象外）' -or $missingFolder.D -cne '（点検対象外）' -or $missingFolder.E -cne '（あり）' -or $missingFolder.F -cne '（なし）'){throw 'The empty directory difference did not appear in the comparison sheet.'}
+$sharedFolder=@($reportRows|Where-Object{$_.B -ceq 'folders/shared/'})[0]
+$nestedFolder=@($reportRows|Where-Object{$_.B -ceq 'app/dir/nested/'})[0]
+if($sharedFolder.E -cne '（あり）' -or $sharedFolder.F -cne '（あり）' -or $nestedFolder.E -cne '（点検対象外）' -or $nestedFolder.F -cne '（あり）'){throw 'Directory presence or directory depth was reported incorrectly.'}
+$details=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
+if(-not $details.DocumentElement.InnerText.Contains('folders/cache/') -or -not $details.DocumentElement.InnerText.Contains('フォルダが存在します。')){throw 'The directory difference did not appear in the detail sheet.'}
+
+$currentResults=$results
+$olderArchive=Join-Path $output 'IT2-before-directory-collection.zip'
+$currentDocument=Read-SnapshotDocument (Read-ArchiveSnapshot $results[1])
+$currentDocument.Metadata.PSObject.Properties.Remove('FileDirectoriesCollected')
+$olderHeader=New-SnapshotHeader $currentDocument.Metadata
+Write-SnapshotZip $olderArchive ($olderHeader+@($currentDocument.RecordLines|Where-Object{$_ -cnotlike 'R|*'}))
+$results=@($results[0],$olderArchive)
+$olderReport=Test-Report 'before-directory-collection' 0
+$results=$currentResults
+$olderRow=@(Get-ReportRows $olderReport|Where-Object{$_.B -ceq 'folders/cache/'})[0]
+$olderInputs=Read-XlsxXml $olderReport 'xl/worksheets/sheet3.xml'
+if($olderRow.F -cne '未収集' -or -not $olderInputs.DocumentElement.InnerText.Contains('フォルダの有無: 未収集')){throw 'An older result without directory collection was treated as a missing directory.'}
 $cfg=Read-EnvironmentConfig $configs IT1;$cfg.FileRoots.app.Recursive=$true;Save-Config $cfg
 [void](Test-Report 'changed-config' 2)
 $cfg.FileRoots.app.Recursive=$false;Save-Config $cfg
@@ -110,7 +137,7 @@ $cfg.FileRoots.added=$unixFiles;Save-Config $cfg
 $cfg.FileRoots.Remove('added');Save-Config $cfg
 Collect-TestResult IT1 -HeadFailure
 $local.FileSets[0].Recursive=$false;Save-Config $local;[void](Collect-LocalInputs $configs $reference)
-$localReport=Test-Report 'local-independent' 0
+$localReport=Test-Report 'local-independent' 1
 $row=@(Get-ReportRows $localReport|Where-Object{$_.B -ceq 'app/dir/deep.txt'})[0]
 if($row.C -cne '（点検対象外）' -or $row.E -cne '（点検対象外）' -or $row.F -notmatch '^[A-F0-9]{64}$'){throw 'LOCAL recursion settings were not independent.'}
 $env:TEST_S3_ROOT=$null;$env:TEST_AWS_TRACE=$null;$env:TEST_FIND_TRACE=$null

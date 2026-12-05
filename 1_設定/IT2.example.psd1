@@ -20,7 +20,7 @@
     Collect_SshHost = 'it2.example.internal'
     # キーは比較ID。照合する起点には環境間で同じIDを使います。
     # この環境にだけあるIDも収集します。
-    # 起点があれば収集し、@{}なら点検対象外。配置先は環境ごとに指定します。
+    # 起点配下のファイルと、空フォルダを含むフォルダの有無を収集します。@{}ならFILEは点検対象外です。
     # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }

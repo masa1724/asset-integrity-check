@@ -38,8 +38,8 @@ function Test-AssetInCollectionScope($Policies,[string]$Scope,[string]$Name) {
     if(-not $Policies.ContainsKey($key)){return $false}
     if($Policies[$key]){return $true}
     $within=$Name.Substring($slash+1)
-    # The prefix itself and immediate folder-marker objects remain in S3 scope.
-    if($Scope -eq 's3' -and $within.EndsWith('/')){$within=$within.Substring(0,$within.Length-1)}
+    # Trailing slashes on directory and S3 marker records do not add a hierarchy level.
+    if($within.EndsWith('/')){$within=$within.Substring(0,$within.Length-1)}
     return -not $within.Contains('/')
 }
 function Assert-SnapshotAssetPolicies($Actual,$Configured) {

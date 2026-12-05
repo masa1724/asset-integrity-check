@@ -87,6 +87,9 @@ IFS=, read -r -a scope_names <<< "$scopes"
     printf '  "Scopes": ["%s"' "${scope_names[0]}"
     printf ', "%s"' "${scope_names[@]:1}"
     printf '],\n'
+    if [[ ,$scopes, == *,files,* ]]; then
+        printf '  "FileDirectoriesCollected": true,\n'
+    fi
     printf '  "CollectedUTC": "%s"\n' "$collected_utc"
     printf '%s\n' '}' '---' 'V|2'
     cat scripts/common/input.records

@@ -86,7 +86,7 @@ namespace AssetIntegrityDiff {
 '@
 }
 
-function New-DifferenceSource([string]$Name,[string]$DisplayName,$Snapshot,$Assets,[string[]]$Scopes) {
+function New-DifferenceSource([string]$Name,[string]$DisplayName,$Snapshot,$Assets,[string[]]$Scopes,[bool]$FileDirectoriesCollected=$false) {
     $groups=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $metadata=New-Object 'Collections.Generic.List[object]'
     foreach($record in $Snapshot.Records) {
@@ -96,7 +96,7 @@ function New-DifferenceSource([string]$Name,[string]$DisplayName,$Snapshot,$Asse
         if(-not $groups.ContainsKey($key)){$groups[$key]=New-Object 'Collections.Generic.List[object]'}
         $groups[$key].Add($record)
     }
-    return [pscustomobject]@{Name=$Name;DisplayName=$DisplayName;Snapshot=$Snapshot;Assets=$Assets;Scopes=$Scopes;Groups=$groups;Metadata=$metadata.ToArray();Policies=(Get-SnapshotAssetPolicies $Snapshot)}
+    return [pscustomobject]@{Name=$Name;DisplayName=$DisplayName;Snapshot=$Snapshot;Assets=$Assets;Scopes=$Scopes;Groups=$groups;Metadata=$metadata.ToArray();Policies=(Get-SnapshotAssetPolicies $Snapshot);FileDirectoriesCollected=$FileDirectoriesCollected}
 }
 
 function Assert-DifferenceDirectory([string]$Path) {
@@ -112,7 +112,7 @@ function Get-DifferenceSourceHint($Source,[string]$Kind,[string]$Name) {
         if($info.Type -eq 'LocalSource' -and $info.Id -ceq $id -and (($Kind -eq 'F' -and $info.Scope -eq 'files') -or ($Kind -in @('S','Z') -and $info.Scope -eq 's3'))){return ([string]$info.SourcePath).TrimEnd('\','/')+'/'+$within}
         if($info.Type -eq 'Environment'){
             if($Kind -in @('D','M')){return ([string]$info.Server)+' / '+$info.Database+' / '+$Name}
-            $roots=if($Kind -eq 'F'){$info.FileRoots}else{$info.S3Roots}
+            $roots=if($Kind -in @('F','R')){$info.FileRoots}else{$info.S3Roots}
             if($roots -and $roots.PSObject.Properties[$id]){return ([string]$roots.$id).TrimEnd('/')+'/'+$within}
         }
     }
@@ -184,6 +184,8 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
         $text=$lines -join "`n";$extension='.json';$note='DMLは行を文字列順に整列。行番号は整列後のJSON上の位置'
     } elseif($kind -eq 'Z') {
         $text='0byte・末尾 / オブジェクトが存在します。';$note='S3マーカーの存在'
+    } elseif($kind -eq 'R') {
+        $text='フォルダが存在します。'+"`n"+'収集元: '+$hint;$note='フォルダの有無'
     } elseif($kind -in @('F','S') -and $Name -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
         $text='アーカイブ本体のハッシュに差分があります。内部ファイルの比較結果を確認してください。'+"`n"+'収集元: '+$hint
         $canDiff=$false;$note='アーカイブ本体のバイト列差分。内部ファイルは !/ を含む行で比較します。'
@@ -241,7 +243,8 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
         foreach($asset in $Rows){
             $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
             $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (Test-AssetInCollectionScope $_.Policies $asset.Scope $sourceName)})
+            $directoryRow=$asset.Key.StartsWith('R|',[StringComparison]::Ordinal)
+            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (-not $directoryRow -or $_.FileDirectoriesCollected) -and (Test-AssetInCollectionScope $_.Policies $asset.Scope $sourceName)})
             if($available.Count -lt 2){continue}
             $basis=$available[0];$basisHash=if($basis.Assets.ContainsKey($asset.Key)){$basis.Assets[$asset.Key].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){

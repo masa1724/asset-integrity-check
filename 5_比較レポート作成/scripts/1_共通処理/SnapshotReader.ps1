@@ -82,6 +82,11 @@ function Read-SnapshotDocument([string[]]$Lines) {
     }
     $scopePattern = if ($metadata.Environment -ceq 'LOCAL') { '^(?:ddl,data(?:,files)?(?:,s3)?|files(?:,s3)?|s3)$' } else { '^ddl,data(?:,files)?(?:,s3)?$' }
     if (($metadata.Scopes -join ',') -cnotmatch $scopePattern) { throw 'Invalid snapshot collection scopes.' }
+    if ($metadata.PSObject.Properties['FileDirectoriesCollected']) {
+        if ($metadata.FileDirectoriesCollected -isnot [bool] -or ($metadata.FileDirectoriesCollected -and ($metadata.Environment -ceq 'LOCAL' -or 'files' -notin $metadata.Scopes))) {
+            throw 'Invalid directory collection metadata.'
+        }
+    }
     if ($metadata.CollectedUTC -isnot [DateTime]) {
         if ($metadata.CollectedUTC -isnot [string] -or -not $metadata.CollectedUTC.Trim()) { throw 'Missing snapshot collection timestamp.' }
         [void][DateTimeOffset]::Parse($metadata.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture)
@@ -113,7 +118,7 @@ function Read-SnapshotRecords([string[]]$Lines) {
             } else { $chunks[$id].Add($sequence,$p[5]) }
             continue
         }
-        if ($line -cnotmatch '^[DMTLFSZI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw 'Malformed snapshot record.' }
+        if ($line -cnotmatch '^[DMTLFRSZI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw 'Malformed snapshot record.' }
         $p=$line.Split('|'); $id=$line
         $name=$unicode.GetString((Convert-HexBytes $p[1]))
         if ($p[0] -ne 'M') {
@@ -137,6 +142,7 @@ function Read-SnapshotRecords([string[]]$Lines) {
         $byIdentity[$id].Body=$body
     }
     $matchedTimes=0
+    $emptyHash=Get-ContentHash ([byte[]]@())
     foreach ($r in $records) {
         if ($r.Kind -in @('F','S','Z') -and $modifiedTimes.ContainsKey($r.Kind+'|'+$r.Key)) { $matchedTimes++ }
         $textAsset=$r.Name -match '(?i)\.(sh|json|py|txt|conf|env)\z'
@@ -147,7 +153,8 @@ function Read-SnapshotRecords([string[]]$Lines) {
         if (-not $required -and -not $archive -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
         $r.Body=$body
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
-        if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne (Get-ContentHash ([byte[]]@())))) { throw 'Invalid 0-byte S3 marker.' }
+        if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw 'Invalid 0-byte S3 marker.' }
+        if ($r.Kind -eq 'R' -and ($r.Name -cnotmatch '\A[a-z][a-z0-9_]*/[\s\S]+/\z' -or $r.Hash -cne $emptyHash)) { throw 'Invalid FILE directory record.' }
     }
     if ($matchedTimes -ne $modifiedTimes.Count) { throw 'Asset timestamp without a matching file or object.' }
     $tables=@($records | Where-Object { $_.Kind -in @('M','T','L') } | Select-Object -ExpandProperty Key -Unique)
@@ -169,10 +176,10 @@ function Get-SnapshotAssets($Snapshot) {
             $assets.Add(('A|'+$r.Key),[pscustomobject]@{Category=$r.ArchiveType;Name=$r.Name;SourceName=$r.ArchiveName;Hash=$r.Hash;Scope=$(if($r.ArchiveKind -eq 'F'){'files'}else{'s3'});ArchiveOwner=$r.ArchiveOwner;UseReference=$r.UseReference})
             continue
         }
-        $category=switch ($r.Kind) { 'D' {'DB(DDL)'} 'F' {'FILE'} default {'S3'} }
+        $category=switch ($r.Kind) { 'D' {'DB(DDL)'} 'F' {'FILE'} 'R' {'FILE'} default {'S3'} }
         $name=$r.Name
         if ($r.Kind -eq 'Z') { $name+='（0byteマーカー）' }
-        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}default{'s3'}})})
+        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})})
     }
     $unicode=[Text.Encoding]::Unicode
     foreach ($table in @($Snapshot.Records | Where-Object { $_.Kind -eq 'T' })) {
