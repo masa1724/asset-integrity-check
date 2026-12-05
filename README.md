@@ -73,18 +73,18 @@ flowchart LR
 
 | 作成元（実行場所） | 出力物 | 出力場所 | 参照元・用途 |
 |---|---|---|---|
-| 2_Git資材の取得<br>（比較実行Windows） | Git資材のフォルダ | `2_Git資材の取得/outputs/<Folder>/` | 2の再取得、3のSQL適用、5のFILE・S3比較元として参照 |
-| 2_Git資材の取得<br>（比較実行Windows） | Git取得記録 | `2_Git資材の取得/outputs/git-sync.json` | 5が取得日時・ブランチ・コミット等をレポートに記録 |
-| 3_ローカルDB最新化<br>（比較実行Windows） | 比較専用DB | LOCALの `Common_DBServer` で指定したSQL Server内の、`Common_DBName` で指定したDB | 5が比較元のDDL・登録済みデータを取得 |
-| 3_ローカルDB最新化<br>（比較実行Windows） | DB最新化記録 | `3_ローカルDB最新化/outputs/db-update.json` | 5がローカルDBの最新化状態・適用コミット・設定を確認 |
-| 4_環境情報の収集<br>（踏み台Windows） | 環境の収集結果ファイル | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows収集時）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux収集時） | 今回使用する1つを比較実行Windowsの同じ相対パスへコピーします。5がZIP／tar.gz内の `snapshot.txt` を読み取る |
-| 5_比較レポート作成<br>（比較実行Windows） | 比較レポート | `5_比較レポート作成/outputs/<実行日時>/comparison.xlsx` | 比較結果・差分詳細・日時・入力情報をExcelで確認 |
-| 5_比較レポート作成<br>（比較実行Windows。ローカル資材を収集する場合） | ローカル資材の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/LOCAL_snapshot.txt` | 5が比較前に作成。先頭のJSONに収集条件・日時・適用したSQLの一覧と順序を記録。明細には収集した資材に加え、FILE・S3の収集元フォルダ、Gitリポジトリのルート、ブランチ・コミットなどを記録 |
-| 5_比較レポート作成<br>（比較実行Windows） | 比較に使用した各環境の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/<環境ID>_snapshot.txt` | 比較に使用したZIP／tar.gz内の `snapshot.txt` を、環境ID付きのファイル名で保存 |
-| 5_比較レポート作成<br>（比較実行Windows） | 差分詳細の参照ファイル | `5_比較レポート作成/outputs/<実行日時>/diff/<環境ID>/` | 差分詳細シートのリンクから定義・データ・テキスト本文・参照案内を確認 |
-| 7_開発・検証<br>（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | 7のテスト・Excel検証処理で使用 |
-| 7のbuild-report-template.mjs<br>（開発用Windows） | Excelひな形 | `5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx` | 5がレポート作成時に使用。開発時のひな形再生成で更新 |
-| 2・3、およびローカル資材を収集する5<br>（比較実行Windows） | DDL比較対象テーブル一覧 | `1_設定/outputs/ddl-targets.json` | `LocalDb_SqlFiles.DDL` のSQLから生成。4・5がDDL対象を決定し、収集先へは `1_設定` と一緒にコピー |
+| 2_Git資材の取得<br>（比較実行Windows） | Git資材のフォルダ | `2_Git資材の取得/outputs/<Folder>/` | 指定したリポジトリのブランチ・コミットを展開した作業フォルダです。2が再取得時に同期し、3が「比較専用DB」に適用するSQLを読み取ります。設定に応じて5が「比較レポート」を作る際のFILE・S3比較元に使います。 |
+| 2_Git資材の取得<br>（比較実行Windows） | Git取得記録 | `2_Git資材の取得/outputs/git-sync.json` | Git資材の取得日時・ブランチ・コミット等を記録したJSONファイルです。5が「比較レポート」に取得情報を載せます。 |
+| 3_ローカルDB最新化<br>（比較実行Windows） | 比較専用DB | LOCALの `Common_DBServer` で指定したSQL Server内の、`Common_DBName` で指定したDB | GitのDDL・DMLを適用した比較元のDBです。5がDDLと登録済みデータを取得し、「ローカル資材の収集データ」に記録します。 |
+| 3_ローカルDB最新化<br>（比較実行Windows） | DB最新化記録 | `3_ローカルDB最新化/outputs/db-update.json` | 「比較専用DB」の最新化状態・適用コミット・設定を記録したJSONファイルです。5がローカルDBを比較に使えるか確認します。 |
+| 4_環境情報の収集<br>（踏み台Windows） | 環境の収集結果ファイル | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows収集時）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux収集時） | 対象環境で収集した明細を格納したZIP／tar.gzです。今回使う1つを比較実行Windowsの同じ相対パスへコピーします。5が中の `snapshot.txt` を読み取り、「比較に使用した各環境の収集データ」として保存します。 |
+| 5_比較レポート作成<br>（比較実行Windows） | 比較レポート | `5_比較レポート作成/outputs/<実行日時>/comparison.xlsx` | 比較結果・差分詳細・タイムスタンプ・インプット情報をまとめたExcelファイルです。「差分詳細」シートから「差分詳細の参照ファイル」を開けます。 |
+| 5_比較レポート作成<br>（比較実行Windows。ローカル資材を収集する場合） | ローカル資材の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/LOCAL_snapshot.txt` | ローカルDB・FILE・S3の収集明細をまとめたテキストファイルです。先頭のJSONに収集条件・日時・適用したSQLの一覧と順序を記録し、明細にFILE・S3の収集元フォルダ、Gitリポジトリのルート、ブランチ・コミットなども記録します。5が「比較レポート」の作成前に収集して比較に使います。 |
+| 5_比較レポート作成<br>（比較実行Windows） | 比較に使用した各環境の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/<環境ID>_snapshot.txt` | 今回の比較に使用した各環境の収集明細です。「環境の収集結果ファイル」から `snapshot.txt` を取り出し、環境ID付きのファイル名で保存します。 |
+| 5_比較レポート作成<br>（比較実行Windows） | 差分詳細の参照ファイル | `5_比較レポート作成/outputs/<実行日時>/diff/<環境ID>/` | 差分があった資材の内容や確認先を環境別に記録したファイルです。「比較レポート」の「差分詳細」シートから開けます。 |
+| 7_開発・検証<br>（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | テストで使用した入力データと、実行結果のレポート・ログです。7のテストやExcelの検証で使用します。 |
+| 7のbuild-report-template.mjs<br>（開発用Windows） | Excelひな形 | `5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx` | 「比較レポート」のシート構成と書式を定義したExcelファイルです。5が「比較レポート」の作成時に読み込みます。開発時にひな形を再生成すると更新されます。 |
+| 2・3、およびローカル資材を収集する5<br>（比較実行Windows） | DDL比較対象テーブル一覧 | `1_設定/outputs/ddl-targets.json` | `LocalDb_SqlFiles.DDL` で指定したSQLから抽出したテーブル名の一覧です。4が「環境の収集結果ファイル」を作る際と、5が比較する際にDDLの対象を決めるために使います。収集先へは `1_設定` と一緒にコピーします。 |
 
 `4_環境情報の収集/outputs/<環境ID>/` は、踏み台Windowsでは収集結果の出力先、比較実行Windowsでは5の入力置き場です。
 
@@ -98,21 +98,22 @@ flowchart LR
 
 | 作成元（実行場所） | 出力物 | 出力場所 | 参照元・用途 |
 |---|---|---|---|
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/` | 配下に送信前の資材を置く `payload/`、生成マクロ `collect-linux.ttl`、受信結果を確定する `finalize.ps1`、終了状態を記録する `status.txt` を作成。生成マクロにはSSH認証情報を含む場合がある。終了処理でフォルダごと削除 |
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 収集用アーカイブ（送信用） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.tar.gz` | 収集用のSQL・SH・環境設定等を圧縮。SSHが1段の場合はSCPで直接送り、二段階SSHではBase64に変換して送る |
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 送信用Base64ファイル | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.b64`（二段階SSHの場合） | 収集用アーカイブをBase64に変換した送信用ファイル。マクロが2段目に接続済みの端末へ1行ずつ送る |
-| 4のlinux-session.sh<br>（収集先Linux。マクロからメモリ上で起動） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check/`（実行識別用の `.session` を含む） | 転送・展開・収集作業を集約。正常・異常終了時にフォルダごと削除し、削除確認後に収集完了を通知 |
-| 4のcollect-linux.ttl<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check/payload.tar.gz` | SSHが1段の場合はSCPで直接転送。二段階SSHの場合は `payload.b64` から復元。終了時に一時フォルダごと削除 |
-| 4のlinux-session.sh<br>（収集先Linux） | 受信したBase64ファイル | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 踏み台Windowsから2段目に接続済みのSSH端末へ送った文字列を、収集先Linuxで保存して `payload.tar.gz` に復元。終了時に一時フォルダごと削除 |
-| 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/payload/` | 転送したSQL・SH・環境設定の展開・実行に使用。終了時に一時フォルダごと削除 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQL結果の `sql.raw`・`ddl`・`data`、収集途中の `records`、FILEの一覧・一時コピー、S3の一覧・取得オブジェクトを保存。linux-session.shが収集プロセスの停止後に一時フォルダごと削除 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめ、収集結果（Windows送信用）に格納。Windows収集の場合はZIPの中に直接作成 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 収集結果の明細を圧縮。踏み台WindowsがSSH端末経由で受信し、日時付きの収集アーカイブとして保存 |
-| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | ローカル資材の収集前からレポート出力の完了まで、同じ出力先での二重実行を防止。終了時に自動削除 |
-| 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQL・収集結果に使用。各SQL実行処理の終了時に削除 |
-| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/outputs/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 完了後に正式名へ切り替えるか削除。比較には使用しない |
-| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | Excelと収集データを書き出し、完了時に `.partial` を外して確定。途中でエラーが発生した場合は削除 |
-| 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/diff/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグイン同梱のCFRと対象クラスを一時展開。クラスは処理ごと、CFRは差分詳細の作成後に削除 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/` | 収集先Linuxへの送信資材と、受信・終了確認用のファイルを置く作業フォルダです。配下に `payload/`、「収集用アーカイブ（送信用）」、二段階SSHで使う「送信用Base64ファイル」を置きます。生成マクロ `collect-linux.ttl`、受信結果を確定する `finalize.ps1`、終了状態を記録する `status.txt` も作成します。生成マクロにはSSH認証情報を含む場合があります。終了処理でフォルダごと削除します。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 収集用アーカイブ（送信用） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.tar.gz` | 収集用のSQL・SH・環境設定などをまとめた圧縮ファイルです。SSHが1段の場合はSCPで送り、二段階SSHの場合は「送信用Base64ファイル」に変換して送ります。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 送信用Base64ファイル | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.b64`（二段階SSHの場合） | 「収集用アーカイブ（送信用）」をBase64に変換したテキストファイルです。Tera TermのSCP先は1段目の中継サーバなので、そこにファイルを残さないよう、マクロが2段目のSSH端末経由で収集先Linuxへ1行ずつ送ります。 |
+| 4のlinux-session.sh<br>（収集先Linux。マクロからメモリ上で起動） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check/` | 収集先Linuxで転送・展開・収集に使う一時資材をまとめるフォルダです。配下に「展開用一時フォルダ（収集先Linux）」と「収集作業用一時フォルダ（収集先Linux）」を作ります。正常・異常終了時にフォルダごと削除し、削除確認後に収集完了を通知します。 |
+| 4のlinux-session.sh<br>（収集先Linux） | Linux収集の実行IDファイル | `/tmp/asset-integrity-check/.session` | 「Linux収集の一時フォルダ」の作成時に、今回の実行IDを1行記録したファイルです。後片付けではIDを照合し、今回の実行で作ったフォルダと確認できた場合だけ、フォルダごと削除します。 |
+| 4のcollect-linux.ttl<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check/payload.tar.gz` | 踏み台Windowsで作成した「収集用アーカイブ（送信用）」の収集先Linux上のコピーです。SSHが1段の場合はSCPで受信し、二段階SSHの場合は「受信したBase64ファイル」から復元します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のlinux-session.sh<br>（収集先Linux） | 受信したBase64ファイル | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHで踏み台Windowsの「送信用Base64ファイル」を受信したテキストファイルです。収集先Linuxで「収集用アーカイブ（受信後）」に戻します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/payload/` | 「収集用アーカイブ（受信後）」から取り出したSQL・SH・環境設定を置く作業フォルダです。収集処理で使い、終了時に「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`sql.raw`・`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作ります。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめたテキストファイルです。Linux収集時は「収集結果（Windows送信用）」に格納します。Windows収集時は「環境の収集結果ファイル」のZIP内に直接作成します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
+| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
+| 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQLと実行結果を一時保存するファイルです。各SQL実行処理の終了時に削除します。 |
+| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/outputs/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
+| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 比較の成果物を書き出す作業フォルダです。配下に「比較レポート」を作成し、比較内容に応じて「ローカル資材の収集データ」「比較に使用した各環境の収集データ」「差分詳細の参照ファイル」も格納します。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
+| 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/diff/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「差分詳細の参照ファイル」の逆コンパイル結果を作る際に使用します。クラスは処理ごとに、CFRは差分詳細の作成後に削除します。 |
 
 ### 再実行・削除時の扱い
 
@@ -131,25 +132,6 @@ flowchart LR
 | 開発・検証結果（テストデータ・レポート・ログ） | 検証用フォルダへ出力。ログ等の上書きは実行方法による | 必要な検証記録を保管して削除。通常の収集・比較には影響しない |
 | Excelひな形 | 開発用のひな形生成で上書き | 比較レポートの作成に必要。削除した場合はGitから復元するか再生成 |
 | [一時資材](#temporary-assets) | 処理完了時に削除、または正式名に切り替え。異常終了等で残る場合がある | 実行中には削除しない。処理終了後に残存を確認して削除し、正式な出力がなければ再実行 |
-
-### 用語
-
-| 用語 | このREADMEでの意味 |
-|---|---|
-| 比較実行Windows（ローカルPC） | Git取得・ローカルDB最新化・比較レポート作成を実行するWindows |
-| 踏み台Windows | 各環境へRDPで接続し、収集を起動するWindows。Linuxの収集はここからTera TermでSSH接続して実行 |
-| LOCAL・Reference | LOCALは比較元専用の環境ID。役割はLOCALをReference、それ以外をTargetとして自動設定 |
-| 環境ID・環境名 | configのファイル名と一致する `Common_EnvironmentId`。Excelの対象環境名にも同じ値を使用 |
-| 比較ID（Id） | FILE・S3の比較元と配置先を対応付ける設定値。同じ比較IDと、起点からの相対パスで同一資材を識別 |
-| Git正本・比較基準 | Git正本はGit資材を元にする比較元。Excelの比較基準は、その区分でLOCALを比較できればLOCAL、なければ列順で最初の収集済み環境 |
-| 共通収集範囲（共通計画） | LOCALで指定したDDLのスキーマ、DMLのテーブル・除外列、FILE・S3の比較ID。収集・比較の条件が一致しているかを識別ハッシュで確認 |
-| 起点 | FILEのフォルダ、S3のバケット・プレフィックス、ローカルの比較元フォルダ。資材名はこの起点からの相対パス |
-| マーカー | S3に実在する、サイズが0byteでキー末尾が `/` のオブジェクト。通常のディレクトリとは別に存在を比較 |
-| 環境の収集結果ファイル・ローカル資材の収集結果 | 前者は4が出力するZIP／tar.gz。後者は5が比較時点で作成するbaseline一式で、比較元として使用 |
-
-### 参照先
-
-[1_設定](#settings) ／ [2_Git資材の取得](#git) ／ [3_ローカルDB最新化](#localdb) ／ [4_環境情報の収集](#collect) ／ [5_比較レポート作成](#compare) ／ [6_共通処理](#common) ／ [7_開発・検証](#development) ／ [scriptsの依存関係](#dependencies) ／ [詳細な依存関係図](#dependency-diagrams)
 
 <a id="settings"></a>
 
@@ -717,23 +699,46 @@ bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の
 
 ## 動作条件・対応範囲
 
-WindowsはPowerShell 5.1以上とsqlcmdを使用します。Git取得・DB最新化・Git情報取得にはGit、Linux向け転送にはtar.exeとTera Term 5が必要です。
+### 実行環境と権限
 
-LinuxはBash 4以上、GNU coreutils/findutils、iconv、tar/gzip/base64、nohup、sqlcmdと、実行ユーザー自身のプロセス情報を読み取れる `/proc` を使用します。S3を収集するときだけAWS CLIが必要です。既存のaws s3と同じCLIのs3api list-objects-v2/get-objectを使用します。List/Getと、必要な復号権限を設定してください。
+実行場所と使用する機能に応じて、次のコマンドや権限を用意します。
 
-SQL Serverは2016以上、通常の行ストアテーブル・インデックス・シーケンスを対象にします。メモリ最適化・テンポラル・FileTable・特殊インデックス・パーティション等はエラーです。DBのVIEW DEFINITIONと対象テーブルのSELECTが必要で、LOCALにはDB削除・作成と適用SQLの権限も必要です。
+| 実行場所・機能 | 必要なもの |
+| --- | --- |
+| Windows | PowerShell 5.1以上。DBの最新化や収集に `sqlcmd`、Git資材の取得・DB最新化・Git情報の取得にGitを使います。 |
+| 踏み台WindowsからLinuxへの転送 | `tar.exe` とTera Term 5が必要です。 |
+| 収集先Linux | Bash 4以上、GNU coreutils・findutils、`iconv`、`tar`、`gzip`、`base64`、`nohup`、`sqlcmd` が必要です。実行ユーザーは `/proc` から自身のプロセス情報を読み取れる必要があります。 |
+| S3の収集 | 収集先LinuxでAWS CLIの `aws s3api list-objects-v2` と `aws s3api get-object` を使います。List/Get権限と、暗号化されている場合は必要な復号権限を用意します。 |
+| SQL Server | SQL Server 2016以上が対象です。収集にはDBの `VIEW DEFINITION` と対象テーブルの `SELECT`、LOCALのDB最新化にはDBの削除・作成とSQL適用の権限も必要です。 |
 
-FILEのリンク・特殊ファイルはエラーです。空の通常フォルダは比較しません。S3は現在のオブジェクトと0byte・末尾/マーカーを対象とし、過去バージョン・ACL等は比較しません。
+### 点検対象と収集時点
 
-環境横断の同時スナップショットではありません。同じリリースで対象更新を止めて収集してください。DBはSERIALIZABLEで読み、更新を待たせることがあります。DB・FILE・S3全体を一括固定する処理はありません。
+DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 
-収集結果のZIP／tar.gzからはsnapshot.txtだけを読みます。余分なメンバー・リンク・不正な本文・512MiB超のsnapshotは拒否します。指定JAR・ZIPの本体もsnapshot内に含まれるため、この容量上限が適用されます。収集結果には指定データ・本文が含まれるため、業務の保管・持ち出しルールに従ってください。
+| 区分 | 点検対象 | 対象外・エラーになるもの |
+| --- | --- | --- |
+| DB | 通常の行ストアテーブル、インデックス、シーケンス | メモリ最適化テーブル、テンポラルテーブル、FileTable、特殊インデックス、パーティションなどはエラーです。 |
+| FILE | 指定フォルダ内の通常ファイル | 空フォルダは比較対象外です。リンクや特殊ファイルはエラーです。 |
+| S3 | 現在のオブジェクトと、0byteでキーの末尾が `/` のマーカー | 過去バージョンやACLなどは比較対象外です。 |
 
-内部比較するJAR・ZIPは、1つにつき50,000エントリ、1ファイル128MiB、非圧縮ファイル合計512MiBまでです。不正な相対パス・重複名・リンク・特殊エントリ・読めないアーカイブはエラーにします。通常のZIP形式のJAR・ZIPが対象で、暗号化や未対応の圧縮方式は使用できません。
+比較結果には、各環境でDB・FILE・S3をそれぞれ収集した時点の状態が反映されます。比較する環境のリリースをそろえ、対象資材の更新を止めてから収集してください。DBは `SERIALIZABLE` で読み取るため、更新が待機する場合があります。
 
-実SQL Server、実AWS CLIの権限・大量ページング、Linux実機、Tera Termの対話・SCPは、この作業環境では未実機検証です。
+### 収集結果と内部比較のファイル形式
 
-参照資料：[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3 GetObject](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)。
+収集結果の読み込みと、指定したJAR・ZIPの内部比較では、形式と容量の上限を確認します。
+
+| 対象 | 形式・上限 | エラーになるもの |
+| --- | --- | --- |
+| 環境の収集結果ファイル | ZIP／tar.gz内に `snapshot.txt` を1ファイル格納します。`snapshot.txt` の上限は512MiBで、内部比較のために収集したJAR・ZIPの本体もこの容量に含まれます。 | 余分なメンバー、リンク、不正な本文、512MiBを超える `snapshot.txt` |
+| 内部比較するJAR・ZIP | 通常のZIP形式が対象です。アーカイブごとに50,000エントリ、内部の1ファイルにつき128MiB、展開したファイルの合計で512MiBまでです。 | 不正な相対パス、重複名、リンク、特殊エントリ、暗号化や未対応の圧縮方式などで読み込めないアーカイブ |
+
+収集結果には指定したデータやファイル本文が含まれます。業務の保管・持ち出しルールに従ってください。
+
+### 実機での検証範囲
+
+開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Server、実AWS CLIでの権限や大量ページング、Linux実機、Tera Termでの対話操作やSCPは実機での確認が残っています。
+
+関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3 GetObject](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
 
 <a id="dependencies"></a>
 
