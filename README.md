@@ -2,13 +2,15 @@
 
 ## 概要
 
-Gitから取得したローカル資材と、各環境のリリース資材を比較します。対象はSQL ServerのDDL・登録済みデータ、Linuxのファイル、S3オブジェクトです。
+Gitの資材や各環境のリリース資材を照合し、SQL Serverの定義・登録済みデータ、Linux上のファイル、S3オブジェクトの内容が一致しているかを点検します。
 
-Linux上のファイルは中身をSHA-256でハッシュ化し、資材ごとに比較します。
+Linux上のファイルは、中身から算出したSHA-256で一致を判定します。
 
-S3はオブジェクトの中身をSHA-256でハッシュ化して比較し、0byteでキーの末尾が `/` のオブジェクトの有無も確認します。
+S3はオブジェクトの中身から算出したSHA-256で一致を判定します。0byteでキーの末尾が `/` のオブジェクトの有無も確認します。
 
-DBはGitのDDL・DMLを適用したローカルの比較専用DBを用意し、対象環境と同じ形式で定義・登録済みデータを出力してハッシュを比較します。
+DBは、GitのDDL・DMLを適用したローカルの比較専用DBや各環境のDBから、定義・登録済みデータを同じ形式で取り出して照合します。
+
+DBの定義・登録済みデータや対象テキストファイルに差分があれば、どこが変わったかも確認できます。
 
 比較した結果をExcelに出力します。
 
@@ -282,7 +284,7 @@ Collect_S3Roots = @{}
 
 `Collect_Schemas=@('dbo')` のようにスキーマが1件なら、DMLは `@{ Table='CodeMaster' }` だけで全列を比較できます。除外列があるテーブルには `ExcludeColumns` を追加し、複数スキーマの場合は `Schema` も指定します。
 
-設定例では既定値を省略し、二段階SSH等の追加設定をコメント例にまとめています。省略時の値は各設定表に記載しています。既存の `Id`・`SourcePath` を使った配列形式も読み込み可能です。既存configの `Collect_FileEnabled`・`Collect_S3Enabled` を併記した場合は、そのフラグを起点の有無より優先します。既存の `Common_Role` は、Common_Nameから決まる役割と一致する場合に読み込めます。
+設定例では既定値を省略し、二段階SSH等の追加設定をコメント例にまとめています。省略時の値は各設定表に記載しています。既存の `Id`・`SourcePath` を使った配列形式も読み込み可能です。既存configの `Collect_FileEnabled`・`Collect_S3Enabled` を併記した場合は、そのフラグを起点の有無より優先します。既存の `Common_Role` は、`Common_EnvironmentId` から決まる役割と一致する場合に読み込めます。
 
 ※1 **設定ファイル・環境ID**：`1_設定` の `.example.psd1` を同じ場所へ `LOCAL.psd1`・`CICD.psd1`・`IT1.psd1`・`IT2.psd1` としてコピーし、環境ごとに1ファイルを編集します。表の「対象環境」はCICD・IT1・IT2等の収集先です。環境IDはファイル名と一致させ、半角英字始まりの英数字・`_`・`-`を使用します。LOCALは比較元専用です。環境追加は同じ方式のconfigをコピーし、ファイル名・環境ID・接続先等を変更するとExcelにも環境列を追加します。対象環境は最大60環境です。
 
@@ -560,7 +562,7 @@ DDLの対象をSQLファイルで指定した場合は、2で生成済みの「D
 
 ブランチやコミットが分からない対象環境の資材から、元のGit情報を推定しません。テーブル日時はSQL Serverローカル時刻として表示し、DML更新日時とは扱いません。ツールのDB接続パスワード等の認証情報はExcelに載せません。収集した資材の本文は差分詳細シートに表示します。
 
-スキーマ・DML除外列・比較ID・内部比較するアーカイブの指定が異なる収集結果はエラーにします。これらを変更した場合は同じ設定で収集し直してください。`UseReference` だけの変更では再収集不要です。終了コードは0＝一致、1＝差分あり、2＝設定・収集・比較エラーです。
+スキーマ・DML除外列・比較ID・内部比較するアーカイブの指定が異なる収集結果はエラーにします。これらを変更した場合は同じ設定で収集し直してください。`UseReference` だけの変更では再収集不要です。
 
 #### 環境・起点ごとの再帰検索
 
@@ -589,8 +591,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
    | 設定ファイル | 「1_設定」の参照先 | 設定する項目 |
    |---|---|---|
    | `LOCAL.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId='LOCAL'`、`Common_Platform='Windows'` |
-   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。必要な場合だけ `Compare_CollectLocal`・`Compare_DiffMaxLines` |
-   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` のパス・`Markers`（ローカルのFILE・S3資材も収集する場合） |
+   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。必要に応じて `Compare_S3Sets` 内の `Markers` と、`Compare_CollectLocal`・`Compare_DiffMaxLines` を指定 |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（JAR・ZIPの内部も比較する場合。対象追加・パス変更後は各環境で再収集） |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_EclipseFolder`（JAR内のクラスを逆コンパイルするEclipseを指定する場合） |
    | `LOCAL.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_Schemas`、`Collect_DmlTables`（各環境の収集時と同じ内容） |
@@ -602,7 +603,16 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
 
 2. 踏み台Windowsで作成した収集アーカイブのZIP／tar.gzを展開せず、比較実行Windows上の `4_環境情報の収集/outputs/<環境ID>/` に配置します。各環境で今回使用する結果を1つだけ残し、過去分は別の場所に保管します。複数あるとエラーになり、最新の1つが自動選択されることはありません。未収集の環境は空で構いません。
 
-3. `5_比較レポート作成/実行.cmd` をダブルクリックします。`MATCH`（一致）または `DIFFERENT`（差分あり）を確認し、画面に表示された実行日時フォルダの `comparison.xlsx` を開きます。
+3. `5_比較レポート作成/実行.cmd` をダブルクリックします。Excelが出力されると、コマンドウィンドウに `Excel report:` と `comparison.xlsx` の保存先が表示されます。続く判定表示に応じて確認してください。
+
+   | コマンドウィンドウの表示 | 終了コード | 確認すること |
+   |---|---|---|
+   | `MATCH` | 0 | Excelの「比較結果」で一致を確認します。 |
+   | `DIFFERENT` | 1 | Excelの「比較結果」で差分がある資材を探し、「差分詳細」で内容を確認します。 |
+   | `UNCOMPARABLE` | 2 | 比較できた資材は一致しています。Excelの「インプット情報」で比較できなかったアーカイブの行数と条件を確認します。 |
+   | エラーメッセージ | 2 | 今回のExcelの出力を確定する前に停止します。収集結果ファイルの重複、収集時と比較時の設定の不一致、ローカルDBの最新化記録など、表示された原因を確認します。 |
+
+   メッセージの表示後はキー入力待ちになります。
 
 ### 差分詳細の確認
 
@@ -801,7 +811,7 @@ flowchart TB
     GIT_BIN -->|接続| GIT_REMOTE[("Gitリモート")]
     D_MAIN -->|確定コミットのSQLを読む| GLIB["6_共通処理/scripts/Git.ps1"]
     D_ORDER -->|確定コミットのファイル一覧を読む| GIT_BIN
-    GLIB -->|指定パスを読む| SQL_SRC["LocalDb_GitRoot配下のDDL/DML.sql<br/>2のoutputs または既存Git"]
+    GLIB -->|指定パスを読む| SQL_SRC["LocalDb_SqlGitRoot 配下のDDL/DML.sql<br/>2のoutputs または既存Git"]
     G_REPO -->|その場所を設定した場合| SQL_SRC
     D_MAIN -->|Common.ps1経由で実行| SQL_BIN["比較実行Windowsのsqlcmd"]
     SQL_BIN -->|専用DBを再作成して適用| DB_LOCAL[("LOCAL SQL Server")]
