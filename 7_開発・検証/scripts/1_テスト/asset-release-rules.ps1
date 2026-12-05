@@ -171,7 +171,7 @@ $it1=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT1）'})[0]
 $it2=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT2）'})[0]
 if($it1.C -ceq $it2.C -or $it1.F -cne '（点検対象外）' -or $it2.E -cne '（点検対象外）'){throw 'Different release expectations were not isolated by environment.'}
 $sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-$timestamp=$sheet.SelectSingleNode("//*[local-name()='c' and @r='F$($it1.Index)']")
+$timestamp=$sheet.SelectSingleNode("//*[local-name()='c' and @r='G$($it1.Index)']")
 $expectedDate=[DateTimeOffset]::FromUnixTimeSeconds(1760000000).UtcDateTime.AddHours(9)
 if($timestamp.InnerText -notmatch '^[0-9]+([.][0-9]+)?$' -or [Math]::Abs(([DateTime]::FromOADate([double]$timestamp.InnerText)-$expectedDate).TotalSeconds) -gt 1){throw 'The mapped row lost the deployed file timestamp.'}
 $inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'

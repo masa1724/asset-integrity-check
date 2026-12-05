@@ -41,19 +41,18 @@ function Get-ReportRows([string]$Path) {
             $column=$cell.GetAttribute('r') -replace '[0-9]',''
             $values[$column]=$cell.InnerText
         }
-        $name,$kind=$values['A'] -split "`n",2
         $hashes=@{}
         foreach($env in @('LOCAL','CICD','IT1','IT2')){
             $value=if($columns.ContainsKey($env)){($values[$columns[$env]] -split "`n",2)[0]}else{'未収集'}
             $hashes[$env]=if($status.ContainsKey($value)){$status[$value]}else{$value}
         }
-        [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$kind;B=$name;C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['B']}
+        [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['C']}
     }
 }
 
 function Get-ReportDifferencePages([string]$Path) {
     $sheet=Read-XlsxXml $Path 'xl/worksheets/sheet1.xml'
-    $nodes=$sheet.SelectNodes("//*[local-name()='hyperlink']")
+    $nodes=$sheet.SelectNodes("//*[local-name()='hyperlink' and not(@location)]")
     if(-not $nodes.Count){return}
     $relationships=Read-XlsxXml $Path 'xl/worksheets/_rels/sheet1.xml.rels'
     $cells=@{}
@@ -75,10 +74,9 @@ function Get-ReportDifferencePages([string]$Path) {
         }
         $row=$cell -replace '^[A-Z]+',''
         $column=$cell -replace '[0-9]+$',''
-        $name,$kind=$cells['A'+$row] -split "`n",2
         [xml]$html=[IO.File]::ReadAllText((Join-Path $directory $file))
         if($file.Split('/')[1] -cne $cells[$column+'6']){throw 'The link is in the wrong environment column.'}
-        [pscustomobject]@{Category=$kind;Name=$name;Environment=$cells[$column+'6'];File=$file;Html=$html;Text=$html.DocumentElement.InnerText}
+        [pscustomobject]@{Category=$cells['A'+$row];Name=$cells['B'+$row];Environment=$cells[$column+'6'];File=$file;Html=$html;Text=$html.DocumentElement.InnerText}
     }
 }
 function Get-ReportDifferenceLinks([string]$Path) {

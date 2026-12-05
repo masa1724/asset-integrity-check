@@ -135,5 +135,61 @@ $literalPage=@($pages|Where-Object{$_.Name -eq 'app/changed.conf'})[0]
 if(-not $literalPage.Text.Contains('<b>old</b>') -or $literalPage.Html.SelectNodes('//b').Count){throw 'Collected markup was not preserved as literal text.'}
 $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
+$readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText
+$sharingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A4']").InnerText
+if($readingNote -cnotlike '*「判定」*「差分を開く」*' -or $sharingNote -cnotlike '*Excel*diff*同じ場所*'){
+    throw 'Missing instructions for reading the report and sharing it with its diff folder.'
+}
+$matchCount=@($reportRows|Where-Object Status -ceq '一致').Count
+$differenceCount=@($reportRows|Where-Object Status -ceq '不一致').Count
+$summary=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A5']").InnerText
+if($summary -cne "全$($reportRows.Count)件（一致${matchCount}件／不一致${differenceCount}件／比較不可0件）"){
+    throw 'The comparison counts do not match the reported assets.'
+}
+$legendLink=$sheet.SelectSingleNode("//*[local-name()='hyperlink' and @ref='E5']")
+$legendLabel=$sheet.SelectSingleNode("//*[local-name()='c' and @r='E5']")
+$inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
+if($inputs.SelectSingleNode("//*[local-name()='c' and @r='A2']").InnerText -cne '比較に使ったデータ'){
+    throw 'The data sheet title does not match its tab.'
+}
+$legend=$inputs.SelectSingleNode("//*[local-name()='c' and .='判定・状態の見方']")
+if(-not $legendLink -or -not $legend -or $legendLabel.InnerText -cne '判定・状態の見方を開く' -or
+    $legendLink.GetAttribute('location') -cne ("'比較に使ったデータ'!"+$legend.GetAttribute('r'))){
+    throw 'The status guide link does not lead to the status guide in this workbook.'
+}
+$returnCell=$legend.GetAttribute('r') -replace '^A','D'
+$returnLink=$inputs.SelectSingleNode("//*[local-name()='hyperlink' and @ref='$returnCell']")
+if(-not $returnLink -or $returnLink.GetAttribute('location') -cne "'比較結果'!A1" -or
+    $inputs.SelectSingleNode("//*[local-name()='c' and @r='$returnCell']").InnerText -cne '比較結果へ戻る'){
+    throw 'The status guide has no link back to the comparison sheet.'
+}
+if(-not $inputs.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'B') and .='比較に使うか']")){throw 'Missing Excel comparison eligibility heading.'}
+$expectedUse=@{
+    '対象外'='使わない';'未収集'='使わない';'比較元なし'='LOCAL欄は使わない';'なし'='使う';'あり'='使う';'ハッシュ値'='使う'
+}
+foreach($label in $expectedUse.Keys){
+    $row=$inputs.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='$label']]")
+    if(-not $row){throw "Missing Excel status row: $label"}
+    $use=$row.SelectSingleNode("./*[local-name()='c' and starts-with(@r,'B')]")
+    $description=$row.SelectSingleNode("./*[local-name()='c' and starts-with(@r,'C')]")
+    if(-not $use -or $use.InnerText -cne $expectedUse[$label] -or -not $description -or $description.InnerText.Length -lt 20){
+        throw "Incorrect comparison eligibility or missing Excel explanation: $label"
+    }
+    if($label -ceq '未収集' -and (-not $description.InnerText.Contains('登録データ') -or -not $description.InnerText.Contains('フォルダの有無'))){
+        throw 'Missing concrete examples of uncollected assets.'
+    }
+}
+$expectedGuide=@{
+    '一致（緑）'='*内容や有無が一致*';'不一致（赤）'='*差分を開く*';'比較不可（黄）'='*2つ未満*判定*'
+    '基準'='*LOCALが基準*最も左*';'資材日時'='*JST*作成日時*SQL Server*';'収集日時'='*取得した日時*JST*'
+    '未取得'='*資材日時の記録がありません*';'—'='*日時を表示しない*';'!/'='*release.zip!/added.txt*'
+    '（IT1）など'='*環境別の行*';'table:・sequence:'='*テーブル定義*シーケンス定義*'
+    'JAR・ZIP本体と内部'='*内部ファイルがすべて一致*本体は不一致*';'差分を開く'='*HTML*diff*'
+}
+foreach($label in $expectedGuide.Keys){
+    $note=$inputs.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='$label']]/*[local-name()='c' and starts-with(@r,'B')]")
+    if(-not $note -or $note.InnerText -cnotlike $expectedGuide[$label]){throw "Missing or incorrect Excel guide entry: $label"}
+}
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
+Write-Host 'PASS: status guide, labels and same-workbook navigation'
 Write-Host "All difference checks passed. Report: $report"
