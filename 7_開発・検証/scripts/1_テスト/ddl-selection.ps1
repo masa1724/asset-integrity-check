@@ -86,8 +86,8 @@ try{
     if($LASTEXITCODE){throw 'Offline collection failed.'}
 }finally{Remove-Item Function:\git}
 $archive=@(Get-ChildItem -LiteralPath (Join-Path $deployed '4_環境情報の収集/outputs/CICD') -Filter '*.zip')[0].FullName
-$lines=Read-ArchiveSnapshot $archive
-if($lines[1] -cne ('P|'+(Get-CollectionPlanId $firstPlan)) -or -not $global:ddlSelectionSql[0].Contains('DECLARE @ddlAll bit=0;')){throw 'The copied collector did not use the prepared DDL selection.'}
+$document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
+if($document.Metadata.PlanId -cne (Get-CollectionPlanId $firstPlan) -or -not $global:ddlSelectionSql[0].Contains('DECLARE @ddlAll bit=0;')){throw 'The copied collector did not use the prepared DDL selection.'}
 $linux=Import-EnvironmentConfigData (Join-Path $root '1_設定/IT1.example.psd1');$linux.CollectFILE=$false;$linux.CollectS3=$false
 $linuxInfo=Get-InputMetadata $linux $firstPlan @('ddl','data')
 if(@($linuxInfo.DdlTables).Count -ne 4){throw 'Linux collection metadata lost the table selection.'}
@@ -102,7 +102,7 @@ $reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $re
 $report=Join-Path $output 'report'
 & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') -ConfigDirectory $configs -Environment CICD -Results @($archive) -ReferenceDirectory $reference -ReportDirectory $report *> (Join-Path $output 'comparison.log')
 if($LASTEXITCODE){throw 'Filtered DDL comparison failed.'}
-$rows=@(Get-ReportRows (Join-Path $report 'comparison.xlsx'))
+$rows=@(Get-ReportRows (Get-TestComparisonReport $report))
 if(-not @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[OtherMaster]'}).Count -or @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[CodeMaster]'}).Count -or -not @($rows|Where-Object{$_.A -eq 'DB(DML)' -and $_.B.StartsWith('[dbo].[CodeMaster]')}).Count){throw 'DDL/DML separation was not retained in the Excel report.'}
 Write-Host 'PASS: local DB update, local/target comparison and Excel keep selected DDL and existing DML targets separate'
 

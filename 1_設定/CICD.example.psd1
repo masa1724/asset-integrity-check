@@ -3,14 +3,14 @@
 
     # ===== 共通設定（Common_：全機能から使用） =====
     # 環境IDはファイル名と一致する半角英字始まりの英数字・_・-。Excelの環境名にも使用します。
-    Common_Name = 'CICD'
+    Common_EnvironmentId = 'CICD'
     Common_Platform = 'Windows'
     # CI/CD環境から接続できるSQL Server・DB。収集操作だけを行います。
-    Common_Server = 'ci-sql'
-    Common_Database = 'AppDb'
+    Common_DBServer = 'ci-sql'
+    Common_DBName = 'AppDb'
     # SQL認証は両方指定。Windows認証は両方空文字。
-    Common_User = ''
-    Common_Password = ''
+    Common_DBUser = ''
+    Common_DBPassword = ''
 
     # ===== 4_環境情報の収集（Collect_） =====
     # 空の起点は点検対象外（Excelではグレー）。Windows収集はDBのみです。

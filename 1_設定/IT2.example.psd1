@@ -2,14 +2,14 @@
     # IT2.psd1にコピーして編集。環境追加時も同じ方式のconfigをコピーできます。
 
     # ===== 共通設定（Common_：全機能から使用） =====
-    Common_Name = 'IT2' # コピー先のファイル名と一致させます。Excelの環境名にも使用します。
+    Common_EnvironmentId = 'IT2' # コピー先のファイル名と一致させます。Excelの環境名にも使用します。
     Common_Platform = 'Linux'
     # Linuxから接続できるSQL Server・DB。収集操作だけを行います。
-    Common_Server = 'it2-sql'
-    Common_Database = 'AppDb'
+    Common_DBServer = 'it2-sql'
+    Common_DBName = 'AppDb'
     # SQL認証は両方指定。統合認証は両方空文字（LinuxのKerberos設定が必要）。
-    Common_User = 'app_user'
-    Common_Password = 'REPLACE_WITH_DB_PASSWORD'
+    Common_DBUser = 'app_user'
+    Common_DBPassword = 'REPLACE_WITH_DB_PASSWORD'
 
     # ===== 4_環境情報の収集（Collect_） =====
     # DB認証とは別のSSH認証。両方設定すれば自動ログインします。

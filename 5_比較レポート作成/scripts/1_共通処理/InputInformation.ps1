@@ -31,3 +31,46 @@
     if($Archive){$rows+=[pscustomobject]@{Category='収集ファイル';Environment=$Environment;Name=[IO.Path]::GetFileName($Archive);Source=[IO.Path]::GetFullPath($Archive);Branch='';Commit='';Created='';Modified='';Note='比較に使用した収集結果'}}
     return $rows
 }
+
+function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[object[]]$Environments) {
+    $timestamps=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $tableDates=New-Object 'Collections.Generic.Dictionary[string,datetime]' ([StringComparer]::Ordinal)
+    $culture=[Globalization.CultureInfo]::InvariantCulture
+    foreach($inputRow in $Inputs){
+        if($inputRow.Category -cne 'DBテーブル'){continue}
+        $created=[DateTime]::MinValue
+        if([DateTime]::TryParse($inputRow.Created,$culture,[Globalization.DateTimeStyles]::None,[ref]$created)){
+            $tableDates.Add(($inputRow.Environment+'|'+$inputRow.Name),$created)
+        }
+    }
+    $minEpoch=[DateTimeOffset]::MinValue.ToUnixTimeSeconds()
+    $maxEpoch=[DateTimeOffset]::MaxValue.AddHours(-9).ToUnixTimeSeconds()
+    foreach($row in $Rows){
+        $kind=$row.Key[0]
+        $name=$row.Name
+        if($kind -ceq 'D' -and $name.StartsWith('table:',[StringComparison]::Ordinal)){
+            $name=$name.Substring(6);$dateKind='作成日時（SQL Server時刻）'
+        }elseif($kind -ceq 'F'){
+            $dateKind='最終更新日時（JST）'
+        }elseif($kind -cin @('S','Z')){
+            $dateKind='LastModified（JST）'
+        }else{continue}
+
+        $values=@(foreach($environment in $Environments){
+            $status=$row.EnvironmentHashes[$environment.Name]
+            if($status -cin @('未収集','（なし）','（点検対象外）')){$status;continue}
+            if($kind -ceq 'D'){
+                $tableKey=$environment.Name+'|'+$name
+                if($tableDates.ContainsKey($tableKey)){$tableDates[$tableKey]}else{'未取得'}
+                continue
+            }
+            $modifiedTimes=$Snapshots[$environment.Name].ModifiedTimes
+            $seconds=0L
+            if($modifiedTimes.TryGetValue($row.Key,[ref]$seconds) -and $seconds -ge $minEpoch -and $seconds -le $maxEpoch){
+                [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime.AddHours(9)
+            }else{'未取得'}
+        })
+        $timestamps.Add($row.Key,[pscustomobject]@{DateKind=$dateKind;Values=$values})
+    }
+    return ,$timestamps
+}

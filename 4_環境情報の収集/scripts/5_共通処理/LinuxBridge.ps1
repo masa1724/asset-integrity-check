@@ -1,7 +1,7 @@
 ﻿function New-LinuxPayload($Context,$Sql,[string[]]$Scopes,$Info) {
     $cfg=$Context.Config
     $sshSettings=Get-LinuxSshSettings $cfg
-    $runtime=Join-Path $Context.OutputDirectory ('runtime-'+[Guid]::NewGuid().ToString('N'))
+    $runtime=Join-Path $Context.OutputDirectory ('linux-transfer-'+[Guid]::NewGuid().ToString('N'))
     $payload=Join-Path $runtime 'payload'
     try {
     foreach($dir in @('scripts/common','scripts/linux','config')){New-Item -ItemType Directory -Force -Path (Join-Path $payload $dir)|Out-Null}
@@ -108,7 +108,7 @@ if result <> 1 goto receivefailed
 function Remove-LinuxRuntime([string]$Runtime,[string]$OutputDirectory) {
     $runtimePath=[IO.Path]::GetFullPath($Runtime)
     $outputRoot=[IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
-    if($runtimePath.StartsWith($outputRoot,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($runtimePath) -match '^runtime-[a-f0-9]{32}$' -and (Test-Path -LiteralPath $runtimePath)){
+    if($runtimePath.StartsWith($outputRoot,[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($runtimePath) -match '^linux-transfer-[a-f0-9]{32}$' -and (Test-Path -LiteralPath $runtimePath)){
         Remove-Item -LiteralPath $runtimePath -Recurse -Force
     }
 }

@@ -61,7 +61,7 @@ $harnessCommon=Join-Path $consumer '6_共通処理/scripts'
 New-Item -ItemType Directory -Force -Path $harnessScripts,$harnessCommon,(Join-Path $consumer '1_設定') | Out-Null
 foreach($file in @('Sync-GitSources.ps1','GitSync.ps1')){Copy-Item -LiteralPath (Join-Path $toolRoot ('2_Git資材の取得/scripts/'+$file)) -Destination $harnessScripts}
 Get-ChildItem -LiteralPath (Join-Path $toolRoot '6_共通処理/scripts') -Filter '*.ps1' -File | Copy-Item -Destination $harnessCommon
-$configText="@{ Common_Name='LOCAL'; Common_Role='Reference'; Common_Platform='Windows'; Common_Server='localhost'; Common_Database='unused'; Common_User=''; Common_Password=''; Git_Sources=@(@{Folder='wrapped';Url='"+$origin.Replace("'","''")+"';Branch='release';Commit=''}) }"
+$configText="@{ Common_EnvironmentId='LOCAL'; Common_Role='Reference'; Common_Platform='Windows'; Common_DBServer='localhost'; Common_DBName='unused'; Common_DBUser=''; Common_DBPassword=''; Git_Sources=@(@{Folder='wrapped';Url='"+$origin.Replace("'","''")+"';Branch='release';Commit=''}) }"
 [IO.File]::WriteAllText((Join-Path $consumer '1_設定/LOCAL.psd1'),$configText,(New-Object Text.UTF8Encoding $true))
 $engine=(Get-Process -Id $PID).Path
 & $engine -NoProfile -ExecutionPolicy Bypass -File (Join-Path $harnessScripts 'Sync-GitSources.ps1') *> (Join-Path $fixture 'wrapper.log')
@@ -74,7 +74,7 @@ Write-Utf8 (Join-Path $producer 'table-fixture.sql') 'CREATE TABLE dbo.FromGitSy
 [void](Invoke-SourceGit @('-C',$producer,'add','table-fixture.sql'))
 [void](Invoke-SourceGit @('-C',$producer,'-c','user.name=SelfTest','-c','user.email=selftest@example.invalid','commit','-m','ddl-selection'))
 [void](Invoke-SourceGit @('-C',$producer,'push','origin','release'))
-$configText=$configText.Substring(0,$configText.LastIndexOf('}'))+"; LocalDb_GitRoot='../2_Git資材の取得/outputs/wrapped'; Collect_Schemas=@('dbo'); LocalDb_UpdateScripts=@{DDL=@('table-*.sql');DML=@()} }"
+$configText=$configText.Substring(0,$configText.LastIndexOf('}'))+"; LocalDb_SqlGitRoot='../2_Git資材の取得/outputs/wrapped'; Collect_Schemas=@('dbo'); LocalDb_SqlFiles=@{DDL=@('table-*.sql');DML=@()} }"
 [IO.File]::WriteAllText((Join-Path $consumer '1_設定/LOCAL.psd1'),$configText,(New-Object Text.UTF8Encoding $true))
 & $engine -NoProfile -ExecutionPolicy Bypass -File (Join-Path $harnessScripts 'Sync-GitSources.ps1') *> (Join-Path $fixture 'wrapper-ddl.log')
 if($LASTEXITCODE){throw 'Git sync with DDL target extraction failed.'}

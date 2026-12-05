@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param([string[]]$Environment,[string]$ConfigDirectory,[string[]]$Results,[string]$ReportDirectory)
-. (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
+. (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
 try{
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
@@ -14,9 +15,6 @@ try{
         };$Results=$files
     }
     if(-not $Results.Count){throw 'Place returned archives in the environment folders under 4_環境情報の収集/outputs.'}
-    $reference=Join-Path $ReportDirectory '1_ローカル資材の収集結果'
-    $meta=Collect-LocalInputs $ConfigDirectory $reference
-    $useReference=if($meta){$reference}else{''}
-    & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $Environment -Results $Results -ReferenceDirectory $useReference -ReportDirectory $ReportDirectory
+    & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $Environment -Results $Results -ReportDirectory $ReportDirectory -CollectReference
     exit $LASTEXITCODE
 }catch{Write-Error $_ -ErrorAction Continue;exit 2}

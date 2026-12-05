@@ -22,7 +22,7 @@ function Get-ArchiveFileSpecs($Config) {
 function Get-InspectionPlan($Config,[string]$ConfigDirectory) {
     $plan=@{Schemas=@($Config.Schemas);DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config.Schemas);FileSetIds=@($Config.FileSets|ForEach-Object{$_.Id});S3SetIds=@($Config.S3Sets|ForEach-Object{$_.Id})}
     if(Test-DdlTableSelectionEnabled $Config){
-        if(-not $ConfigDirectory){throw 'ConfigDirectory is required to read DDL targets derived from LocalDb_UpdateScripts.DDL.'}
+        if(-not $ConfigDirectory){throw 'ConfigDirectory is required to read DDL targets derived from LocalDb_SqlFiles.DDL.'}
         $plan.DdlTables=@(Read-DdlTableSelection $ConfigDirectory $Config)
     }
     $archives=@(Get-ArchiveFileSpecs $Config)

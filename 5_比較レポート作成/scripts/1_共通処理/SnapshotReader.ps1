@@ -18,7 +18,7 @@ function Read-ExactBytes($Stream,[int]$Count) {
     }
     return ,$bytes
 }
-function Read-ArchiveSnapshot([string]$Path) {
+function Read-ArchiveSnapshot([string]$Path,[ref]$SnapshotBytes) {
     $limit=536870912L
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -58,15 +58,52 @@ function Read-ArchiveSnapshot([string]$Path) {
         } finally { $gzip.Dispose(); $file.Dispose() }
     } else { throw 'Return one .zip or .tar.gz archive per environment; plain txt is not accepted.' }
     $utf8=New-Object Text.UTF8Encoding $false,$true
-    return ,@($utf8.GetString($bytes).Split("`n") | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ -ne '' })
+    $lines=@($utf8.GetString($bytes).Split("`n") | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ -ne '' })
+    if($null -ne $SnapshotBytes){$SnapshotBytes.Value=$bytes}
+    return ,$lines
+}
+function Read-SnapshotDocument([string[]]$Lines) {
+    if ($Lines.Count -lt 4 -or $Lines[0] -cne '---') {
+        throw 'Snapshot must begin with JSON front matter. Recollect with the current tool version.'
+    }
+    $end = [Array]::IndexOf($Lines,'---',1)
+    if ($end -lt 2 -or $end + 1 -ge $Lines.Count -or $Lines[$end + 1] -cne 'V|2') {
+        throw 'Invalid snapshot front matter or record version.'
+    }
+    $json = ($Lines[1..($end - 1)] -join "`n").Trim()
+    if (-not $json.StartsWith('{')) { throw 'Snapshot front matter must be a JSON object.' }
+    $metadata = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+    if ($metadata.Environment -isnot [string] -or $metadata.Environment -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*\z' -or
+        $metadata.PlanId -isnot [string] -or $metadata.PlanId -cnotmatch '^[0-9A-F]{64}\z') {
+        throw 'Invalid snapshot environment or collection plan ID.'
+    }
+    if ($metadata.Scopes -isnot [array] -or @($metadata.Scopes | Where-Object { $_ -cnotin @('ddl','data','files','s3') }).Count) {
+        throw 'Invalid snapshot collection scopes.'
+    }
+    $scopePattern = if ($metadata.Environment -ceq 'LOCAL') { '^(?:ddl,data(?:,files)?(?:,s3)?|files(?:,s3)?|s3)$' } else { '^ddl,data(?:,files)?(?:,s3)?$' }
+    if (($metadata.Scopes -join ',') -cnotmatch $scopePattern) { throw 'Invalid snapshot collection scopes.' }
+    if ($metadata.CollectedUTC -isnot [DateTime]) {
+        if ($metadata.CollectedUTC -isnot [string] -or -not $metadata.CollectedUTC.Trim()) { throw 'Missing snapshot collection timestamp.' }
+        [void][DateTimeOffset]::Parse($metadata.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture)
+    }
+    $recordStart = $end + 2
+    $records = New-Object string[] ($Lines.Count - $recordStart)
+    [Array]::Copy($Lines,$recordStart,$records,0,$records.Length)
+    return [pscustomobject]@{Metadata=$metadata;RecordLines=$records}
 }
 function Read-SnapshotRecords([string[]]$Lines) {
     $records=New-Object 'Collections.Generic.List[object]'
     $byIdentity=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $chunks=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $modifiedTimes=New-Object 'Collections.Generic.Dictionary[string,long]' ([StringComparer]::Ordinal)
     $unicode=New-Object Text.UnicodeEncoding $false,$false,$true
     foreach ($line in $Lines) {
+        if ($line.StartsWith('U|',[StringComparison]::Ordinal)) {
+            if ($line -cnotmatch '\AU\|([FSZ]\|(?:[0-9A-F]{4})+)\|(-?[0-9]{1,12})\z') { throw 'Malformed asset timestamp record.' }
+            $modifiedTimes.Add($Matches[1],[long]$Matches[2])
+            continue
+        }
         if ($line.StartsWith('B|')) {
             if ($line -cnotmatch '^B\|[DMTLFSI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw 'Malformed body chunk.' }
             $p=$line.Split('|'); $id=$p[1]+'|'+$p[2]+'|'+$p[3]; $sequence=[int]::Parse($p[4])
@@ -99,7 +136,9 @@ function Read-SnapshotRecords([string[]]$Lines) {
         if ((Get-ContentHash $body) -cne $byIdentity[$id].Hash) { throw "Body checksum mismatch: $($byIdentity[$id].Name)" }
         $byIdentity[$id].Body=$body
     }
+    $matchedTimes=0
     foreach ($r in $records) {
+        if ($r.Kind -in @('F','S','Z') -and $modifiedTimes.ContainsKey($r.Kind+'|'+$r.Key)) { $matchedTimes++ }
         $textAsset=$r.Name -match '(?i)\.(sh|json|py|txt|conf|env)\z'
         $required=$r.Kind -in @('D','M','T','L','I') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
@@ -110,6 +149,7 @@ function Read-SnapshotRecords([string[]]$Lines) {
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
         if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne (Get-ContentHash ([byte[]]@())))) { throw 'Invalid 0-byte S3 marker.' }
     }
+    if ($matchedTimes -ne $modifiedTimes.Count) { throw 'Asset timestamp without a matching file or object.' }
     $tables=@($records | Where-Object { $_.Kind -in @('M','T','L') } | Select-Object -ExpandProperty Key -Unique)
     foreach ($key in $tables) {
         $counts=@($records | Where-Object { $_.Key -ceq $key -and $_.Kind -eq 'T' })
@@ -119,7 +159,7 @@ function Read-SnapshotRecords([string[]]$Lines) {
         $countText=$unicode.GetString($counts[0].Body)
         if ($countText -notmatch '^[0-9]+$' -or [long]::Parse($countText) -ne $rows.Count) { throw 'DML row count does not match collected rows.' }
     }
-    return [pscustomobject]@{ Records=$records.ToArray(); ByIdentity=$byIdentity }
+    return [pscustomobject]@{ Records=$records.ToArray(); ByIdentity=$byIdentity; ModifiedTimes=$modifiedTimes }
 }
 function Get-SnapshotAssets($Snapshot) {
     $assets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)

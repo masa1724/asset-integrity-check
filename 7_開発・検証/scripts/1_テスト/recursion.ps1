@@ -60,7 +60,8 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure){
         $archive=Join-Path $output ($Name+'.tar.gz');$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
         & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
         if($LASTEXITCODE){throw 'Archive decoding failed.'}
-        $lines=Read-ArchiveSnapshot $archive;$snapshots[$Name]=Read-SnapshotRecords @($lines|Select-Object -Skip 5)
+        $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
+        $snapshots[$Name]=Read-SnapshotRecords $document.RecordLines
         return $archive
     }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_HEAD_ERROR=$null}
 }
@@ -80,7 +81,7 @@ function Test-Report([string]$Case,[int]$Code){
     $report=Join-Path $output ('reports/'+$Case);[void][IO.Directory]::CreateDirectory($report)
     & $compare -ConfigDirectory $configs -Results $results -ReferenceDirectory $reference -ReportDirectory $report *> (Join-Path $report 'test.log')
     if($LASTEXITCODE -ne $Code){throw "Comparison $Case returned $LASTEXITCODE, expected $Code. See $report/test.log"}
-    return (Join-Path $report 'comparison.xlsx')
+    return (Get-TestComparisonReport $report)
 }
 $report=Test-Report 'per-environment' 0
 foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/（0byteマーカー）')){

@@ -32,7 +32,12 @@ function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirect
     $records+=@(New-InfoRecords ('input:'+$cfg.Name) $info)
     New-Item -ItemType Directory -Force -Path $context.OutputDirectory|Out-Null
     $output=Join-Path $context.OutputDirectory ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.zip')
-    $header=@('V|2',('P|'+$context.PlanId),('E|'+$cfg.Name),('C|'+($scopes -join ',')),('U|'+[DateTime]::UtcNow.ToString('o')))
+    $header = @(New-SnapshotHeader ([ordered]@{
+        Environment = $cfg.Name
+        PlanId = $context.PlanId
+        Scopes = $scopes
+        CollectedUTC = [DateTime]::UtcNow.ToString('o')
+    }))
     Write-SnapshotZip ($output+'.partial') ($header+$records)
     Move-Item -LiteralPath ($output+'.partial') -Destination $output
     Write-Host "SUCCESS: Return $output"

@@ -64,11 +64,12 @@ function Get-DdlCreateTables([string]$Text,[string]$Path) {
 }
 function Test-DdlTableSelectionEnabled($Config) {
     if(-not $Config.ContainsKey('UpdateScripts') -or $null -eq $Config.UpdateScripts){return $false}
-    if($Config.UpdateScripts -isnot [Collections.IDictionary]){throw 'LocalDb_UpdateScripts must contain DDL/DML arrays.'}
+    if($Config.UpdateScripts -isnot [Collections.IDictionary]){throw 'LocalDb_SqlFiles must contain DDL/DML arrays.'}
     return ($Config.UpdateScripts.Contains('DDL') -and @($Config.UpdateScripts.DDL).Count -gt 0)
 }
 function Get-DdlTableSelectionPath([string]$ConfigDirectory) { return Join-Path $ConfigDirectory 'outputs/ddl-targets.json' }
 function Get-DdlTableSelectionSignature($Config) {
+    # Keep this tag stable so existing ddl-targets.json signatures stay valid.
     Get-CollectionPlanId @{Source='LocalDb_UpdateScripts.DDL';GitRoot=$Config.GitRoot;Scripts=@($Config.UpdateScripts.DDL);Schemas=@($Config.Schemas)}
 }
 function Read-DdlTableSelection([string]$ConfigDirectory,$Config) {
@@ -108,7 +109,7 @@ function Update-DdlTableSelection([string]$ConfigDirectory,$Config,[switch]$Requ
             if(-not $tables.ContainsKey($key)){$tables.Add($key,$table)}
         }
     }
-    if(-not $tables.Count){throw 'No direct CREATE TABLE statements were found in LocalDb_UpdateScripts.DDL.'}
+    if(-not $tables.Count){throw 'No direct CREATE TABLE statements were found in LocalDb_SqlFiles.DDL.'}
     if((Get-GitContext $git.Root -AllowWorkingTreeChanges).Commit -cne $git.Commit){throw 'Git commit changed while extracting DDL tables.'}
     $keys=[string[]]@($tables.Keys);[Array]::Sort($keys,[StringComparer]::Ordinal)
     $payload=@{Signature=(Get-DdlTableSelectionSignature $Config);Commit=$git.Commit;Files=[string[]]@($scripts|ForEach-Object{$_.Path});Tables=@(foreach($key in $keys){$tables[$key]})}

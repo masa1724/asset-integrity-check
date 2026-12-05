@@ -1,4 +1,4 @@
-﻿function Write-ExcelReport([string]$Path, [object[]]$Rows, [object[]]$Timestamps, [object[]]$Environments, [object[]]$Inputs, [object[]]$Details) {
+﻿function Write-ExcelReport([string]$Path, [object[]]$Rows, [object[]]$Timestamps, [object[]]$Environments, [object[]]$Inputs, [object[]]$Details, $AssetTimestamps) {
     # The first-available-source expression stays within Excel's nested IF limit.
     if (-not $Environments.Count -or $Environments.Count -gt 60) { throw 'Excel reports support 1 to 60 environment columns.' }
     function Get-ColumnLetter([int]$Index) {
@@ -34,6 +34,14 @@
     function Text-Cell([string]$Address,[string]$Style,[string]$Value) {
         return '<c r="'+$Address+'" s="'+$Style+'" t="inlineStr"><is><t xml:space="preserve">'+(Xml-Text $Value)+'</t></is></c>'
     }
+    function Date-Cell([string]$Address,[string]$Style,$Value) {
+        if($Value -isnot [DateTime]){return (Text-Cell $Address $Style ([string]$Value))}
+        $culture=[Globalization.CultureInfo]::InvariantCulture
+        if($Value.Year -lt 1900){return (Text-Cell $Address $Style $Value.ToString('yyyy-MM-dd HH:mm:ss',$culture))}
+        $serial=$Value.ToOADate()
+        if($serial -lt 61){$serial--} # Excel's 1900 system includes a fictitious February 29.
+        return '<c r="'+$Address+'" s="'+$Style+'"><v>'+$serial.ToString('R',$culture)+'</v></c>'
+    }
     function Set-SheetRows($Doc,[string]$Xml,[string]$Dimension) {
         $data=$Doc.SelectSingleNode("//*[local-name()='sheetData']")
         $newData=New-Object Xml.XmlDocument
@@ -44,12 +52,19 @@
     }
     try {
         $doc=Read-ZipXml 'xl/worksheets/sheet1.xml'
-        $headers=@('種別','資材名','Git正本のハッシュ')+@($Environments | ForEach-Object { $_.Name+'のハッシュ' })
+        $hashHeaders=@('種別','資材名','Git正本のハッシュ')+@($Environments | ForEach-Object { $_.Name+'のハッシュ' })
+        $hashColumnCount=$hashHeaders.Count
+        $headers=$hashHeaders+@('日時の種類')+@($Environments|ForEach-Object{$_.Name+'の日時'})
         $columnCount=$headers.Count
         $letters=@(1..$columnCount | ForEach-Object { Get-ColumnLetter $_ })
         $lastColumn=$letters[-1]
+        $lastHashColumn=$letters[$hashColumnCount-1]
         $styles=@{}; $headerStyles=@{}
-        for ($i=0; $i -lt $columnCount; $i++) { $c=$letters[$i]; $templateColumn=if ($i -lt 3) { $c } else { 'D' }; $styles[$c]=Get-Style $doc ($templateColumn+'2'); $headerStyles[$c]=Get-Style $doc ($templateColumn+'1') }
+        for ($i=0; $i -lt $columnCount; $i++) {
+            $c=$letters[$i]
+            $templateColumn=if($i -lt 3){$c}elseif($i -lt $hashColumnCount){'D'}elseif($i -eq $hashColumnCount){'G'}else{'H'}
+            $styles[$c]=Get-Style $doc ($templateColumn+'2'); $headerStyles[$c]=Get-Style $doc ($templateColumn+'1')
+        }
         $cols=$doc.SelectSingleNode("//*[local-name()='cols']")
         if ($cols) {
             $hashColumn=$cols.SelectSingleNode("*[local-name()='col' and number(@min)<=3 and number(@max)>=3]")
@@ -57,7 +72,8 @@
                 $width=$hashColumn.GetAttribute('width')
                 $labelWidth=$cols.SelectSingleNode("*[local-name()='col' and number(@min)<=2 and number(@max)>=2]").GetAttribute('width')
                 $newCols=New-Object Xml.XmlDocument
-                $newCols.LoadXml('<cols xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><col min="1" max="1" width="'+$cols.FirstChild.GetAttribute('width')+'" customWidth="1"/><col min="2" max="2" width="'+$labelWidth+'" customWidth="1"/><col min="3" max="'+$columnCount+'" width="'+$width+'" customWidth="1"/></cols>')
+                $dateKindColumn=$hashColumnCount+1
+                $newCols.LoadXml('<cols xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><col min="1" max="1" width="'+$cols.FirstChild.GetAttribute('width')+'" customWidth="1"/><col min="2" max="2" width="'+$labelWidth+'" customWidth="1"/><col min="3" max="'+$hashColumnCount+'" width="'+$width+'" customWidth="1"/><col min="'+$dateKindColumn+'" max="'+$dateKindColumn+'" width="32" customWidth="1"/><col min="'+($dateKindColumn+1)+'" max="'+$columnCount+'" width="24" customWidth="1"/></cols>')
                 [void]$cols.ParentNode.ReplaceChild($doc.ImportNode($newCols.DocumentElement,$true),$cols)
             }
         }
@@ -72,19 +88,28 @@
             foreach ($ch in ([string]$row.Name).ToCharArray()) { $weighted+= $(if ([int]$ch -gt 255) { 2 } else { 1 }) }
             $height=[Math]::Min(409,[Math]::Max(32,14*[Math]::Ceiling($weighted/45.0)))
             [void]$xml.Append('<row r="'+$rowIndex+'" ht="'+$height.ToString([Globalization.CultureInfo]::InvariantCulture)+'" customHeight="1">')
-            for ($i=0; $i -lt $columnCount; $i++) { [void]$xml.Append((Text-Cell ($letters[$i]+$rowIndex) $styles[$letters[$i]] ([string]$values[$i]))) }
+            for ($i=0; $i -lt $hashColumnCount; $i++) { [void]$xml.Append((Text-Cell ($letters[$i]+$rowIndex) $styles[$letters[$i]] ([string]$values[$i]))) }
+            if($AssetTimestamps -and $AssetTimestamps.ContainsKey($row.Key)){
+                $assetTime=$AssetTimestamps[$row.Key]
+                $c=$letters[$hashColumnCount]
+                [void]$xml.Append((Text-Cell ($c+$rowIndex) $styles[$c] $assetTime.DateKind))
+                for($i=0;$i -lt $Environments.Count;$i++){
+                    $c=$letters[$hashColumnCount+1+$i]
+                    [void]$xml.Append((Date-Cell ($c+$rowIndex) $styles[$c] $assetTime.Values[$i]))
+                }
+            }
             [void]$xml.Append('</row>'); $rowIndex++
         }
         $last=[Math]::Max(1,$rowIndex-1)
         Set-SheetRows $doc $xml.ToString() ('A1:'+$lastColumn+$last)
-        $sourceRange='$C2:$'+$lastColumn+'2'
+        $sourceRange='$C2:$'+$lastHashColumn+'2'
         $sourceCount='COUNTA('+$sourceRange+')-COUNTIF('+$sourceRange+',"未収集")-COUNTIF('+$sourceRange+',"（点検対象外）")-COUNTIF('+$sourceRange+',"（比較元なし）")'
-        $reference='$'+$lastColumn+'2'
-        for ($i=$columnCount-2; $i -ge 2; $i--) { $cell='$'+$letters[$i]+'2'; $reference='IF(AND('+$cell+'<>"未収集",'+$cell+'<>"（点検対象外）",'+$cell+'<>"（比較元なし）"),'+$cell+','+$reference+')' }
+        $reference='$'+$lastHashColumn+'2'
+        for ($i=$hashColumnCount-2; $i -ge 2; $i--) { $cell='$'+$letters[$i]+'2'; $reference='IF(AND('+$cell+'<>"未収集",'+$cell+'<>"（点検対象外）",'+$cell+'<>"（比較元なし）"),'+$cell+','+$reference+')' }
         $presentCount=$sourceCount+'-COUNTIF('+$sourceRange+',"（なし）")'
         $formulas=@(('OR(D2="（点検対象外）",D2="未収集",'+$sourceCount+'<2,'+$presentCount+'=0)'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,'+$presentCount+'>0,EXACT(D2,'+$reference+'))'),('AND(D2<>"（点検対象外）",D2<>"未収集",'+$sourceCount+'>=2,'+$presentCount+'>0,NOT(EXACT(D2,'+$reference+')))'))
         foreach ($cf in $doc.SelectNodes("//*[local-name()='conditionalFormatting']")) {
-            $cf.SetAttribute('sqref',('D2:'+$lastColumn+[Math]::Max(2,$last)))
+            $cf.SetAttribute('sqref',('D2:'+$lastHashColumn+[Math]::Max(2,$last)))
             $rules=@($cf.SelectNodes("*[local-name()='cfRule']"))
             if ($rules.Count -ne 3) { throw 'Invalid conditional formatting template.' }
             for ($i=0; $i -lt 3; $i++) { $rules[$i].SelectSingleNode("*[local-name()='formula']").InnerText=$formulas[$i] }
@@ -189,6 +214,7 @@
         }
         Save-ZipXml 'xl/worksheets/sheet4.xml' $doc
         Save-ZipXml 'xl/worksheets/_rels/sheet4.xml.rels' $relationships
+
         if ($zip.GetEntry('xl/sharedStrings.xml')) {
             $empty=New-Object Xml.XmlDocument
             $empty.LoadXml('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"/>')

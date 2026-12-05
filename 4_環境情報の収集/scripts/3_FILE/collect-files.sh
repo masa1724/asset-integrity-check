@@ -11,15 +11,16 @@ for id in "${FILE_IDS[@]}"; do
     find "${find_args[@]}" -type f -print0 | sort -z > "$work/files.before"
     while IFS= read -r -d '' file; do
         relative=${file#"${root%/}/"}
-        before=$(stat -c '%s:%y:%z:%i' -- "$file")
+        before=$(stat -c '%Y:%s:%y:%z:%i' -- "$file")
         keyhex=$(hexkey "$id/$relative")
         if is_text "$relative" || is_archive FILE "$id/$relative"; then
             cp -- "$file" "$work/asset"
             hash=$(hashfile "$work/asset")
             bodyfile F "$keyhex" "$hash" "$work/asset"
         else hash=$(hashfile "$file"); fi
-        [[ $(stat -c '%s:%y:%z:%i' -- "$file") == "$before" ]]
+        [[ $(stat -c '%Y:%s:%y:%z:%i' -- "$file") == "$before" ]]
         printf 'F|%s|%s\n' "$keyhex" "$hash" >> "$work/records"
+        printf 'U|F|%s|%s\n' "$keyhex" "${before%%:*}" >> "$work/records"
     done < "$work/files.before"
     find "${find_args[@]}" -type f -print0 | sort -z > "$work/files.after"
     cmp "$work/files.before" "$work/files.after"

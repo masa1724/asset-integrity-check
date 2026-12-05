@@ -1,5 +1,12 @@
 ﻿[CmdletBinding()]
-param([string]$ConfigDirectory,[string[]]$Environment,[Parameter(Mandatory)][string[]]$Results,[string]$ReferenceDirectory,[string]$ReportDirectory)
+param(
+    [string]$ConfigDirectory,
+    [string[]]$Environment,
+    [Parameter(Mandatory)][string[]]$Results,
+    [string]$ReferenceDirectory,
+    [string]$ReportDirectory,
+    [switch]$CollectReference
+)
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/SnapshotReader.ps1')
@@ -7,18 +14,36 @@ param([string]$ConfigDirectory,[string[]]$Environment,[Parameter(Mandatory)][str
 . (Join-Path $PSScriptRoot '1_共通処理/Write-ExcelReport.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/InputInformation.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/DifferenceDetails.ps1')
-$details=$null;$published=$false;$reportLock=$null
+$stagingDirectory=$null;$reportLock=$null
 try {
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
-    New-Item -ItemType Directory -Force -Path $ReportDirectory|Out-Null
-    $lockPath=Join-Path ([IO.Path]::GetFullPath($ReportDirectory)) '.comparison.lock'
+    $ReportDirectory=[IO.Path]::GetFullPath($ReportDirectory)
+    Assert-DifferenceDirectory $ReportDirectory
+    $ReportDirectory=(New-Item -ItemType Directory -Force -Path $ReportDirectory).FullName
+    $lockPath=Join-Path $ReportDirectory '.comparison.lock'
     try{$reportLock=[IO.FileStream]::new($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)}
     catch [IO.IOException]{if(($_.Exception.HResult -band 65535) -in @(32,33)){throw 'A comparison is already running for this output directory.'};throw}
     $profiles=@(Get-TargetConfigs $ConfigDirectory);$known=@($profiles|ForEach-Object{$_.Name})
     if(-not $profiles.Count){throw 'No target environment configs found.'}
     if(-not $Environment){$Environment=$known}
     foreach($name in $Environment){if($name -cnotin $known){throw "Unknown report environment: $name"}}
+    $runStamp=[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff',[Globalization.CultureInfo]::InvariantCulture)
+    $runDirectory=Join-Path $ReportDirectory $runStamp
+    $runNumber=2
+    while((Test-Path -LiteralPath $runDirectory) -or (Test-Path -LiteralPath ($runDirectory+'.partial'))){
+        $runDirectory=Join-Path $ReportDirectory ($runStamp+'-'+$runNumber)
+        $runNumber++
+    }
+    $stagingDirectory=(New-Item -ItemType Directory -Path ($runDirectory+'.partial')).FullName
+    $snapshotDirectory=Join-Path $stagingDirectory 'snapshots'
+    [void][IO.Directory]::CreateDirectory($snapshotDirectory)
+    $localSnapshotName='LOCAL_snapshot.txt'
+    if($CollectReference){
+        if($ReferenceDirectory){throw 'Choose either local collection or an existing reference directory.'}
+        . (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
+        if(Collect-LocalInputs $ConfigDirectory $snapshotDirectory){$ReferenceDirectory=$snapshotDirectory}
+    }
     $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
     if(Test-Path -LiteralPath $localConfigPath){
@@ -31,29 +56,36 @@ try {
     if($localConfig){$rootKeys=@(@($localConfig.FileSets|ForEach-Object{'files|'+$_.Id})+@($localConfig.S3Sets|ForEach-Object{'s3|'+$_.Id}))}
     $reference=@{};$refMeta=$null;$refSnapshot=$null;$inputs=@();$planId='';$refPolicies=@{}
     if($ReferenceDirectory){
-        $path=Join-Path $ReferenceDirectory 'baseline.txt'
-        if((Get-Sha $path) -cne ([IO.File]::ReadAllText((Join-Path $ReferenceDirectory 'baseline.sha256')).Trim())){throw 'Local baseline checksum mismatch.'}
-        $lines=[IO.File]::ReadAllLines($path);if($lines[0] -cne 'V|2'){throw 'Unsupported local snapshot version.'}
-        $refSnapshot=Read-SnapshotRecords @($lines|Select-Object -Skip 1)
+        $path=Join-Path $snapshotDirectory $localSnapshotName
+        if(-not $CollectReference){
+            $sourcePath=Join-Path $ReferenceDirectory $localSnapshotName
+            if(-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)){$sourcePath=Join-Path $ReferenceDirectory 'baseline.txt'}
+            Copy-Item -LiteralPath $sourcePath -Destination $path
+        }
+        $document=Read-SnapshotDocument ([IO.File]::ReadAllLines($path))
+        $refMeta=$document.Metadata
+        if($refMeta.Environment -cne 'LOCAL'){throw 'The local snapshot must identify its environment as LOCAL.'}
+        $refSnapshot=Read-SnapshotRecords $document.RecordLines
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
         $refSnapshot=Expand-SnapshotArchives $refSnapshot $archiveSpecs $true;$reference=Get-SnapshotAssets $refSnapshot
-        $refMeta=[IO.File]::ReadAllText((Join-Path $ReferenceDirectory 'baseline.json'))|ConvertFrom-Json
         $planId=[string]$refMeta.PlanId
-        $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL' $path)
+        $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL' (Join-Path $runDirectory ('snapshots/'+$localSnapshotName)))
     }
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';S='s3';Z='s3'}
     foreach($path in $Results){
-        $lines=Read-ArchiveSnapshot $path
-        if($lines.Count -lt 5 -or $lines[0] -cne 'V|2' -or $lines[1] -cnotmatch '^P\|[0-9A-F]{64}$' -or $lines[2] -cnotmatch '^E\|[A-Za-z][A-Za-z0-9_-]*$' -or $lines[3] -cnotmatch '^C\|ddl,data(,files)?(,s3)?$' -or -not $lines[4].StartsWith('U|')){throw 'Invalid collection header.'}
-        $name=$lines[2].Substring(2)
+        $archiveBytes=$null
+        $document=Read-SnapshotDocument (Read-ArchiveSnapshot $path -SnapshotBytes ([ref]$archiveBytes))
+        $name=$document.Metadata.Environment
         if($name -cnotin $Environment -or $snapshots.ContainsKey($name)){throw "Unselected or duplicate environment result: $name"}
-        $currentPlan=$lines[1].Substring(2)
+        $currentPlan=$document.Metadata.PlanId
         if($expectedArchivePlan -and $expectedArchivePlan -cne $currentPlan){throw 'Collection settings changed. Recollect with the current schema/table/ID and Compare_ArchiveFiles settings.'}
         if($planId -and $planId -cne $currentPlan){throw 'Collection plans differ. Recollect using the same schema/table/ID plan.'};$planId=$currentPlan
-        $timestamp=$lines[4].Substring(2);[void][DateTimeOffset]::Parse($timestamp,[Globalization.CultureInfo]::InvariantCulture)
-        $scopes=$lines[3].Substring(2).Split(',');$profile=@($profiles|Where-Object{$_.Name -ceq $name})[0]
+        $timestamp=$document.Metadata.CollectedUTC
+        $scopes=$document.Metadata.Scopes;$profile=@($profiles|Where-Object{$_.Name -ceq $name})[0]
         foreach($scope in $scopes){if($scope -notin $profile.Scopes){throw "Collected scope is excluded by current config: $name/$scope"}}
-        $snapshot=Read-SnapshotRecords @($lines|Select-Object -Skip 5)
+        [IO.File]::WriteAllBytes((Join-Path $snapshotDirectory ($name+'_snapshot.txt')),$archiveBytes)
+        $archiveBytes=$null
+        $snapshot=Read-SnapshotRecords $document.RecordLines
         $policies=Get-SnapshotAssetPolicies $snapshot
         Assert-SnapshotAssetPolicies $policies $profilePolicies[$name] $scopes $rootKeys
         foreach($record in $snapshot.Records){
@@ -61,8 +93,9 @@ try {
             if($scopeFor[$record.Kind] -notin $scopes){throw "Unexpected scope in result: $name"}
             if(-not (Test-AssetDepthApplicable $policies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured Recursive scope: $name / $($record.Name)"}
         }
+        $modifiedTimes=$snapshot.ModifiedTimes
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
-        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies};$assets[$name]=Get-SnapshotAssets $snapshot
+        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputRows=@(Get-InputInformation $snapshot $name $path);foreach($row in $inputRows){$row.Environment=$profile.Name};$inputs+=$inputRows
     }
     if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
@@ -105,22 +138,42 @@ try {
     if($refMeta -and $refMeta.PSObject.Properties['GitSync']){foreach($item in $refMeta.GitSync){$stamps+=[pscustomobject]@{Label=('Git取得 '+$item.Folder);Value=$item.UpdatedUTC}}}
     foreach($profile in $profiles){$stamps+=[pscustomobject]@{Label=($profile.Name+' 収集');Value=$(if($snapshots.ContainsKey($profile.Name)){$snapshots[$profile.Name].Timestamp}else{''})}}
     $stamps+=[pscustomobject]@{Label='レポート生成';Value=[DateTime]::UtcNow.ToString('o')}
-    New-Item -ItemType Directory -Force -Path $ReportDirectory|Out-Null
-    $output=Join-Path $ReportDirectory 'comparison.xlsx'
+    $output=Join-Path $stagingDirectory 'comparison.xlsx'
     $maxLines=200
     if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
     if($refMeta){$detailSources+=New-DifferenceSource 'LOCAL' 'Git正本' $refSnapshot $reference $refMeta.Scopes}
     foreach($profile in $profiles){if($snapshots.ContainsKey($profile.Name)){$detailSources+=New-DifferenceSource $profile.Name $profile.Name $snapshots[$profile.Name].Snapshot $assets[$profile.Name] $snapshots[$profile.Name].Scopes}}
-    $details=New-DifferenceReport $rows $detailSources $ReportDirectory $maxLines
+    $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
+    $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $summary=@(@{Name='比較判定';Value=$(if($different){'差分あり'}elseif($uncomparedArchives){'比較不可のアーカイブあり（収集数不足または全収集元で未配置）'}else{'一致（比較可能な行）'})},@{Name='比較条件の識別ハッシュ';Value=$planId},@{Name='比較対象';Value=(@($(if($refMeta){'Git正本'});foreach($profile in $profiles){if($snapshots.ContainsKey($profile.Name)){$profile.Name}}) -join ', ')})
     foreach($spec in $archiveSpecs){$inputs+=[pscustomobject]@{Category='アーカイブ比較';Environment='共通';Name=$spec.Name;Source='';Branch='';Commit='';Created='';Modified='';Note=($spec.Type+' / '+$(if($spec.UseReference){'Git正本と環境を比較'}else{'環境間で比較（Git正本なし）'}))}}
     if($archiveSpecs.Count){$inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name='比較できないアーカイブ行数';Source='';Branch='';Commit='';Created='';Modified='';Note=([string]$uncomparedArchives+'行（比較対象が2つ未満、または対象アーカイブが全収集元に存在しない）')}}
     foreach($item in $summary){$inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name=$item.Name;Source='';Branch='';Commit='';Created='';Modified='';Note=$item.Value}}
     $inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name='差分詳細の表示上限';Source='';Branch='';Commit='';Created='';Modified='';Note=([string]$maxLines+'行（1資材・比較先あたり、削除行＋追加行）。超過時は参照ファイルを案内')}
-    Write-ExcelReport $output $rows $stamps -Environments $profiles -Inputs $inputs -Details $details.Rows.ToArray()
-    $published=$true;Complete-DifferenceReport $details
-    Write-Host "Excel report: $output"
+    $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $profiles
+    Write-ExcelReport $output $rows $stamps -Environments $profiles -Inputs $inputs -Details $details.Rows.ToArray() -AssetTimestamps $assetTimestamps
+    [IO.Directory]::Move($stagingDirectory,$runDirectory)
+    $stagingDirectory=$null
+    Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsx')"
     if($different){Write-Host 'DIFFERENT';exit 1};if($uncomparedArchives){Write-Host 'UNCOMPARABLE: archive comparison requires two applicable sources and an existing archive.';exit 2};Write-Host 'MATCH';exit 0
-}catch{$failure=$_;if($details -and -not $published){try{Remove-DifferenceRun $details.Root $details.Run}catch{Write-Warning $_.Exception.Message}};Write-Error $failure -ErrorAction Continue;exit 2}
+}catch{
+    $failure=$_
+    if($stagingDirectory){
+        try{
+            Assert-DifferenceDirectory $ReportDirectory
+            Assert-DifferenceDirectory $stagingDirectory
+            $stage=Get-Item -LiteralPath $stagingDirectory -Force
+            if($stage.Parent.FullName -ne $ReportDirectory -or $stage.Name -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?\.partial$'){
+                throw 'Invalid comparison cleanup path.'
+            }
+            if(Get-ChildItem -LiteralPath $stage.FullName -Force -Recurse | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint} | Select-Object -First 1){
+                throw 'Refusing to clean linked comparison output.'
+            }
+            Remove-Item -LiteralPath $stage.FullName -Force -Recurse
+        }catch{Write-Warning ("Could not remove incomplete comparison output: $stagingDirectory. "+$_.Exception.Message)}
+    }
+    Write-Error $failure -ErrorAction Continue
+    exit 2
+}
 finally{if($reportLock){$reportLock.Dispose()}}

@@ -23,9 +23,9 @@ if [[ $operation == list-objects-v2 ]]; then
     for relative in '' root.txt .hidden.env dir/ dir/nested/ dir/deep.txt dir/nested/value.conf virtual/deep.txt; do
         if [[ $delimiter == / && $relative == */* ]]; then continue; fi
         if [[ -z $relative || $relative == */ ]]; then
-            printf '%s%s\t"marker"\t0\n' "$prefix" "$relative"
+            printf '%s%s\t"marker"\t0\t2026-12-01T10:01:02Z\n' "$prefix" "$relative"
         else
-            printf '%s%s\t"file"\t%s\n' "$prefix" "$relative" "$(stat -c %s -- "$TEST_S3_ROOT/$relative")"
+            printf '%s%s\t"file"\t%s\t2026-12-01T07:08:09Z\n' "$prefix" "$relative" "$(stat -c %s -- "$TEST_S3_ROOT/$relative")"
         fi
     done
 elif [[ $operation == head-object ]]; then
@@ -36,7 +36,7 @@ elif [[ $operation == head-object ]]; then
         printf 'An error occurred (404) when calling the HeadObject operation: Not Found\n' >&2; exit 254
     fi
     [[ $key == */dir/ ]]
-    printf '"marker"\t0\n'
+    printf '"marker"\t0\t2026-12-02T10:01:02Z\n'
 else
     [[ $operation == get-object ]]
     if [[ $key == */ ]]; then : > "$output"

@@ -61,7 +61,7 @@ function Resolve-DmlTableSettings($Tables,$Schemas) {
 function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
     if($Config.Contains('Name')){
         $role=if($Config.Name -ceq 'LOCAL'){'Reference'}else{'Target'}
-        if($Config.Contains('Role') -and $Config.Role -cne $role){throw 'Common_Role conflicts with Common_Name. LOCAL is Reference; other environments are Target.'}
+        if($Config.Contains('Role') -and $Config.Role -cne $role){throw 'Common_Role conflicts with Common_EnvironmentId. LOCAL is Reference; other environments are Target.'}
         $Config.Role=$role
     }
     foreach($pair in @(@{Key='FileSets';Public='Compare_FileSets'},@{Key='S3Sets';Public='Compare_S3Sets'})){

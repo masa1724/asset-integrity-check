@@ -27,7 +27,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     Update-DdlTableSelection $ConfigDirectory $cfg
     $plan=Get-InspectionPlan $cfg $ConfigDirectory
     $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
-    $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$sources=@();$updated=''
+    $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$updated=''
     $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
     $dbGit=$null
     if($localMetadata.ContainsKey('DbUpdate')){
@@ -64,7 +64,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             $afterGit=Get-SourceGitInfo $folder $cfg
             if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
             $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;Branch=$git.Branch;Commit=$git.Commit;Recursive=$recursive}
-            $sources+=$source;$records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
+            $records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
             if($scope.Kind -eq 'S' -and $set.ContainsKey('Markers')){
                 foreach($marker in @(Get-ScopedS3Markers $set)){$records.Add('Z|'+(Get-HexKey ($set.Id+'/'+$marker))+'|'+(Get-BytesSha ([byte[]]@())))}
             }
@@ -72,13 +72,23 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     }
     if($dbGit -and (Get-GitContext $dbGit.Root -AllowWorkingTreeChanges).Commit -cne $dbGit.Commit){throw 'DB source HEAD changed during collection.'}
     if(-not $scopes.Count){return $null}
-    $metadata=[ordered]@{PlanId=(Get-CollectionPlanId $plan);Scopes=$scopes;CollectedUTC=[DateTime]::UtcNow.ToString('o');LocalUpdatedUTC=$updated}
+    $metadata = [ordered]@{
+        Environment = $cfg.Name
+        PlanId = Get-CollectionPlanId $plan
+        Scopes = $scopes
+        CollectedUTC = [DateTime]::UtcNow.ToString('o')
+        LocalUpdatedUTC = $updated
+    }
     foreach($key in @('DbUpdate','GitSync')){if($localMetadata.ContainsKey($key)){$metadata[$key]=$localMetadata[$key]}}
     New-Item -ItemType Directory -Force -Path $ReferenceDirectory|Out-Null
-    Write-Utf8 (Join-Path $ReferenceDirectory 'baseline.txt.partial') (@('V|2')+$records.ToArray())
-    Move-Item -LiteralPath (Join-Path $ReferenceDirectory 'baseline.txt.partial') -Destination (Join-Path $ReferenceDirectory 'baseline.txt') -Force
-    Write-Utf8 (Join-Path $ReferenceDirectory 'baseline.sha256') (Get-Sha (Join-Path $ReferenceDirectory 'baseline.txt'))
-    Write-Utf8 (Join-Path $ReferenceDirectory 'sources.json') (ConvertTo-Json -InputObject $sources -Depth 8)
-    Write-LocalMetadata (Join-Path $ReferenceDirectory 'baseline.json') $metadata
+    $snapshotPath=Join-Path $ReferenceDirectory 'LOCAL_snapshot.txt'
+    Write-Utf8 ($snapshotPath+'.partial') ((New-SnapshotHeader $metadata) + $records.ToArray())
+    Move-Item -LiteralPath ($snapshotPath+'.partial') -Destination $snapshotPath -Force
+    foreach($obsoleteName in @('baseline.json','baseline.sha256','sources.json')){
+        $obsoletePath=Join-Path $ReferenceDirectory $obsoleteName
+        if(Test-Path -LiteralPath $obsoletePath -PathType Leaf){
+            Remove-Item -LiteralPath $obsoletePath -Force -ErrorAction Stop
+        }
+    }
     return $metadata
 }

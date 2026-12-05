@@ -20,8 +20,8 @@ function Get-UpdateScriptTree([string]$Root,[string]$Commit) {
     }finally{$buffer.Dispose();$process.Dispose()}
 }
 function Resolve-LocalDbUpdateScripts([string]$Root,[string]$Commit,$Definition) {
-    if($Definition -isnot [Collections.IDictionary]){throw 'LocalDb_UpdateScripts must contain DDL/DML arrays.'}
-    foreach($key in $Definition.Keys){if($key -cnotin @('DDL','DML')){throw "Unknown LocalDb_UpdateScripts field: $key"}}
+    if($Definition -isnot [Collections.IDictionary]){throw 'LocalDb_SqlFiles must contain DDL/DML arrays.'}
+    foreach($key in $Definition.Keys){if($key -cnotin @('DDL','DML')){throw "Unknown LocalDb_SqlFiles field: $key"}}
     $byDirectory=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach($entry in @(Get-UpdateScriptTree $Root $Commit)){
         if(-not $byDirectory.ContainsKey($entry.Directory)){$byDirectory[$entry.Directory]=New-Object 'Collections.Generic.List[object]'}
@@ -55,6 +55,6 @@ function Resolve-LocalDbUpdateScripts([string]$Root,[string]$Commit,$Definition)
             }
         }
     }
-    if(-not $resolved.Count){throw 'Configure at least one LocalDb_UpdateScripts.DDL / DML SQL path or pattern.'}
+    if(-not $resolved.Count){throw 'Configure at least one LocalDb_SqlFiles.DDL / DML SQL path or pattern.'}
     return $resolved.ToArray()
 }

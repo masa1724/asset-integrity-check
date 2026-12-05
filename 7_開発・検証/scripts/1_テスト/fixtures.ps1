@@ -21,6 +21,13 @@ function Read-XlsxXml([string]$Path,[string]$Entry) {
     $zip=[IO.Compression.ZipFile]::OpenRead($Path)
     try { $reader=New-Object IO.StreamReader ($zip.GetEntry($Entry).Open()); try { $doc=New-Object Xml.XmlDocument; $doc.LoadXml($reader.ReadToEnd()); return ,$doc } finally { $reader.Dispose() } } finally { $zip.Dispose() }
 }
+function Get-TestComparisonReport([string]$OutputDirectory) {
+    foreach($run in Get-ChildItem -LiteralPath $OutputDirectory -Directory | Sort-Object CreationTimeUtc -Descending){
+        if($run.Name -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?$'){continue}
+        $path=Join-Path $run.FullName 'comparison.xlsx'
+        if(Test-Path -LiteralPath $path -PathType Leaf){return $path}
+    }
+}
 function Get-ReportRows([string]$Path) {
     $doc=Read-XlsxXml $Path 'xl/worksheets/sheet1.xml'
     foreach ($row in $doc.SelectNodes("//*[local-name()='row']")) {
@@ -30,6 +37,32 @@ function Get-ReportRows([string]$Path) {
             $values[$column]=$cell.InnerText
         }
         [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$values['C'];D=$values['D'];E=$values['E'];F=$values['F']}
+    }
+}
+
+function Get-ReportDifferenceLinks([string]$Path) {
+    $sheet=Read-XlsxXml $Path 'xl/worksheets/sheet4.xml'
+    $relationships=Read-XlsxXml $Path 'xl/worksheets/_rels/sheet4.xml.rels'
+    $cells=@{}
+    foreach($cell in $sheet.SelectNodes("//*[local-name()='c']")){$cells[$cell.GetAttribute('r')]=$cell.InnerText}
+    $targets=@{}
+    foreach($relationship in $relationships.DocumentElement.ChildNodes){$targets[$relationship.GetAttribute('Id')]=$relationship}
+    $directory=Split-Path $Path -Parent
+    foreach($link in $sheet.SelectNodes("//*[local-name()='hyperlink']")){
+        $cell=$link.GetAttribute('ref')
+        $relationship=$targets[$link.GetAttribute('id','http://schemas.openxmlformats.org/officeDocument/2006/relationships')]
+        if($cell -cnotmatch '^[HI][0-9]+$' -or $cells[$cell] -cne 'ファイルを開く' -or -not $relationship -or
+           $relationship.GetAttribute('TargetMode') -cne 'External' -or -not $relationship.GetAttribute('Type').EndsWith('/hyperlink')){
+            throw "Invalid difference hyperlink in $cell."
+        }
+        $file=[Uri]::UnescapeDataString($relationship.GetAttribute('Target'))
+        if($file -cnotmatch '^diff/[A-Za-z][A-Za-z0-9_-]*/[^/\\:]+$' -or
+           -not (Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)){
+            throw "Difference hyperlink in $cell does not resolve to a relative reference file: $file"
+        }
+        $row=$cell.Substring(1)
+        $environmentColumn=if($cell.StartsWith('H')){'C'}else{'D'}
+        [pscustomobject]@{Category=$cells['A'+$row];Name=$cells['B'+$row];Environment=$cells[$environmentColumn+$row];File=$file}
     }
 }
 
@@ -45,11 +78,11 @@ function Convert-ConfigLiteral($Value,[int]$Depth=0) {
 function ConvertTo-EnvironmentConfigText([Collections.IDictionary]$Config) {
     $data=ConvertFrom-EnvironmentConfig $Config;$map=Get-ConfigKeyMap
     $sections=@(
-        @{Prefix='Common_';Title='共通設定';Help=@('全機能で使用。環境IDはファイル名と一致。DB認証はここに一度だけ設定します。','SQL認証はCommon_User / Common_Passwordを両方指定。統合認証は両方空文字。')},
+        @{Prefix='Common_';Title='共通設定';Help=@('全機能で使用。環境IDはファイル名と一致。DB認証はここに一度だけ設定します。','SQL認証はCommon_DBUser / Common_DBPasswordを両方指定。統合認証は両方空文字。')},
         @{Prefix='Git_';Title='2_Git資材の取得';Help=@('Git_SourcesにURL・取得フォルダ・ブランチを指定。Commit未指定・空・HEADなら最新。')},
         @{Prefix='LocalDb_';Title='3_ローカルDB最新化';Help=@('SQL資材のGitルートと適用順。専用DBを削除・再作成しDDL→DMLの順に適用します。')},
         @{Prefix='Collect_';Title='4_環境情報の収集';Help=@('Collect_FileRoots / Collect_S3Rootsに起点があれば収集し、空なら点検対象外です。','Collect_FileRootsは比較IDごとのLinux絶対パス。Collect_S3Rootsはs3://bucket/prefix/（末尾/必須）。','Collect_SshHostは必須のSSH接続先。Collect_TeraTermPathはttermpro.exe。AWS認証は収集先のAWS CLI標準設定を使用します。')},
-        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('Excelの環境名はCommon_Name、列順はCompare_ReportOrderで指定します。','Compare_FileSets / Compare_S3Setsの比較IDで環境側の起点と対応付けます。')}
+        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('Excelの環境名はCommon_EnvironmentId、列順はCompare_ReportOrderで指定します。','Compare_FileSets / Compare_S3Setsの比較IDで環境側の起点と対応付けます。')}
     )
     $lines=@('@{')
     foreach($section in $sections){

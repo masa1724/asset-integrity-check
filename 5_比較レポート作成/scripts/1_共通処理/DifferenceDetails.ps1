@@ -106,28 +106,6 @@ function Assert-DifferenceDirectory([string]$Path) {
     }
 }
 
-function Remove-DifferenceRun([string]$Root,[string]$Path) {
-    $rootPath=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
-    $runPath=[IO.Path]::GetFullPath($Path).TrimEnd('\','/')
-    if(-not [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetDirectoryName($runPath),$rootPath) -or [IO.Path]::GetFileName($runPath) -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid difference cleanup path.'}
-    Assert-DifferenceDirectory $rootPath;Assert-DifferenceDirectory $runPath
-    $marker=Join-Path $runPath '.difference-run'
-    if(-not (Test-Path -LiteralPath $marker) -or [IO.File]::ReadAllText($marker) -cne 'asset-integrity-difference-v1'){return}
-    # Inspect the bounded two-level generated tree before recursive deletion.
-    foreach($item in Get-ChildItem -LiteralPath $runPath -Force) {
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing to clean linked difference output.'}
-        if($item.PSIsContainer){foreach($file in Get-ChildItem -LiteralPath $item.FullName -Force){if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unexpected nested difference output.'}}}
-    }
-    Remove-Item -LiteralPath $runPath -Recurse -Force
-}
-
-function Complete-DifferenceReport($Details) {
-    foreach($directory in Get-ChildItem -LiteralPath $Details.Root -Directory -Force) {
-        if($directory.Name -cnotmatch '^[0-9a-f]{32}$' -or [StringComparer]::OrdinalIgnoreCase.Equals($directory.FullName,$Details.Run)){continue}
-        try{Remove-DifferenceRun $Details.Root $directory.FullName}catch{Write-Warning ('Previous difference output could not be removed: '+$_.Exception.Message)}
-    }
-}
-
 function Get-DifferenceSourceHint($Source,[string]$Kind,[string]$Name) {
     $slash=$Name.IndexOf('/');$id=if($slash -ge 0){$Name.Substring(0,$slash)}else{''};$within=if($slash -ge 0){$Name.Substring($slash+1)}else{$Name}
     foreach($info in $Source.Metadata) {
@@ -155,11 +133,36 @@ function Read-DifferenceText([byte[]]$Bytes) {
     return [pscustomobject]@{Text=$text;Note=$note}
 }
 
+function Get-DifferenceFileName([string]$Key,[string]$Name,[string]$Extension,[int]$MaxLength) {
+    $kind=$Key.Substring(0,1)
+    $hash=Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($Key))
+    $suffix='-'+$hash+$Extension
+    $nameLength=$MaxLength-$suffix.Length-2
+    if($nameLength -le 0){return $kind+$suffix}
+
+    if($kind -in @('D','M')){
+        if($Name -cmatch '\A(?:table:|sequence:)?\[((?:[^\]]|\]\])*)\]\.\[((?:[^\]]|\]\])*)\]\z'){
+            $label=$Matches[1].Replace(']]',']')+'.'+$Matches[2].Replace(']]',']')
+        }else{
+            $label=$Name -creplace '\A(?:table:|sequence:)',''
+        }
+    }else{
+        $label=$Name.TrimEnd('/').Split('/')[-1]
+    }
+    $label=($label -replace '[<>:"/\\|?*\x00-\x1F]','_').Trim(' ','.')
+    if($label.Length -gt $nameLength){
+        if([char]::IsHighSurrogate($label[$nameLength-1])){$nameLength--}
+        $label=$label.Substring(0,$nameLength).TrimEnd(' ','.')
+    }
+    if(-not $label){return $kind+$suffix}
+    return $kind+'-'+$label+$suffix
+}
+
 function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
     $cacheKey=$Source.Name+'|'+$Key
     if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
-    if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Path='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true}}
-    $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null
+    if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Path='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true;Decompiled=$false}}
+    $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null;$decompiled=$false
     $hintKind=if($kind -eq 'A'){$records[0].ArchiveKind}else{$kind}
     $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind $records[0].Name
     if($kind -eq 'D') {
@@ -184,18 +187,27 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
     } elseif($kind -in @('F','S') -and $Name -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
         $text='アーカイブ本体のハッシュに差分があります。内部ファイルの比較結果を確認してください。'+"`n"+'収集元: '+$hint
         $canDiff=$false;$note='アーカイブ本体のバイト列差分。内部ファイルは !/ を含む行で比較します。'
+    } elseif($kind -ceq 'A' -and $records[0].ArchiveName.EndsWith('.jar',[StringComparison]::OrdinalIgnoreCase) -and $Name.EndsWith('.class',[StringComparison]::OrdinalIgnoreCase)) {
+        try{
+            $text=Get-JavaClassDecompilation $Details $Source $records[0]
+            $note='Eclipseプラグイン同梱のCFRで復元したJavaコード'
+            $decompiled=$true
+        }catch{
+            $note=$_.Exception.Message
+            $canDiff=$false
+            $text=$note+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
+        }
     } elseif($null -eq $records[0].Body) {
         $text='本文は収集していません（ハッシュのみ）。元のファイルを直接参照してください。'+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
         $canDiff=$false;$note='本文未収集（ハッシュのみ）。参照ファイルの案内に従って原本を確認してください。'
     } else {
-        $raw=$records[0].Body;$originalExtension=[regex]::Match($Name,'(?i)\.(sh|json|py|txt|conf|env)$').Value
-        # References are for viewing: a .py or .sh link must not launch the script.
-        $extension=if($originalExtension -ieq '.txt'){'.txt'}else{$originalExtension+'.txt'}
+        # Keep the .txt suffix for view-only copies, including exported scripts.
+        $raw=$records[0].Body
         if($raw.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えるため省略。参照ファイルを確認してください。'}
         else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できないため省略。参照ファイルを適切な文字コードで開いてください。'}}
     }
-    $directory=Join-Path $Details.Run $Source.Name;Assert-DifferenceDirectory $directory;[void][IO.Directory]::CreateDirectory($directory)
-    $file=$kind+'-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($Key)))+$extension
+    $directory=Join-Path $Details.Root $Source.Name;Assert-DifferenceDirectory $directory;[void][IO.Directory]::CreateDirectory($directory)
+    $file=Get-DifferenceFileName $Key $records[0].Name $extension $Details.MaxFileNameLength
     $path=Join-Path $directory $file
     if(Test-Path -LiteralPath $path){throw 'Unexpected existing difference content file.'}
     if($null -ne $raw){[IO.File]::WriteAllBytes($path,$raw)}else{[IO.File]::WriteAllText($path,$text,(New-Object Text.UTF8Encoding $false))}
@@ -203,20 +215,28 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
     $lines=[string[]]@()
     if($canDiff -and $text.Length){$lines=[string[]][regex]::Split($text,"`r`n|`n|`r")}
     if($lines.Length -and ($text.EndsWith("`n") -or $text.EndsWith("`r"))){$lines=[string[]]@($lines|Select-Object -First ($lines.Length-1))}
-    $relative='2_差分詳細/'+[IO.Path]::GetFileName($Details.Run)+'/'+$Source.Name+'/'+$file
-    $result=[pscustomobject]@{Path=$relative;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false}
+    $relative=[IO.Path]::GetFileName($Details.Root)+'/'+$Source.Name+'/'+$file
+    $result=[pscustomobject]@{Path=$relative;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false;Decompiled=$decompiled}
     $Details.Cache[$cacheKey]=$result
-    $Details.Index.Add([pscustomobject]@{Category=$Source.Assets[$Key].Category;Name=$Name;Environment=$Source.Name;File=$relative;Source=$hint;SHA256=$Source.Assets[$Key].Hash})
     return $result
 }
 
-function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200) {
+function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200,$EclipseFolder,[string]$ConfigDirectory) {
     if($MaxLines -lt 1 -or $MaxLines -gt 2000){throw 'Compare_DiffMaxLines must be an integer from 1 to 2000.'}
-    $root=Join-Path ([IO.Path]::GetFullPath($ReportDirectory)) '2_差分詳細'
-    Assert-DifferenceDirectory ([IO.Path]::GetFullPath($ReportDirectory));Assert-DifferenceDirectory $root
-    $run=Join-Path $root ([Guid]::NewGuid().ToString('N'));[void][IO.Directory]::CreateDirectory($run)
-    [IO.File]::WriteAllText((Join-Path $run '.difference-run'),'asset-integrity-difference-v1')
-    $details=[pscustomobject]@{Root=$root;Run=$run;Rows=(New-Object 'Collections.Generic.List[object]');Index=(New-Object 'Collections.Generic.List[object]');Cache=@{}}
+    $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
+    Assert-DifferenceDirectory $reportPath
+    $root=Join-Path $reportPath 'diff'
+    New-Item -ItemType Directory -Path $root -ErrorAction Stop|Out-Null
+    $longestEnvironment=0
+    foreach($source in $Sources){$longestEnvironment=[Math]::Max($longestEnvironment,$source.Name.Length)}
+    # Leave room for both path separators within the legacy Windows path limit.
+    $maxFileNameLength=259-$root.Length-$longestEnvironment-2
+    $details=[pscustomobject]@{
+        Root=$root;MaxFileNameLength=$maxFileNameLength;Rows=(New-Object 'Collections.Generic.List[object]')
+        Cache=@{}
+        EclipseFolder=$EclipseFolder;ConfigDirectory=$ConfigDirectory;Cfr=$null;CfrJar=$null;ClassInput=$null
+        ClassArchives=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
+    }
     try {
         foreach($asset in $Rows){
             $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
@@ -234,7 +254,11 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。参照ファイルを確認してください。'}}
                 if($details.Rows.Count -ge 2000){$reason='シートの詳細表示が2,000行に達したため省略。参照ファイルを確認してください。'}
                 if($reason -or -not @($edits.Edits|Where-Object{$_.Kind -ne ' '}).Count){
-                    if(-not $reason){$reason=if($left.Missing -or $right.Missing){'資材の有無の差分。存在する側の参照ファイルを確認してください。'}else{'改行コード・BOM等のバイト列の差分。参照ファイルを確認してください。'}}
+                    if(-not $reason){
+                        $reason=if($left.Missing -or $right.Missing){'資材の有無の差分。存在する側の参照ファイルを確認してください。'}
+                        elseif($left.Decompiled -and $right.Decompiled){'classのハッシュに差分があります。CFRの逆コンパイル結果は一致しています。'}
+                        else{'改行コード・BOM等のバイト列の差分。参照ファイルを確認してください。'}
+                    }
                     $row=$common.Clone();$row.Position=$reason;$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
                 }
                 $blocks=New-Object 'Collections.Generic.List[object]';$current=$null
@@ -256,9 +280,12 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 }
             }
         }
-        $index=if($details.Index.Count){[string[]]@($details.Index|ConvertTo-Csv -NoTypeInformation)}else{[string[]]@('"Category","Name","Environment","File","Source","SHA256"')}
-        [IO.File]::WriteAllLines((Join-Path $run 'index.csv'),$index,(New-Object Text.UTF8Encoding $true))
         return $details
-    }catch{$failure=$_;try{Remove-DifferenceRun $root $run}catch{Write-Warning $_.Exception.Message};throw $failure}
+    }finally{
+        foreach($archive in $details.ClassArchives.Values){$archive.Dispose()}
+        if($details.ClassInput){[IO.File]::Delete($details.ClassInput)}
+        if($details.CfrJar){[IO.File]::Delete($details.CfrJar)}
+    }
 }
 . (Join-Path $PSScriptRoot 'AssetPolicies.ps1')
+. (Join-Path $PSScriptRoot 'JavaClassDetails.ps1')

@@ -40,6 +40,7 @@ foreach($entry in @(@{Name='direct';Config=$base;Transport='scp'},@{Name='two-ho
     $info=@{FileRoots=@{};S3Roots=@{};Name=$cfg.Name}
     $payload=New-LinuxPayload $context @{ddl='SELECT 1;';data='SELECT 1;'} @('ddl','data') $info
     try{
+        if([IO.Path]::GetFileName($payload.Runtime) -cnotmatch '^linux-transfer-[a-f0-9]{32}$'){throw 'Linux transfer folder name is incorrect.'}
         $rendered=[IO.File]::ReadAllText($payload.Macro)
         if($rendered -match '__[A-Z_]+__' -or $payload.Transport -ne $entry.Transport){throw 'SSH macro rendering did not preserve the selected route.'}
         $environmentText=[IO.File]::ReadAllText((Join-Path $payload.Payload 'config/IT1.env'))
@@ -48,5 +49,6 @@ foreach($entry in @(@{Name='direct';Config=$base;Transport='scp'},@{Name='two-ho
         if($entry.Transport -eq 'terminal' -and ($rendered -match '(?m)^scpsend ' -or -not $rendered.Contains('MC_UPLOAD_END:'))){throw 'Two-hop route did not use final-terminal upload.'}
         if($entry.Transport -eq 'scp' -and $rendered.Contains('LOGIN2:')){throw 'The direct route executed a second login.'}
     }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory}
+    if(Test-Path -LiteralPath $payload.Runtime){throw 'The Linux transfer folder remained after cleanup.'}
 }
 Write-Host "PASS: SSH config validation, direct/second-hop login, quoted credentials, interactive fallback and payload credential separation. Fixtures: $output"

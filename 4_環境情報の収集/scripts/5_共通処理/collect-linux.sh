@@ -75,8 +75,20 @@ collect_sql data
 source scripts/linux/collect-files.sh
 source scripts/linux/collect-s3.sh
 
+plan_id=$(tr -d '\r\n' < plan.id)
+[[ $plan_id =~ ^[0-9A-F]{64}$ ]]
+collected_utc=$(date -u +%FT%TZ)
+IFS=, read -r -a scope_names <<< "$scopes"
 {
-    printf 'V|2\nP|%s\nE|%s\nC|%s\nU|%s\n' "$(tr -d '\r\n' < plan.id)" "$ENV_NAME" "$scopes" "$(date -u +%FT%TZ)"
+    # Environment, plan ID and scope names have been restricted to JSON-safe characters.
+    printf '%s\n' '---' '{'
+    printf '  "Environment": "%s",\n' "$environment"
+    printf '  "PlanId": "%s",\n' "$plan_id"
+    printf '  "Scopes": ["%s"' "${scope_names[0]}"
+    printf ', "%s"' "${scope_names[@]:1}"
+    printf '],\n'
+    printf '  "CollectedUTC": "%s"\n' "$collected_utc"
+    printf '%s\n' '}' '---' 'V|2'
     cat scripts/common/input.records
     cat "$work/records"
 } > "$work/snapshot.txt"

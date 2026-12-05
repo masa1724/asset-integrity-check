@@ -3,17 +3,17 @@
     # 最上位キーは機能別のプレフィックスで区別します。配列・連想配列の中のキーは共通です。
 
     # ===== 共通設定（Common_：全機能から使用） =====
-    Common_Name = 'LOCAL' # ファイル名と一致する環境ID。LOCALは比較元専用です。
+    Common_EnvironmentId = 'LOCAL' # ファイル名と一致する環境ID。LOCALは比較元専用です。
     Common_Platform = 'Windows'
     # ローカルSQL Serverのみ。例：localhost、.\SQLEXPRESS、(localdb)\MSSQLLocalDB
-    Common_Server = 'localhost'
+    Common_DBServer = 'localhost'
     # 最新化のたびに削除・再作成します。既存テーブル・データはすべて消えます。
     # 比較専用DB名を指定します。master等のシステムDBは指定できません。
-    Common_Database = 'AppDb_Reference'
+    Common_DBName = 'AppDb_Reference'
     # SQL認証は両方指定。Windows認証は両方空文字。都度入力はしません。
     # DBの削除・作成と適用SQLに必要な権限を持つアカウントを指定します。
-    Common_User = ''
-    Common_Password = ''
+    Common_DBUser = ''
+    Common_DBPassword = ''
 
     # ===== 2_Git資材の取得（Git_） =====
     # URLから取得する場合だけ設定。取得の実行.cmdでclone/pullします。
@@ -29,9 +29,9 @@
 
     # ===== 3_ローカルDB最新化（LocalDb_） =====
     # DBに適用するSQL資材のGitルート。configのあるフォルダからの相対パス、または絶対パス。
-    LocalDb_GitRoot = '../2_Git資材の取得/outputs/database'
+    LocalDb_SqlGitRoot = '../2_Git資材の取得/outputs/database'
     # 照合順序を固定する場合だけ指定。省略時は既存DBの設定、初回はSQL Server既定値。
-    # LocalDb_DatabaseCollation = 'Japanese_CI_AS'
+    # LocalDb_Collation = 'Japanese_CI_AS'
     # Gitルートからの相対パス。Gitの確定コミットにあるSQLをDDL→DMLの順に適用します。
     # ファイル名に *（0文字以上）・?（1文字）を指定できます。フォルダ名には指定できません。
     # 配列に記載した順で展開し、1つの指定に複数一致した場合はファイル名の文字コード順に適用します。
@@ -43,7 +43,7 @@
     # DDLは比較対象テーブルの抽出元としても使用します。CREATE TABLEのテーブルを対象にします。
     # Git取得・DB最新化・比較時に、1_設定/outputs/ddl-targets.jsonへ対象一覧を生成します。
     # 収集先へは、生成された一覧も含めて1_設定フォルダをコピーしてください。
-    LocalDb_UpdateScripts = @{
+    LocalDb_SqlFiles = @{
         DDL = @('database/ddl/*.sql')
         DML = @('database/dml/*.sql')
     }
@@ -92,6 +92,10 @@
     # Compare_CollectLocal = $false
     # 差分詳細の上限。省略時は200行。1～2000で指定します。
     # Compare_DiffMaxLines = 500
+    # JAR内の差分クラスを逆コンパイルするEclipse。eclipse.exe があるフォルダを指定します。
+    # Eclipseには Enhanced Class Decompiler の CFR が必要です。
+    # 省略時はPATHのeclipse.exe、次に %LOCALAPPDATA%/Programs/Eclipse とその直下を検索します。
+    # Compare_EclipseFolder = 'C:/tools/eclipse'
 
     # Git取得・DB最新化の結果はレポートに出力。必要な記録は各機能のoutputsに保存します。
     # DB未最新化ならDBの正本収集を省略。失敗・Git/config不一致の場合は比較を止めます。

@@ -37,11 +37,16 @@ function New-FileFixture([string]$Kind,[string]$Name,[byte[]]$Bytes,[switch]$Has
     return $records
 }
 function Text-Bytes([string]$Text){return ,[Text.Encoding]::UTF8.GetBytes($Text)}
+$sameLeafNames=@('app/one/shared.txt','app/two/shared.txt')
+$specialName='assets/集計:確定?.json'
+$longName='assets/'+('長'*200)+'.json'
 $leftRecords=@();$rightRecords=@()
 foreach($side in @('left','right')){
     $records=@(New-FileFixture F 'app/same.txt' (Text-Bytes 'UNCHANGED_FILE'))
     $records+=@(New-FileFixture F 'app/changed.conf' (Text-Bytes ("before`nMODE="+$(if($side -eq 'left'){'old'}else{'new'})+"`nafter`n")))
     $records+=@(New-FileFixture S 'assets/settings.json' (Text-Bytes ('{"enabled":'+$(if($side -eq 'left'){'true'}else{'false'})+'}')))
+    foreach($name in $sameLeafNames){$records+=@(New-FileFixture F $name (Text-Bytes ($name+' '+$side)))}
+    foreach($name in @($specialName,$longName)){$records+=@(New-FileFixture S $name (Text-Bytes ('{"side":"'+$side+'"}')))}
     $records+=@(New-FileFixture F 'app/formula.txt' (Text-Bytes $(if($side -eq 'left'){'=1+1'}else{'=2+2'})))
     foreach($extension in @('py','sh')){$records+=@(New-FileFixture F ('app/view.'+$extension) (Text-Bytes ('VIEW_ONLY_'+$side)))}
     $records+=@(New-FileFixture F 'app/newline.txt' (Text-Bytes $(if($side -eq 'left'){"same`n"}else{"same`r`n"})))
@@ -67,8 +72,11 @@ $rows=@(foreach($key in $keys){
     [pscustomobject]@{Key=$key;Scope=$asset.Scope;Category=$asset.Category;Name=$asset.Name;Reference='未収集';EnvironmentHashes=@{IT1=$(if($leftAssets.ContainsKey($key)){$leftAssets[$key].Hash}else{'（なし）'});IT2=$(if($rightAssets.ContainsKey($key)){$rightAssets[$key].Hash}else{'（なし）'})}}
 })
 $details=New-DifferenceReport $rows $sources $output 200
+$diffPath=Join-Path $output 'diff'
+if(Compare-Object @('IT1','IT2') @(Get-ChildItem -LiteralPath $diffPath -Force -Name) -CaseSensitive){
+    throw 'The diff folder must contain only the environment folders.'
+}
 if(@($details.Rows|Where-Object{$_.Name -eq 'app/same.txt'}).Count){throw 'An unchanged file was included.'}
-if(@($details.Index|Where-Object{$_.Name -eq 'app/same.txt'}).Count){throw 'Unchanged content was unnecessarily exported.'}
 foreach($expected in @('app/changed.conf','app/added.txt','app/removed.txt','app/empty-added.txt','table:[dbo].[Example]','sequence:[dbo].[ExampleSequence]','[dbo].[CodeMaster]','assets/settings.json','assets/empty/（0byteマーカー）')){
     if(-not @($details.Rows|Where-Object{$_.Name -ceq $expected}).Count){throw "A changed asset was omitted: $expected"}
 }
@@ -77,36 +85,44 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
     if(-not $row.Position.Contains($check.Text)){throw ('Incorrect fallback: '+$check.Name)}
 }
 if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
-$dml=@($details.Index|Where-Object{$_.Category -eq 'DB(DML)'})[0]
+$report=Join-Path $output 'comparison.xlsx'
+$profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
+Write-ExcelReport $report $rows @() -Environments $profiles -Inputs @() -Details $details.Rows.ToArray()
+$links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
+$linkedPaths=@($links.File | Sort-Object -Unique)
+$exportedPaths=@(Get-ChildItem -LiteralPath $diffPath -Recurse -File -Force | ForEach-Object {$_.FullName.Substring($output.Length+1).Replace('\','/')})
+if(Compare-Object $linkedPaths $exportedPaths -CaseSensitive){throw 'The exported files and the Excel link targets differ.'}
+$sameLeafFiles=@($links|Where-Object{$_.Name -cin $sameLeafNames -and $_.Environment -ceq 'IT1'}|Select-Object -ExpandProperty File -Unique)
+if($sameLeafFiles.Count -ne 2 -or @($sameLeafFiles|Where-Object{$_ -cnotmatch '^diff/IT1/F-shared\.txt-[0-9A-F]{64}\.txt$'}).Count){
+    throw 'Files sharing a leaf name were not exported with different hashes.'
+}
+$ddl=@($links|Where-Object{$_.Name -ceq 'table:[dbo].[Example]' -and $_.Environment -ceq 'IT1'})[0]
+if($ddl.File -cnotmatch '^diff/IT1/D-dbo\.Example-[0-9A-F]{64}\.json$'){throw 'The DDL file does not identify its table.'}
+$dml=@($links|Where-Object{$_.Category -eq 'DB(DML)'})[0]
+if($dml.File -cnotmatch '^diff/IT[12]/M-dbo\.CodeMaster-[0-9A-F]{64}\.json$'){throw 'The DML file does not identify its table.'}
 if(-not ([IO.File]::ReadAllText((Join-Path $output $dml.File))).Contains('12345678901234567890.123456789')){throw 'DML numeric precision was lost.'}
-$legacy=@($details.Index|Where-Object{$_.Name -eq 'app/legacy.conf' -and $_.Environment -eq 'IT1'})[0]
+$special=@($links|Where-Object{$_.Name -ceq $specialName -and $_.Environment -ceq 'IT1'})[0]
+if($special.File -cnotmatch '^diff/IT1/S-集計_確定_\.json-[0-9A-F]{64}\.txt$'){throw 'The S3 filename was not sanitized while preserving its readable name.'}
+$long=@($links|Where-Object{$_.Name -ceq $longName -and $_.Environment -ceq 'IT1'})[0]
+if((Join-Path $output $long.File).Length -gt 259 -or $long.File -cnotmatch '^diff/IT1/S-長+-[0-9A-F]{64}\.txt$'){
+    throw 'The long filename was not shortened to fit its path.'
+}
+$legacy=@($links|Where-Object{$_.Name -eq 'app/legacy.conf' -and $_.Environment -eq 'IT1'})[0]
 if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $output $legacy.File))) -cne [Convert]::ToBase64String([byte[]]@(130,160))){throw 'Undecodable original bytes were changed.'}
-foreach($file in @($details.Index|Where-Object{$_.Category -in @('FILE','S3') -and $_.Name -ne 'app/data.bin' -and -not $_.Name.EndsWith('（0byteマーカー）')})){
-    if((Get-Sha (Join-Path $output $file.File)) -cne $file.SHA256){throw 'An exported original text file was truncated or changed.'}
+$assetsByEnvironment=@{IT1=$leftAssets;IT2=$rightAssets}
+foreach($file in @($links|Where-Object{$_.Category -in @('FILE','S3') -and $_.Name -ne 'app/data.bin' -and -not $_.Name.EndsWith('（0byteマーカー）')})){
+    $kind=if($file.Category -ceq 'FILE'){'F'}else{'S'}
+    $key=$kind+'|'+(Get-HexKey $file.Name)
+    $original=$assetsByEnvironment[$file.Environment][$key]
+    if((Get-Sha (Join-Path $output $file.File)) -cne $original.Hash){throw 'An exported original text file was truncated or changed.'}
     if(-not $file.File.EndsWith('.txt',[StringComparison]::OrdinalIgnoreCase)){throw 'An original script reference could execute instead of opening as text.'}
 }
 Write-Host 'PASS: changed-only DDL/DML/FILE/S3, additions/deletions, markers, byte differences and bounded fallbacks'
 
-$report=Join-Path $output 'comparison.xlsx'
-$profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
-Write-ExcelReport $report $rows @() -Environments $profiles -Inputs @() -Details $details.Rows.ToArray()
 $sheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
 if(@($sheet.SelectNodes("//*[local-name()='f']")).Count){throw 'Literal content was interpreted as an Excel formula.'}
 if(-not $sheet.DocumentElement.InnerText.Contains('=1+1') -or -not $sheet.DocumentElement.InnerText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
-$rels=Read-XlsxXml $report 'xl/worksheets/_rels/sheet4.xml.rels'
-foreach($link in $rels.DocumentElement.ChildNodes){
-    if($link.GetAttribute('TargetMode') -cne 'External' -or -not (Test-Path -LiteralPath (Join-Path $output ([Uri]::UnescapeDataString($link.GetAttribute('Target')))))){throw 'A detail hyperlink does not resolve to its exported file.'}
-}
 $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
-Complete-DifferenceReport $details
-$oldRun=$details.Run;$staged=New-DifferenceReport $rows $sources $output 200
-if(-not (Test-Path -LiteralPath $oldRun)){throw 'Old detail files were removed before publication.'}
-Remove-DifferenceRun $staged.Root $staged.Run
-if(-not (Test-Path -LiteralPath $oldRun)){throw 'Failure cleanup removed old report inputs.'}
-$replacement=New-DifferenceReport $rows $sources $output 200
-Complete-DifferenceReport $replacement
-if(Test-Path -LiteralPath $oldRun){throw 'Previous generated detail files remained after successful replacement.'}
-Write-ExcelReport $report $rows @() -Environments $profiles -Inputs @() -Details $replacement.Rows.ToArray()
-Write-Host 'PASS: native links, literal text, precision, publication-aware cleanup and current output only'
+Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
 Write-Host "All difference checks passed. Report: $report"

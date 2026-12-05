@@ -10,11 +10,14 @@ if (['--verify','--verify-archives'].includes(process.argv[2])) {
   await fs.mkdir(output,{recursive:true});
   book.recalculate();
   const sh=book.worksheets.getItem('比較結果');
-  const headers=sh.getRange('A1:BK1').values[0];
+  const headers=sh.getRange('A1:DT1').values[0];
   const count=headers.reduce((last,value,i)=>value ? i+1 : last,0);
   const col=(n)=>{let s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;};
   const last=col(count);
-  const row=sh.getRange(`A2:${last}2`).values[0];
+  const dateKindIndex=headers.indexOf('日時の種類');
+  const hashCount=dateKindIndex < 0 ? count : dateKindIndex;
+  const lastHash=col(hashCount);
+  const row=sh.getRange(`A2:${lastHash}2`).values[0];
   const available=row.map((value,i)=>i>=2 && value && !['未収集','（点検対象外）','（比較元なし）'].includes(value) ? i : -1).filter(i=>i>=0);
   if(available.length<2) throw new Error('The verification row needs at least two collected sources.');
   const testCell=col(available.at(-1)+1)+'2';
@@ -34,7 +37,7 @@ if (['--verify','--verify-archives'].includes(process.argv[2])) {
   sh.getRange(testCell).values=original;
   book.recalculate();
   if(process.argv[2] === '--verify-archives') {
-    const values=sh.getRange(`A2:${last}150`).values;
+    const values=sh.getRange(`A2:${lastHash}150`).values;
     const index=values.findIndex(row=>row[1]==='app/service.jar!/conf/app.json');
     if(index<0) throw new Error('Archive verification row not found.');
     const r=index+2;
@@ -52,7 +55,7 @@ if (['--verify','--verify-archives'].includes(process.argv[2])) {
     sh.getRange(left).values=leftSaved;sh.getRange(right).values=rightSaved;book.recalculate();
     console.log('PASS: archive conditional formatting reacts to matches, differences, unavailable sources and missing-everywhere inputs');
   }
-  for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${count+1}`,'timestamps'],['インプット情報','A1:I12','inputs'],['差分詳細','A1:I12','differences']]) {
+  for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${hashCount+1}`,'timestamps'],['インプット情報','A1:I12','inputs'],['差分詳細','A1:I12','differences']]) {
     console.log((await book.inspect({kind:'region',sheetId:sheet,range,maxChars:1800})).ndjson);
     const image=await book.render({sheetName:sheet,range,scale:1,format:'png'});
     await fs.writeFile(path.join(output,name+'.png'),new Uint8Array(await image.arrayBuffer()));
@@ -123,6 +126,20 @@ stamps.getRange('A1:B2').format.rowHeight=20;
 stamps.getRange('A:A').format.columnWidth=28;
 stamps.getRange('B:B').format.columnWidth=32;
 stamps.getRange('B2').setNumberFormat('yyyy-mm-dd hh:mm:ss');
+report.getRange('G1:J2').values = [
+  ['日時の種類','CICDの日時','IT1の日時','IT2の日時'],
+  ['最終更新日時（JST）','（点検対象外）',new Date('2026-12-02T12:04:05Z'),new Date('2026-12-03T12:04:05Z')],
+];
+report.getRange('G1:J2').format.font = { name:'Helvetica Neue',size:10,color:'#222222' };
+report.getRange('G1:J2').format.verticalAlignment='center';
+report.getRange('G1:J2').format.wrapText=true;
+report.getRange('G1:J1').format.fill='#F2F2F2';
+report.getRange('G1:J1').format.font.bold=true;
+report.getRange('G1:J1').format.horizontalAlignment='center';
+report.getRange('H2:J2').format.horizontalAlignment='right';
+report.getRange('H2:J2').setNumberFormat('yyyy-mm-dd hh:mm:ss');
+report.getRange('G:G').format.columnWidth=32;
+report.getRange('H:J').format.columnWidth=24;
 wb.recalculate();
 await fs.mkdir(path.join(root,'5_比較レポート作成/scripts/2_Excelひな形'),{recursive:true});
 console.log((await wb.inspect({kind:'region',sheetId:'比較結果',range:'A1:F2',maxChars:1800})).ndjson);

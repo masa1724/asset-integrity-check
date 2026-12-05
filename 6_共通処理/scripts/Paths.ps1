@@ -1,7 +1,7 @@
 ﻿function Get-ToolRoot { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')) }
 function Get-ToolLocations([string]$Root=(Get-ToolRoot)) {
     $report=Join-Path $Root '5_比較レポート作成/outputs'
-    return @{Root=$Root;Config=(Join-Path $Root '1_設定');Git=(Join-Path $Root '2_Git資材の取得/outputs');LocalDb=(Join-Path $Root '3_ローカルDB最新化/outputs');Collection=(Join-Path $Root '4_環境情報の収集');Returned=(Join-Path $Root '4_環境情報の収集/outputs');Report=$report;Reference=(Join-Path $report '1_ローカル資材の収集結果')}
+    return @{Root=$Root;Config=(Join-Path $Root '1_設定');Git=(Join-Path $Root '2_Git資材の取得/outputs');LocalDb=(Join-Path $Root '3_ローカルDB最新化/outputs');Collection=(Join-Path $Root '4_環境情報の収集');Returned=(Join-Path $Root '4_環境情報の収集/outputs');Report=$report}
 }
 function Get-LocalMetadataPath([string]$ConfigDirectory,[ValidateSet('DbUpdate','GitSync')][string]$Name='DbUpdate') {
     $relative=if($Name -eq 'GitSync'){'../2_Git資材の取得/outputs/git-sync.json'}else{'../3_ローカルDB最新化/outputs/db-update.json'}
@@ -34,7 +34,7 @@ function Get-TargetConfigs([string]$Directory) {
         if($file.Name.EndsWith('.example.psd1',[StringComparison]::OrdinalIgnoreCase)){continue}
         $item=Import-EnvironmentConfigData $file.FullName
         if($item.Role -ne 'Target'){continue}
-        if($item.Name -cne $file.BaseName -or $item.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*$' -or $item.Name -ieq 'LOCAL'){throw 'Config Common_Name must match its filename and be a unique environment ID.'}
+        if($item.Name -cne $file.BaseName -or $item.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*$' -or $item.Name -ieq 'LOCAL'){throw 'Config Common_EnvironmentId must match its filename and be a unique environment ID.'}
         [void](Get-TargetScopes $item)
         $order=if($item.ContainsKey('ReportOrder')){$item.ReportOrder}else{0}
         if($order -isnot [int]){throw 'Invalid ReportOrder.'}

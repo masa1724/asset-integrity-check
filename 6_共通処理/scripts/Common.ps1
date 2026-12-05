@@ -41,6 +41,10 @@ function Get-BodyRecords([string]$Kind, [string]$Key, [string]$Hash, [byte[]]$By
         $sequence++
     }
 }
+function New-SnapshotHeader($Metadata) {
+    $json = ConvertTo-Json -InputObject $Metadata -Depth 12
+    return @('---') + @($json -split '\r?\n') + @('---','V|2')
+}
 function Write-SnapshotZip([string]$Path, [string[]]$Lines) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -67,28 +71,38 @@ function Invoke-SqlCommand([string[]]$SqlArgs, [string]$UserName, [string]$Passw
 }
 function Get-ConfigKeyMap {
     return [ordered]@{
-        Name='Common_Name';Role='Common_Role';Platform='Common_Platform'
-        Server='Common_Server';Database='Common_Database';User='Common_User';Password='Common_Password'
+        Name='Common_EnvironmentId';Role='Common_Role';Platform='Common_Platform'
+        Server='Common_DBServer';Database='Common_DBName';User='Common_DBUser';Password='Common_DBPassword'
         GitSources='Git_Sources'
-        GitRoot='LocalDb_GitRoot';DatabaseCollation='LocalDb_DatabaseCollation';UpdateScripts='LocalDb_UpdateScripts'
+        GitRoot='LocalDb_SqlGitRoot';DatabaseCollation='LocalDb_Collation';UpdateScripts='LocalDb_SqlFiles'
         Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
         TeraTermPath='Collect_TeraTermPath';SshHost='Collect_SshHost'
         SshPort='Collect_SshPort';SshUser='Collect_SshUser';SshPassword='Collect_SshPassword';SshPrompt='Collect_SshPrompt'
         SecondSshHost='Collect_SecondSshHost';SecondSshPort='Collect_SecondSshPort';SecondSshUser='Collect_SecondSshUser';SecondSshPassword='Collect_SecondSshPassword';SecondSshPrompt='Collect_SecondSshPrompt'
         CollectLocal='Compare_CollectLocal';FileSets='Compare_FileSets';S3Sets='Compare_S3Sets';DiffMaxLines='Compare_DiffMaxLines'
-        ArchiveFiles='Compare_ArchiveFiles'
+        ArchiveFiles='Compare_ArchiveFiles';EclipseFolder='Compare_EclipseFolder'
         ReportOrder='Compare_ReportOrder'
     }
 }
 function ConvertFrom-EnvironmentConfig([Collections.IDictionary]$Data) {
     $map=Get-ConfigKeyMap;$public=@{};$normalized=@{}
-    # Accept the former key only when importing an existing config.
-    $legacyAliases=@{CollectFS='CollectFILE'}
+    # Keep existing config files readable after renaming public keys.
+    $legacyAliases=@{
+        CollectFS='CollectFILE'
+        Common_Name='Name'
+        Common_Server='Server'
+        Common_Database='Database'
+        Common_User='User'
+        Common_Password='Password'
+        LocalDb_GitRoot='GitRoot'
+        LocalDb_UpdateScripts='UpdateScripts'
+        LocalDb_DatabaseCollation='DatabaseCollation'
+    }
     foreach($key in $map.Keys){$public[$map[$key]]=$key}
     foreach($key in $Data.Keys){
         $internal=if($public.ContainsKey($key)){$public[$key]}elseif($map.Contains($key)){$key}elseif($legacyAliases.ContainsKey($key)){$legacyAliases[$key]}else{throw "Unknown config key: $key"}
-        if($normalized.ContainsKey($internal)){throw "Conflicting config keys for $($map[$internal]). Use only the prefixed key."}
+        if($normalized.ContainsKey($internal)){throw "Conflicting config keys for $($map[$internal]). Keep only $($map[$internal])."}
         $normalized[$internal]=$Data[$key]
     }
     return $normalized
@@ -101,12 +115,12 @@ function Read-EnvironmentConfig([string]$Directory, [string]$Environment) {
     $path = Join-Path $Directory ($Environment + '.psd1')
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Config not found: $path. Copy and edit the corresponding .example.psd1." }
     $cfg = Import-EnvironmentConfigData $path
-    if ($cfg.Name -cne $Environment) { throw 'Environment does not match config Common_Name.' }
+    if ($cfg.Name -cne $Environment) { throw 'Environment does not match config Common_EnvironmentId.' }
     foreach ($key in @('Server','Database','User','Password')) {
         if (-not $cfg.ContainsKey($key)) { throw "Required config entry is missing: $((Get-ConfigKeyMap)[$key])" }
     }
-    if (-not $cfg.Server -or -not $cfg.Database) { throw 'Common_Server and Common_Database are required.' }
-    if ($cfg.User -and -not $cfg.Password) { throw 'Common_Password is required when Common_User is set.' }
+    if (-not $cfg.Server -or -not $cfg.Database) { throw 'Common_DBServer and Common_DBName are required.' }
+    if ($cfg.User -and -not $cfg.Password) { throw 'Common_DBPassword is required when Common_DBUser is set.' }
     return $cfg
 }
 function Resolve-ConfigPath([string]$Directory, [string]$Path) {

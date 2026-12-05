@@ -1,4 +1,4 @@
-﻿param([string]$Bash='C:/Program Files/Git/bin/bash.exe')
+﻿param([string]$Bash='C:/Program Files/Git/bin/bash.exe',[string]$EclipseFolder)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1')
@@ -6,6 +6,7 @@ $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root '5_比較レポート作成/scripts/Collect-LocalInputs.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/ArchiveAssets.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/JavaClassDetails.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -38,9 +39,36 @@ $legacyPlan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds
 if((Get-CollectionPlanId (Get-InspectionPlan $noArchives)) -cne (Get-CollectionPlanId $legacyPlan)){throw 'Archive-free configurations changed the existing collection plan identity.'}
 $toggled=$local.Clone();$toggled.ArchiveFiles=@(foreach($spec in $local.ArchiveFiles){$copy=$spec.Clone();$copy.UseReference=-not $copy.UseReference;$copy})
 if((Get-CollectionPlanId (Get-InspectionPlan $toggled)) -cne (Get-CollectionPlanId (Get-InspectionPlan $local))){throw 'Comparison-only UseReference settings require unnecessary target recollection.'}
+$javac=Get-Command 'javac.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$testCfr=$false
+try{
+    $testEclipse=Get-ComparisonEclipseFolder $EclipseFolder $configs
+    $bundle=Get-EclipseCfrBundle $testEclipse
+    if(-not (Test-Path -LiteralPath $bundle -PathType Leaf)){throw 'The CFR plugin bundle is missing.'}
+    [void](Get-EclipseJavaCommand $testEclipse)
+    $local.EclipseFolder=$testEclipse
+    $testCfr=[bool]$javac
+}catch{
+    if($EclipseFolder){throw}
+    Write-Host 'SKIP: CFR output assertions require Eclipse with its CFR plugin and javac.'
+}
 Save-TestConfig $local
 foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -ne 'CICD'){$cfg.SshHost='archive-linux'};Save-TestConfig $cfg}
-$entries=@(@{Name='conf/app.json';Value="{`"mode`":`"old`"}`n"},@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,1)},@{Name='empty.txt';Value=''})
+$classes=@{1=[byte[]]@(202,254,186,190,0,1);2=[byte[]]@(202,254,186,190,0,2)}
+if($javac){
+    foreach($version in 1,2,3){
+        $destination=Join-Path $output ('class-'+$version)
+        [void][IO.Directory]::CreateDirectory($destination)
+        $sourceFile=Join-Path $destination 'Main.java'
+        $value=if($version -eq 3){1}else{$version}
+        $debug=if($version -eq 3){'-g'}else{'-g:none'}
+        Write-Utf8 $sourceFile "package pkg; public final class Main { private static int 読み取り() { return $value; } }"
+        & $javac.Source -encoding UTF-8 $debug -d $destination $sourceFile
+        if($LASTEXITCODE){throw 'The Java test fixture could not be compiled.'}
+        $classes[$version]=[IO.File]::ReadAllBytes((Join-Path $destination 'pkg/Main.class'))
+    }
+}
+$entries=@(@{Name='conf/app.json';Value="{`"mode`":`"old`"}`n"},@{Name='pkg/Main.class';Value=$classes[1]},@{Name='empty.txt';Value=''})
 Write-TestArchive (Join-Path $localFiles 'release.zip') $entries
 Write-TestArchive (Join-Path $localS3 'remote.zip') $entries
 $targets=@{}
@@ -67,7 +95,8 @@ function Save-TestResult([string]$Name,[switch]$OmitBodies){
     $cfg=Read-EnvironmentConfig $configs $Name
     $records.AddRange([string[]]@(New-InfoRecords 'environment' (Get-InputMetadata $cfg $plan @('ddl','data','files','s3'))))
     $path=Join-Path $output ($Name+'.zip');if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}
-    Write-SnapshotZip $path (@('V|2',('P|'+$planId),('E|'+$Name),'C|ddl,data,files,s3',('U|'+[DateTime]::UtcNow.ToString('o')))+$records.ToArray())
+    $header = New-SnapshotHeader ([ordered]@{Environment=$Name;PlanId=$planId;Scopes=@('ddl','data','files','s3');CollectedUTC=[DateTime]::UtcNow.ToString('o')})
+    Write-SnapshotZip $path ($header + $records.ToArray())
     return $path
 }
 $it1=Save-TestResult IT1;$it2=Save-TestResult IT2
@@ -78,16 +107,19 @@ function Test-ArchiveComparison([string]$Case,[int]$Code,[string[]]$Files=@($it1
     if(-not $NoLocal){$arguments.ReferenceDirectory=$reference}
     & $compare @arguments *> (Join-Path $report 'test.log')
     if($LASTEXITCODE -ne $Code){throw "Archive case $Case returned $LASTEXITCODE, expected $Code. See $report/test.log"}
-    return (Join-Path $report 'comparison.xlsx')
+    return (Get-TestComparisonReport $report)
 }
 $report=Test-ArchiveComparison 'matching' 0
 $rows=@(Get-ReportRows $report)
 $jar=@($rows|Where-Object{$_.B -eq 'app/service.jar!/conf/app.json'})
 if($jar.Count -ne 1 -or $jar[0].C -cne '（比較元なし）' -or $jar[0].E -cne $jar[0].F){throw 'A JAR without Git reference was not compared between target environments.'}
 if(-not @($rows|Where-Object{$_.B -eq 'assets/remote.zip!/pkg/Main.class' -and $_.C -ceq $_.E -and $_.E -ceq $_.F}).Count){throw 'S3 archive entries did not match the Git reference.'}
+if(@(Get-ChildItem -LiteralPath (Join-Path (Split-Path $report -Parent) 'diff') -Force).Count -or @(Get-ReportDifferenceLinks $report).Count){
+    throw 'A matching archive comparison generated difference files or links.'
+}
 Write-Host 'PASS: Git ZIP contents and reference-free JAR contents use their own comparison bases'
 
-$changed=@(@{Name='conf/app.json';Value="{`"mode`":`"new`"}`n"},@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,2)},@{Name='new.txt';Value='added'})
+$changed=@(@{Name='conf/app.json';Value="{`"mode`":`"new`"}`n"},@{Name='pkg/Main.class';Value=$classes[2]},@{Name='new.txt';Value='added'})
 Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $changed
 $it2=Save-TestResult IT2
 $report=Test-ArchiveComparison 'changed' 1
@@ -95,8 +127,69 @@ $rows=@(Get-ReportRows $report)
 foreach($name in @('app/service.jar!/conf/app.json','app/service.jar!/pkg/Main.class')){if(-not @($rows|Where-Object{$_.B -ceq $name -and $_.E -cne $_.F}).Count){throw 'Archive entry change was missed.'}}
 if(-not @($rows|Where-Object{$_.B -eq 'app/service.jar!/empty.txt' -and $_.F -eq '（なし）'}).Count -or -not @($rows|Where-Object{$_.B -eq 'app/service.jar!/new.txt' -and $_.E -eq '（なし）'}).Count){throw 'Archive entry addition/deletion was missed.'}
 $details=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
-if(-not $details.DocumentElement.InnerText.Contains('IT1環境') -or -not $details.DocumentElement.InnerText.Contains('IT2環境') -or -not $details.DocumentElement.InnerText.Contains('mode')){throw 'Archive text differences were not included in the existing detail sheet.'}
-Write-Host 'PASS: archive text, binary, added and removed entries appear in the existing four-sheet report'
+$textDifference=$details.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'B') and .='app/service.jar!/conf/app.json']][*[local-name()='c' and starts-with(@r,'C') and .='IT1']][*[local-name()='c' and starts-with(@r,'D') and .='IT2']]")
+if(-not $textDifference -or -not $textDifference.InnerText.Contains('mode')){throw 'Archive text differences were not included in the existing detail sheet.'}
+$className='app/service.jar!/pkg/Main.class'
+$classRow=@($rows|Where-Object B -ceq $className)[0]
+if($classRow.E -cne (Get-BytesSha $classes[1]) -or $classRow.F -cne (Get-BytesSha $classes[2])){
+    throw 'The class result did not keep the original bytecode hashes.'
+}
+$run=Split-Path $report -Parent
+$classFiles=@(Get-ReportDifferenceLinks $report | Where-Object Name -ceq $className)
+if($classFiles.Count -ne 2 -or (@($classFiles.Environment | Sort-Object -Unique) -join ',') -cne 'IT1,IT2'){
+    throw 'A changed JAR class needs an Excel reference link for each environment.'
+}
+if(@(Get-ChildItem -LiteralPath $run -Recurse -Force | Where-Object Name -in @('.cfr.jar','.cfr.class')).Count){
+    throw 'The report kept a temporary CFR file.'
+}
+if($testCfr){
+    foreach($file in $classFiles){
+        $returnLine=if($file.Environment -ceq 'IT1'){'return 1;'}else{'return 2;'}
+        $listing=[IO.File]::ReadAllText((Join-Path $run $file.File))
+        if(-not $listing.Contains('Decompiled with CFR') -or -not $listing.Contains('読み取り()') -or -not $listing.Contains($returnLine)){
+            throw 'An Excel link did not open the expected CFR output.'
+        }
+    }
+    if(-not $details.DocumentElement.InnerText.Contains('return 1;') -or -not $details.DocumentElement.InnerText.Contains('return 2;')){
+        throw 'The changed Java code was not shown in the Excel difference sheet.'
+    }
+}
+$originalEclipseFolder=$local['EclipseFolder']
+try{
+    $local.EclipseFolder=Join-Path $output 'missing-eclipse'
+    Save-TestConfig $local
+    $withoutCfr=Test-ArchiveComparison 'without-cfr' 1
+}finally{
+    if($originalEclipseFolder){$local.EclipseFolder=$originalEclipseFolder}else{$local.Remove('EclipseFolder')}
+    Save-TestConfig $local
+}
+$noCfrDetail=Read-XlsxXml $withoutCfr 'xl/worksheets/sheet4.xml'
+if(-not $noCfrDetail.DocumentElement.InnerText.Contains('Compare_EclipseFolder に eclipse.exe があるフォルダを指定してください')){
+    throw 'The comparison did not explain the unavailable Eclipse location.'
+}
+if($testCfr){
+    $sameCodeEntries=@($changed|Where-Object Name -cne 'pkg/Main.class')+@{Name='pkg/Main.class';Value=$classes[3]}
+    Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $sameCodeEntries
+    $it2=Save-TestResult IT2
+    $sameCodeReport=Test-ArchiveComparison 'class-metadata-change' 1
+    $sameCodeRow=@(Get-ReportRows $sameCodeReport | Where-Object B -ceq $className)[0]
+    $sameCodeDetails=Read-XlsxXml $sameCodeReport 'xl/worksheets/sheet4.xml'
+    if($sameCodeRow.E -ceq $sameCodeRow.F -or -not $sameCodeDetails.DocumentElement.InnerText.Contains('CFRの逆コンパイル結果は一致しています。')){
+        throw 'An identical CFR listing must still report differing class hashes.'
+    }
+    $invalidClassEntries=@($changed|Where-Object Name -cne 'pkg/Main.class')+@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,2)}
+    Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $invalidClassEntries
+    $it2=Save-TestResult IT2
+    $failedDecompilation=Test-ArchiveComparison 'invalid-class' 1
+    $failedRun=Split-Path $failedDecompilation -Parent
+    $failedClass=@(Get-ReportDifferenceLinks $failedDecompilation | Where-Object{$_.Name -ceq $className -and $_.Environment -ceq 'IT2'})
+    if($failedClass.Count -ne 1 -or -not [IO.File]::ReadAllText((Join-Path $failedRun $failedClass[0].File)).Contains('CFR がクラスを逆コンパイルできませんでした') -or
+       @(Get-ChildItem -LiteralPath $failedRun -Recurse -Force | Where-Object Name -in @('.cfr.jar','.cfr.class')).Count){
+        throw 'A failed CFR call did not produce an explanation or left temporary files.'
+    }
+    Write-Host 'PASS: changed JAR class decompilation, Excel links and unchanged hash decisions'
+}
+Write-Host 'PASS: archive text, binary, added and removed entries appear in the comparison report'
 
 Remove-Item -LiteralPath (Join-Path $targets.IT2.Files 'service.jar');$it2=Save-TestResult IT2
 $report=Test-ArchiveComparison 'missing-jar' 1
@@ -155,7 +248,8 @@ if(Test-Path -LiteralPath $Bash){
         $archive=Join-Path $output 'IT1-linux.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
         & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
         if($LASTEXITCODE){throw 'Linux archive decoding failed.'}
-        $lines=Read-ArchiveSnapshot $archive;$snapshot=Read-SnapshotRecords @($lines|Select-Object -Skip 5)
+        $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
+        $snapshot=Read-SnapshotRecords $document.RecordLines
         $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs)
         if(@($expanded.Values|Where-Object{$_.Name -like '*!*'}).Count -ne 9){throw 'Linux FILE/S3 archive bodies were not captured.'}
         [void](Test-ArchiveComparison 'linux-collection' 0 -Files @($archive,$it2))
