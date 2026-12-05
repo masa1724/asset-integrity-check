@@ -18,7 +18,8 @@
             foreach($set in @($Config[$group.Key] | Where-Object {$_})){
                 $prefix=$set.Id+'/'
                 foreach($path in $set['Exclude']){
-                    $key=$kind+'|'+(Get-HexKey ($prefix+$path))
+                    $excludeKind=if($kind -ceq 'F' -and $path.EndsWith('/')){'R'}else{$kind}
+                    $key=$excludeKind+'|'+(Get-HexKey ($prefix+$path))
                     [void]$excluded.Add($key);$signatureInputs['exclude|'+$key]=$true
                 }
                 if(-not $set.Contains('PathMapping')){continue}
@@ -49,14 +50,15 @@
                         }
                         $targets[$targetKey].Mappings.Add($environment,$mapping)
                         if($kind -ceq 'F'){
-                            $parts=$to.Split('/');$directory=$prefix
-                            for($i=0;$i -lt $parts.Length-1;$i++){
-                                $directory+=$parts[$i]+'/'
+                            foreach($directory in (Get-AssetParentDirectories $targetName)){
                                 $directoryKey='R|'+(Get-HexKey $directory)
                                 if(-not $fileDirectories.ContainsKey($directoryKey)){
-                                    $fileDirectories.Add($directoryKey,(New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)))
+                                    $fileDirectories.Add($directoryKey,[pscustomobject]@{
+                                        Name=$directory;SourceName=$directory;Category='FILE';Scope='files'
+                                        Environments=(New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal))
+                                    })
                                 }
-                                [void]$fileDirectories[$directoryKey].Add($environment)
+                                [void]$fileDirectories[$directoryKey].Environments.Add($environment)
                             }
                         }
                     }
@@ -69,6 +71,62 @@
         Excluded=$excluded;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
         BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values)
         Signature=$(if($signatureInputs.Count){Get-CollectionPlanId $signatureInputs}else{''})
+    }
+}
+
+function Get-AssetParentDirectories([string]$Name) {
+    $parts=$Name.Split('/')
+    $directory=$parts[0]+'/'
+    for($i=1;$i -lt $parts.Length-1;$i++){
+        $directory+=$parts[$i]+'/'
+        $directory
+    }
+}
+
+function Test-FileDirectoryReference($ReferencePolicies,[string]$Name) {
+    $scopeKey='files|'+$Name.Substring(0,$Name.IndexOf('/'))
+    return $ReferencePolicies.ContainsKey($scopeKey) -and $ReferencePolicies[$scopeKey]
+}
+
+function Get-PlannedFileDirectories($Reference,$ReleasePlan) {
+    $directories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    foreach($key in $ReleasePlan.FileDirectories.Keys){$directories.Add($key,$ReleasePlan.FileDirectories[$key])}
+    foreach($key in $Reference.Keys){
+        if(-not $key.StartsWith('F|',[StringComparison]::Ordinal)){continue}
+        foreach($directory in (Get-AssetParentDirectories $Reference[$key].Name)){
+            $directoryKey='R|'+(Get-HexKey $directory)
+            $directories[$directoryKey]=[pscustomobject]@{
+                Name=$directory;SourceName=$directory;Category='FILE';Scope='files';Environments=$null
+            }
+        }
+    }
+    return ,$directories
+}
+
+function Get-DirectoryComparisonItems($Keys,$Assets,$DirectoryPlan,$ReleasePlan,$ReferencePolicies) {
+    foreach($key in $Keys){
+        if($ReleasePlan.Excluded.Contains($key)){continue}
+        $planned=$null;[void]$DirectoryPlan.TryGetValue($key,[ref]$planned)
+        $asset=$planned
+        if(-not $asset){
+            foreach($map in $Assets.Values){if($map.ContainsKey($key)){$asset=$map[$key];break}}
+        }
+        $useReference=Test-FileDirectoryReference $ReferencePolicies $asset.Name
+        $reference=if(-not $useReference){'（点検対象外）'}elseif($planned){'（あり）'}else{'（なし）'}
+        $environments=$null
+        if($planned){$environments=$planned.Environments}
+        [pscustomobject]@{
+            Key=$key;TargetKey=$key;ReferenceKey='';Environment='';Asset=$asset;Mapping=$null
+            DirectoryReference=$reference;DirectoryEnvironments=$environments
+        }
+        if(-not $useReference -or -not $environments){continue}
+        foreach($name in $Assets.Keys){
+            if($environments.Contains($name) -or -not $Assets[$name].ContainsKey($key)){continue}
+            [pscustomobject]@{
+                Key=('V|'+$name+'|'+$key);TargetKey=$key;ReferenceKey='';Environment=$name;Asset=$asset;Mapping=$null
+                DirectoryReference='（なし）';DirectoryEnvironments=$null
+            }
+        }
     }
 }
 

@@ -12,12 +12,16 @@ function Assert-AssetRelativeFilePath($Path,[string]$Setting) {
     }
 }
 
-function Assert-AssetReleaseSettings($Set,[string]$Setting) {
+function Assert-AssetReleaseSettings($Set,[string]$Setting,[bool]$AllowDirectoryExclusions) {
     if($Set.Contains('Exclude')){
-        if($Set.Exclude -isnot [array]){throw "$Setting.Exclude must be an array of relative file paths."}
+        if($Set.Exclude -isnot [array]){throw "$Setting.Exclude must be an array of relative paths."}
         $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach($path in $Set.Exclude){
-            Assert-AssetRelativeFilePath $path "$Setting.Exclude"
+            $relative=$path
+            if($AllowDirectoryExclusions -and $path -is [string] -and $path.EndsWith('/')){
+                $relative=$path.Substring(0,$path.Length-1)
+            }
+            Assert-AssetRelativeFilePath $relative "$Setting.Exclude"
             if(-not $seen.Add($path)){throw "Duplicate $Setting.Exclude path: $path"}
         }
     }

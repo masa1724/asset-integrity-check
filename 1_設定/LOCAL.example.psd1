@@ -71,12 +71,13 @@
     Compare_FileSets = @{ app='../2_Git資材の取得/outputs/shell/scripts' }
     # 環境ごとに配布するファイルや配置先を指定する場合は、上の Compare_FileSets を次の例に置き換えます。
     # Exclude は配布しない Git 側のファイルを指定します。
+    # FILE の Exclude で 'logs/' と書くと、そのフォルダ自体の行を除外します。配下の資材は比較します。
     # PathMapping の元ファイルは共通の配布予定から自動で外れ、指定した環境の配置先と照合します。
     # 左辺は Path、右辺は各環境の Collect_FileRoots.app からの相対パス。/ 区切りで、左右に同じパスも指定できます。
     # Compare_FileSets = @{
     #     app = @{
     #         Path='../2_Git資材の取得/outputs/app/config'
-    #         Exclude=@('draft.txt')
+    #         Exclude=@('draft.txt', 'logs/')
     #         PathMapping=@{
     #             IT1=@{ 'settings-it1.conf'='settings.conf' }
     #             IT2=@{ 'settings-it2.conf'='settings.conf'; 'ops.conf'='ops.conf' }
@@ -91,7 +92,7 @@
     # 対象環境のS3は、それぞれのCollect_S3Rootsで再帰検索の有無を設定します。
     # この場合、Markersには''や'logs/'までを指定し、'logs/sub/'のような下位は指定しません。
     # マーカー指定例：@{ assets=@{ Path='C:/source/static'; Markers=@('', 'logs/') } }
-    # Exclude・PathMapping の書式は FILE と同じ。PathMapping の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
+    # S3 の Exclude にはファイルの相対パスを指定します。PathMapping の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
     Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
 
     # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。

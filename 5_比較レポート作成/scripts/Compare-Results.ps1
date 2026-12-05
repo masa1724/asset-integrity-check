@@ -26,9 +26,27 @@ try {
     try{$reportLock=[IO.FileStream]::new($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)}
     catch [IO.IOException]{if(($_.Exception.HResult -band 65535) -in @(32,33)){throw 'A comparison is already running for this output directory.'};throw}
     $profiles=@(Get-TargetConfigs $ConfigDirectory);$known=@($profiles|ForEach-Object{$_.Name})
-    if(-not $profiles.Count){throw 'No target environment configs found.'}
     if(-not $Environment){$Environment=$known}
     foreach($name in $Environment){if($name -cnotin $known){throw "Unknown report environment: $name"}}
+    $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
+    if(Test-Path -LiteralPath $localConfigPath){
+        $localConfig=Import-EnvironmentConfigData $localConfigPath;$archiveSpecs=@(Get-ArchiveFileSpecs $localConfig)
+        $expectedArchivePlan=Get-CollectionPlanId (Get-InspectionPlan $localConfig $ConfigDirectory)
+        foreach($spec in $archiveSpecs){$archiveOwners.Add(($spec.Kind+'|'+(Get-HexKey $spec.Name)),$spec)}
+    }
+    $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
+    $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
+    foreach($mapping in $releasePlan.Mappings){
+        if($mapping.Environment -cnotin $known){
+            $setting=if($mapping.Kind -ceq 'F'){'Compare_FileSets'}else{'Compare_S3Sets'}
+            throw "No environment config matches '$($mapping.Environment)' in $setting.$($mapping.Id).PathMapping. Check the environment ID and its config in '$ConfigDirectory'."
+        }
+        if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName)){
+            throw "PathMapping destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
+        }
+    }
+    if(-not $profiles.Count){throw 'No target environment configs found.'}
     $runStamp=[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff',[Globalization.CultureInfo]::InvariantCulture)
     $runDirectory=Join-Path $ReportDirectory $runStamp
     $runNumber=2
@@ -44,21 +62,6 @@ try {
         if($ReferenceDirectory){throw 'Choose either local collection or an existing reference directory.'}
         . (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
         if(Collect-LocalInputs $ConfigDirectory $snapshotDirectory){$ReferenceDirectory=$snapshotDirectory}
-    }
-    $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-    $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
-    if(Test-Path -LiteralPath $localConfigPath){
-        $localConfig=Import-EnvironmentConfigData $localConfigPath;$archiveSpecs=@(Get-ArchiveFileSpecs $localConfig)
-        $expectedArchivePlan=Get-CollectionPlanId (Get-InspectionPlan $localConfig $ConfigDirectory)
-        foreach($spec in $archiveSpecs){$archiveOwners.Add(($spec.Kind+'|'+(Get-HexKey $spec.Name)),$spec)}
-    }
-    $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
-    $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
-    foreach($mapping in $releasePlan.Mappings){
-        if($mapping.Environment -in $known -and $mapping.Environment -cnotin $known){throw "PathMapping environment ID must match the config exactly: $($mapping.Environment)"}
-        if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName)){
-            throw "PathMapping destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
-        }
     }
     $reference=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $rawReference=@{};$refMeta=$null;$refSnapshot=$null;$inputs=@();$planId='';$refPolicies=@{}
@@ -120,6 +123,7 @@ try {
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
         $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputs+=@(Get-InputInformation $snapshot $profile.Name)
+        Write-CollectionDestinationWarnings $snapshot $profile.Config
     }
     if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -134,29 +138,44 @@ try {
         $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetInCollectionScope $_.Policies $scope $spec.Name)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetInCollectionScope $refPolicies $scope $spec.Name))
         if($applicable){[void]$keys.Add($owner)}
     }
+    $directoryPlan=Get-PlannedFileDirectories $reference $releasePlan
+    $directoryCaptures=@($snapshots.Values|Where-Object{$_.FileDirectoriesCollected})
+    foreach($key in $directoryPlan.Keys){
+        $name=$directoryPlan[$key].Name
+        if($releasePlan.Excluded.Contains($key) -or -not (Test-FileDirectoryReference $refPolicies $name)){continue}
+        if($directoryCaptures.Where({Test-AssetInCollectionScope $_.Policies 'files' $name},'First').Count){[void]$keys.Add($key)}
+    }
+    $items=@(
+        Get-AssetComparisonItems ($keys.Where({-not $_.StartsWith('R|',[StringComparison]::Ordinal)})) $reference $rawReference $assets $profiles $releasePlan $mappedAssets $configuredAssets
+        Get-DirectoryComparisonItems ($keys.Where({$_.StartsWith('R|',[StringComparison]::Ordinal)})) $assets $directoryPlan $releasePlan $refPolicies
+    )
     $rows=@();$different=$false;$uncomparedArchives=0
-    foreach($item in (Get-AssetComparisonItems $keys $reference $rawReference $assets $profiles $releasePlan $mappedAssets $configuredAssets)){
+    foreach($item in $items){
         $key=$item.TargetKey;$asset=$item.Asset
         $directoryRow=$key.StartsWith('R|',[StringComparison]::Ordinal)
         $useReference=$true;$archiveRow=$false
         if($archiveOwners.ContainsKey($key)){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-        $inLocalScope=Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName
-        if(-not $inLocalScope -and $releasePlan.Excluded.Contains((Get-ReleaseAssetOwner $key $asset))){
-            $id=$sourceName.Substring(0,$sourceName.IndexOf('/'))
-            $inLocalScope=$refPolicies.ContainsKey($asset.Scope+'|'+$id)
+        if($directoryRow){
+            $hash=$item.DirectoryReference
+            $refApplicable=$hash -cne '（点検対象外）'
+        }else{
+            $inLocalScope=Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName
+            if(-not $inLocalScope -and $releasePlan.Excluded.Contains((Get-ReleaseAssetOwner $key $asset))){
+                $id=$sourceName.Substring(0,$sourceName.IndexOf('/'))
+                $inLocalScope=$refPolicies.ContainsKey($asset.Scope+'|'+$id)
+            }
+            $refApplicable=$refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and ($item.Environment -or $inLocalScope)
+            $hash=if(-not $useReference){'（比較元なし）'}elseif(-not $refMeta -or ($item.Mapping -and $asset.Scope -notin $refMeta.Scopes)){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($item.ReferenceKey){$rawReference[$item.ReferenceKey].Hash}else{'（なし）'}
         }
-        $refApplicable=-not $directoryRow -and $refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and ($item.Environment -or $inLocalScope)
-        $hash=if($directoryRow){'（点検対象外）'}elseif(-not $useReference){'（比較元なし）'}elseif(-not $refMeta -or ($item.Mapping -and $asset.Scope -notin $refMeta.Scopes)){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($item.ReferenceKey){$rawReference[$item.ReferenceKey].Hash}else{'（なし）'}
         $values=New-Object 'Collections.Generic.List[string]'
         $participants=New-Object 'Collections.Generic.List[string]'
         if($refApplicable){$values.Add($hash);$participants.Add('LOCAL')}
-        $present=if($refApplicable -and $item.ReferenceKey){1}else{0}
+        $present=if($refApplicable -and ($item.ReferenceKey -or ($directoryRow -and $hash -ceq '（あり）'))){1}else{0}
         $displayName=$asset.Name+$(if($item.Environment){'（'+$item.Environment+'）'})
         $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
-        $directoryEnvironments=$null
-        if($directoryRow){[void]$releasePlan.FileDirectories.TryGetValue($key,[ref]$directoryEnvironments)}
+        $directoryEnvironments=if($directoryRow -and $item.DirectoryEnvironments){,$item.DirectoryEnvironments}
         foreach($profile in $profiles){
             $name=$profile.Name;$scopes=if($snapshots.ContainsKey($name)){$snapshots[$name].Scopes}else{$profile.Scopes}
             if($item.Environment -and $name -cne $item.Environment){$row.EnvironmentHashes[$name]='（点検対象外）';continue}

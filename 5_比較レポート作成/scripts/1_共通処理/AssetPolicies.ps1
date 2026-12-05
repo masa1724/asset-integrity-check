@@ -1,8 +1,14 @@
+function Get-SnapshotInputMetadata($Snapshot) {
+    foreach($record in $Snapshot.Records){
+        if($record.Kind -ceq 'I'){
+            [Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
+        }
+    }
+}
+
 function Get-SnapshotAssetPolicies($Snapshot) {
     $policies=New-Object 'Collections.Generic.Dictionary[string,bool]' ([StringComparer]::Ordinal)
-    foreach($record in $Snapshot.Records){
-        if($record.Kind -ne 'I'){continue}
-        $info=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
+    foreach($info in (Get-SnapshotInputMetadata $Snapshot)){
         if($info.Type -eq 'LocalSource'){
             $recursive=if($info.PSObject.Properties['Recursive']){$info.Recursive}else{$true}
             if($recursive -isnot [bool]){throw 'Invalid captured Recursive value.'}
@@ -47,5 +53,33 @@ function Assert-SnapshotAssetPolicies($Actual,$Configured) {
     foreach($key in $keys){
         if(-not $Actual.ContainsKey($key) -or -not $Configured.ContainsKey($key)){throw "Collection root ID changed for $key. Recollect this environment with its current config."}
         if($Actual[$key] -ne $Configured[$key]){throw "Recursive changed for $key. Recollect this environment with its current config."}
+    }
+}
+
+function Write-CollectionDestinationWarnings($Snapshot,$Config) {
+    $settingNames=Get-ConfigKeyMap
+    foreach($info in (Get-SnapshotInputMetadata $Snapshot)){
+        if($info.Type -cne 'Environment' -or $info.Name -cne $Config.Name){continue}
+        foreach($key in @('Server','Database')){
+            $captured=$info.PSObject.Properties[$key]
+            $configured=$Config[$key]
+            if($captured -and $captured.Value -and $configured -and $captured.Value -cne $configured){
+                Write-Warning -WarningAction Continue "$($Config.Name) collection destination differs for $($settingNames[$key]). Collected: '$($captured.Value)'. Configured: '$configured'. Recollect $($Config.Name) to check the configured destination."
+            }
+        }
+        foreach($key in @('FileRoots','S3Roots')){
+            $capturedRoots=$info.PSObject.Properties[$key]
+            $configuredRoots=$Config[$key]
+            if(-not $capturedRoots -or -not $configuredRoots){continue}
+            foreach($root in $capturedRoots.Value.PSObject.Properties){
+                if(-not $configuredRoots.Contains($root.Name)){continue}
+                $captured=[string]$root.Value
+                $configured=(Get-RootCollectionSetting $configuredRoots[$root.Name]).Path
+                $same=if($key -ceq 'FileRoots'){$captured.TrimEnd('/') -ceq $configured.TrimEnd('/')}else{$captured -ceq $configured}
+                if(-not $same){
+                    Write-Warning -WarningAction Continue "$($Config.Name) collection destination differs for $($settingNames[$key]).$($root.Name). Collected: '$captured'. Configured: '$configured'. Recollect $($Config.Name) to check the configured destination."
+                }
+            }
+        }
     }
 }

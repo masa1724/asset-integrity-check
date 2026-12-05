@@ -29,7 +29,7 @@ function ConvertTo-LocalAssetSets($Value,[string]$Setting) {
         if($set.ContainsKey('SourcePath')){
             if($set.ContainsKey('GitPath') -or $set.SourcePath -isnot [string] -or -not $set.SourcePath.Trim()){throw "$Setting requires a non-empty Path."}
         }elseif(-not $set.ContainsKey('GitPath')){throw "$Setting requires Path."}
-        Assert-AssetReleaseSettings $set ($Setting+'.'+$set.Id)
+        Assert-AssetReleaseSettings $set ($Setting+'.'+$set.Id) ($Setting -ceq 'Compare_FileSets')
         if($Setting -ceq 'Compare_S3Sets'){[void]@(Get-ScopedS3Markers $set)}
     }
     return $sets.ToArray()

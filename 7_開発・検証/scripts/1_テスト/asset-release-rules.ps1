@@ -9,11 +9,13 @@ $output=Join-Path $root ('7_開発・検証/outputs/release-rules-'+[Guid]::NewG
 $configs=Join-Path $output '1_設定'
 $gitFiles=Join-Path $output 'source/files'
 $gitS3=Join-Path $output 'source/s3'
-foreach($folder in @($configs,(Join-Path $gitFiles 'variants'),(Join-Path $gitFiles 'conf'),(Join-Path $gitS3 'variants'))){
+foreach($folder in @($configs,(Join-Path $gitFiles 'variants'),(Join-Path $gitFiles 'conf'),(Join-Path $gitFiles 'logs'),(Join-Path $gitFiles 'required'),(Join-Path $gitS3 'variants'))){
     [void][IO.Directory]::CreateDirectory($folder)
 }
 Write-Utf8 (Join-Path $gitFiles 'logging.conf') 'logging=on'
 Write-Utf8 (Join-Path $gitFiles 'conf/app.conf') 'mode=default'
+Write-Utf8 (Join-Path $gitFiles 'logs/managed.conf') 'kept for all environments'
+Write-Utf8 (Join-Path $gitFiles 'required/managed.conf') 'requires the parent directory'
 Write-Utf8 (Join-Path $gitFiles 'variants/app-it1.tmpl') 'mode=one'
 Write-Utf8 (Join-Path $gitFiles 'variants/app-it2.tmpl') 'mode=two'
 Write-Utf8 (Join-Path $gitFiles 'variants/unique.conf') 'environment-specific directory'
@@ -54,15 +56,32 @@ foreach($name in @('IT1','IT2','IT3')){
 function Add-SnapshotFile($Records,[string]$Kind,[string]$Path,[byte[]]$Bytes){
     $records.AddRange([string[]]@(Replace-FileRecord @() $Kind $Path $Bytes))
 }
-function Save-Target([string]$Name,[switch]$Changed) {
+function Add-SnapshotDirectory($Records,[string]$Path){
+    $records.Add('R|'+(Get-HexKey $Path)+'|'+(Get-BytesSha ([byte[]]@())))
+}
+function Save-Target([string]$Name,[switch]$Changed,[switch]$DirectoryChanges) {
     $records=New-Object 'Collections.Generic.List[string]'
     Add-SnapshotFile $records F 'app/logging.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'logging.conf')))
+    Add-SnapshotDirectory $records 'app/conf/'
+    Add-SnapshotDirectory $records 'app/logs/'
+    Add-SnapshotFile $records F 'app/logs/managed.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'logs/managed.conf')))
+    if(-not $DirectoryChanges){
+        Add-SnapshotDirectory $records 'app/required/'
+        Add-SnapshotFile $records F 'app/required/managed.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'required/managed.conf')))
+    }
+    if($DirectoryChanges -and $Name -in @('IT1','IT2')){
+        Add-SnapshotDirectory $records 'app/cache/'
+        Add-SnapshotDirectory $records 'app/logs/archive/'
+        Add-SnapshotFile $records F 'app/logs/debug.txt' ([Text.Encoding]::UTF8.GetBytes('extra runtime file'))
+    }
+    if($DirectoryChanges -and $Name -eq 'IT2'){Add-SnapshotDirectory $records 'app/it1-only/'}
     $settingsFile=switch($Name){IT1{'variants/app-it1.tmpl'} IT2{'variants/app-it2.tmpl'} default{'conf/app.conf'}}
     if(-not ($Name -eq 'IT1' -and $Changed)){
         Add-SnapshotFile $records F 'app/conf/app.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles $settingsFile)))
         $records.Add('U|F|'+(Get-HexKey 'app/conf/app.conf')+'|1760000000')
     }
     if($Name -in @('IT1','IT2')){
+        Add-SnapshotDirectory $records 'app/release/'
         $variant=$Name.ToLowerInvariant()
         $archive=if($Name -eq 'IT2' -and $Changed){$differentZip}else{
             $sourcePath=if($Name -eq 'IT1'){'variants/it1.zip'}else{'variants/it2.pkg'}
@@ -75,13 +94,14 @@ function Save-Target([string]$Name,[switch]$Changed) {
     if($Changed -and $Name -eq 'IT1'){
         # A non-text original is collected hash-only at an unintended destination.
         $hash=Get-BytesSha ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'variants/app-it2.tmpl')))
+        Add-SnapshotDirectory $records 'app/variants/'
         $records.Add('F|'+(Get-HexKey 'app/variants/app-it2.tmpl')+'|'+$hash)
         Add-SnapshotFile $records F 'app/draft.txt' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'draft.txt')))
     }
     if($Changed -and $Name -eq 'IT3'){Add-SnapshotFile $records S 'assets/live/header.txt' ([Text.Encoding]::UTF8.GetBytes('unexpected'))}
     if($Name -eq 'IT1'){
         Add-SnapshotFile $records F 'app/it1-only/unique.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'variants/unique.conf')))
-        $records.Add('R|'+(Get-HexKey 'app/it1-only/')+'|'+(Get-BytesSha ([byte[]]@())))
+        Add-SnapshotDirectory $records 'app/it1-only/'
     }
     if($Name -eq 'IT1' -or ($Name -eq 'IT2' -and $Changed)){
         Add-SnapshotFile $records F 'app/it1-only.conf' ([IO.File]::ReadAllBytes((Join-Path $gitFiles 'it1-only.conf')))
@@ -92,14 +112,15 @@ function Save-Target([string]$Name,[switch]$Changed) {
     $info=@{Type='Environment';Name=$Name;Server='sql';Database='app';Schemas=@('dbo');FileRoots=@{app='/srv/app'};S3Roots=@{assets='s3://sample-bucket/releases/'}}
     $records.AddRange([string[]]@(New-InfoRecords ('input:'+$Name) $info))
     $header=New-SnapshotHeader ([ordered]@{Environment=$Name;PlanId=$planId;Scopes=@('ddl','data','files','s3');CollectedUTC=[DateTime]::UtcNow.ToString('o');FileDirectoriesCollected=$true})
-    $archive=Join-Path $output ($Name+$(if($Changed){'-changed'})+'.zip')
+    $archive=Join-Path $output ($Name+$(if($Changed){'-changed'}elseif($DirectoryChanges){'-directories'})+'.zip')
     Write-SnapshotZip $archive ($header+$records.ToArray())
     return $archive
 }
 $equal=@(foreach($name in @('IT1','IT2','IT3')){Save-Target $name})
 $changed=@(foreach($name in @('IT1','IT2','IT3')){Save-Target $name -Changed})
+$directoryChanges=@(foreach($name in @('IT1','IT2','IT3')){Save-Target $name -DirectoryChanges})
 
-$local.Compare_FileSets.app.Exclude=@('draft.txt')
+$local.Compare_FileSets.app.Exclude=@('draft.txt','logs/')
 $local.Compare_FileSets.app.PathMapping=@{
     IT1=@{'variants/app-it1.tmpl'='conf/app.conf';'variants/it1.zip'='release/app.zip';'variants/unique.conf'='it1-only/unique.conf';'it1-only.conf'='it1-only.conf'}
     IT2=@{'variants/app-it2.tmpl'='conf/app.conf';'variants/it2.pkg'='release/app.zip'}
@@ -117,11 +138,15 @@ function Compare-Case([string]$Name,[int]$Code,[string[]]$Files,[switch]$Without
     [void][IO.Directory]::CreateDirectory($reports)
     $arguments=@{ConfigDirectory=$configs;Results=$Files;ReportDirectory=$reports;CollectReference=(-not ($WithoutLocal -or $ReferenceDirectory))}
     if($ReferenceDirectory){$arguments.ReferenceDirectory=$ReferenceDirectory}
-    & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') @arguments *> (Join-Path $reports 'run.log')
+    & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') @arguments *>&1 |
+        Out-File -LiteralPath (Join-Path $reports 'run.log') -Width 4096
     if($LASTEXITCODE -ne $Code){throw "Comparison $Name returned $LASTEXITCODE, expected $Code. See $reports/run.log"}
     Get-TestComparisonReport $reports
 }
 $report=Compare-Case 'equal' 0 $equal
+if((Get-Content -Raw -LiteralPath (Join-Path $output 'equal/run.log')).Contains('collection destination differs')){
+    throw 'Matching collection destinations produced a warning.'
+}
 $savedReference=Join-Path (Split-Path $report -Parent) 'snapshots'
 [void](Compare-Case 'replay-local' 0 $equal -ReferenceDirectory $savedReference)
 $rows=@(Get-ReportRows $report)
@@ -139,7 +164,9 @@ if($identityFile.C -cne $identityFile.E -or $identityFile.F -cne '（点検対�
 $common=@($rows|Where-Object{$_.B -ceq 'app/logging.conf'})[0]
 if($common.C -cne $common.E -or $common.C -cne $common.F){throw 'Shared files no longer use the common comparison.'}
 $folder=@($rows|Where-Object{$_.B -ceq 'app/it1-only/'})[0]
-if($folder.E -cne '（あり）' -or $folder.F -cne '（点検対象外）'){throw 'An intentional environment-specific folder was compared against other environments.'}
+if($folder.C -cne '（あり）' -or $folder.E -cne '（あり）' -or $folder.F -cne '（点検対象外）' -or $folder.Decision -cnotlike '一致*'){throw 'The directory planned for IT1 was not matched.'}
+$commonFolder=@($rows|Where-Object{$_.B -ceq 'app/conf/'})[0]
+if($commonFolder.C -cne '（あり）' -or $commonFolder.E -cne '（あり）' -or $commonFolder.F -cne '（あり）'){throw 'A PathMapping incorrectly restricted a common directory.'}
 $it1=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT1）'})[0]
 $it2=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT2）'})[0]
 if($it1.C -ceq $it2.C -or $it1.F -cne '（点検対象外）' -or $it2.E -cne '（点検対象外）'){throw 'Different release expectations were not isolated by environment.'}
@@ -153,6 +180,74 @@ $samePaths=@($inputs.SelectNodes("//*[local-name()='row']")|Where-Object{
     @($_.SelectNodes("*[local-name()='c']")|Where-Object{$_.InnerText -ceq 'it1-only.conf'}).Count -eq 2
 })
 if($samePaths.Count -ne 1){throw 'The input sheet omitted the same-path mapping.'}
+
+$directoryReport=Compare-Case 'git-directory-presence' 1 $directoryChanges
+$directoryRows=@(Get-ReportRows $directoryReport)
+$extraDirectory=@($directoryRows|Where-Object{$_.B -ceq 'app/cache/'})[0]
+if($extraDirectory.C -cne '（なし）' -or $extraDirectory.E -cne '（あり）' -or $extraDirectory.F -cne '（あり）' -or
+    $extraDirectory.Decision -cnotlike '不一致*'){throw 'A shared empty directory outside the Git plan was not detected.'}
+$missingDirectory=@($directoryRows|Where-Object{$_.B -ceq 'app/required/'})[0]
+if($missingDirectory.C -cne '（あり）' -or $missingDirectory.E -cne '（なし）' -or $missingDirectory.F -cne '（なし）' -or
+    $missingDirectory.Decision -cnotlike '不一致*'){throw 'A planned directory missing from all environments was not detected.'}
+$unexpectedMappedDirectory=@($directoryRows|Where-Object{$_.B -ceq 'app/it1-only/（IT2）'})[0]
+if($unexpectedMappedDirectory.C -cne '（なし）' -or $unexpectedMappedDirectory.F -cne '（あり）' -or
+    $unexpectedMappedDirectory.Decision -cnotlike '不一致*'){throw 'A directory assigned to IT1 was not detected in IT2.'}
+if($directoryRows.B -ccontains 'app/logs/'){throw 'The exact excluded directory still appeared.'}
+foreach($path in @('app/logs/archive/','app/logs/debug.txt')){
+    if(-not @($directoryRows|Where-Object{$_.B -ceq $path -and $_.Decision -clike '不一致*'}).Count){
+        throw "Directory exclusion also suppressed a descendant: $path"
+    }
+}
+if(-not @($directoryRows|Where-Object{$_.B -ceq 'app/logs/managed.conf' -and $_.Decision -clike '一致*'}).Count){
+    throw 'Directory exclusion removed a deployed file from the Git plan.'
+}
+$extraPages=@(Get-ReportDifferencePages $directoryReport|Where-Object{$_.Name -ceq 'app/cache/'})
+if($extraPages.Count -ne 2 -or @($extraPages|Where-Object{-not $_.Text.Contains('配布予定にないフォルダです。')}).Count){
+    throw 'The difference report omitted one or both directory mismatches against Git.'
+}
+
+$originalIt2=Import-PowerShellDataFile -LiteralPath (Join-Path $configs 'IT2.psd1')
+$changedIt2=$originalIt2.Clone()
+$changedIt2.Common_DBServer='sql-new'
+$changedIt2.Common_DBName='app-new'
+$changedIt2.Collect_FileRoots=@{app=@{Path='/srv/app-new';Recursive=$true}}
+$changedIt2.Collect_S3Roots=@{assets='s3://new-bucket/next-release/'}
+Save-Config $changedIt2
+$warningReport=Compare-Case 'changed-destinations' 0 $equal
+if(-not $warningReport){throw 'Collection destination warnings prevented Excel output.'}
+$warningLog=Get-Content -Raw -LiteralPath (Join-Path $output 'changed-destinations/run.log')
+$expectedWarnings=@(
+    "Common_DBServer. Collected: 'sql'. Configured: 'sql-new'."
+    "Common_DBName. Collected: 'app'. Configured: 'app-new'."
+    "Collect_FileRoots.app. Collected: '/srv/app'. Configured: '/srv/app-new'."
+    "Collect_S3Roots.assets. Collected: 's3://sample-bucket/releases/'. Configured: 's3://new-bucket/next-release/'."
+)
+foreach($warning in $expectedWarnings){
+    if(-not $warningLog.Contains("IT2 collection destination differs for $warning") -or -not $warningLog.Contains('Recollect IT2')){
+        throw "Missing collection destination warning: $warning"
+    }
+}
+if($warningLog -match '(IT1|IT3) collection destination differs'){throw 'A warning was attributed to an unchanged environment.'}
+$warningInput=Read-XlsxXml $warningReport 'xl/worksheets/sheet2.xml'
+if($warningInput.DocumentElement.InnerText -match 'app-new|new-bucket'){throw 'The report replaced the captured source with the configured destination.'}
+Save-Config $originalIt2
+
+$local.Compare_FileSets.app.PathMapping['ITT2']=@{'not-collected.conf'='conf/typo.conf'}
+Save-Config $local
+$invalidReport=Compare-Case 'unknown-mapping-environment' 2 $equal
+$invalidLog=(Get-Content -Raw -LiteralPath (Join-Path $output 'unknown-mapping-environment/run.log')) -replace '\r?\n',''
+if($invalidReport -or -not $invalidLog.Contains("No environment config matches 'ITT2' in Compare_FileSets.app.PathMapping")){
+    throw 'An unknown PathMapping environment was not rejected before local collection.'
+}
+$local.Compare_FileSets.app.PathMapping.Remove('ITT2')
+$local.Compare_FileSets.app.PathMapping['IT3']=@{'conf/app.conf'='conf/app.conf'}
+Save-Config $local
+$partialReport=Compare-Case 'mapping-environment-not-collected' 0 @($equal[0],$equal[1])
+if(-not $partialReport -or -not @(Get-ReportRows $partialReport|Where-Object{$_.B -ceq 'app/conf/app.conf（IT3）' -and $_.Decision -like '比較不可*'}).Count){
+    throw 'An environment with a config and missing collection result was not reported as uncollected.'
+}
+$local.Compare_FileSets.app.PathMapping.Remove('IT3')
+Save-Config $local
 
 $report=Compare-Case 'changed' 1 $changed
 $rows=@(Get-ReportRows $report)
@@ -187,6 +282,8 @@ if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'stale-local/run.log'
 }
 foreach($invalid in @(
     @{Exclude=@('../secret.txt')},
+    @{Exclude=@('../logs/')},
+    @{Exclude=@('logs//')},
     @{PathMapping=@{IT1=@{'variants/app-it1.tmpl'='/conf/app.conf'}}},
     @{PathMapping=@{IT1=@{'one.conf'='conf/app.conf';'two.conf'='conf/app.conf'}}},
     @{PathMapping=@{LOCAL=@{'one.conf'='app.conf'}}},
@@ -197,6 +294,9 @@ foreach($invalid in @(
     try{[void]@(ConvertTo-LocalAssetSets @{app=$invalid} 'Compare_FileSets')}catch{$rejected=$true}
     if(-not $rejected){throw 'An invalid release rule was accepted.'}
 }
+$rejected=$false
+try{[void](ConvertTo-LocalAssetSets @{assets=@{Path=$gitS3;Exclude=@('logs/')}} 'Compare_S3Sets')}catch{$rejected=$true}
+if(-not $rejected){throw 'A FILE directory exclusion was incorrectly accepted for S3.'}
 $local.Compare_FileSets.app.PathMapping.IT1['variants/app-it1.tmpl']='conf/renamed.conf'
 $local.Compare_FileSets.app.PathMapping.IT1['variants/missing.conf']='conf/app.conf'
 Save-Config $local
@@ -204,4 +304,4 @@ Compare-Case 'missing-source' 2 $equal
 if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'missing-source/run.log')) -replace '\r?\n','').Contains('PathMapping source not found')){
     throw 'A missing Git source was not diagnosed.'
 }
-Write-Host "PASS: Exclude, per-environment FILE/S3 PathMapping, same-path releases, shared defaults, archive entries, timestamps, reusable captures and invalid-rule rejection. Fixtures: $output"
+Write-Host "PASS: FILE directory presence against Git, exact directory exclusion, FILE/S3 PathMapping, archive comparisons, capture reuse and config validation. Fixtures: $output"

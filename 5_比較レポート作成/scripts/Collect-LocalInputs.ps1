@@ -74,7 +74,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             $git=Get-SourceGitInfo $folder $cfg
             $mappings=@($releasePlan.Mappings|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id})
             $explicitPaths=@($mappings|ForEach-Object{$_.From})
-            $excluded=@($set['Exclude']|Where-Object{$_ -and $_ -cnotin $explicitPaths})
+            $excluded=@($set['Exclude']|Where-Object{$_ -and -not $_.EndsWith('/') -and $_ -cnotin $explicitPaths})
             $archivePaths=@($archiveSpecs|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id -and $_.UseReference}|ForEach-Object{$_.Path})
             $bodyPaths=$archivePaths+@($mappings|Where-Object{$_.ReadBody}|ForEach-Object{$_.From})
             $recursive=Get-AssetSetRecursive $set

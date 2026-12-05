@@ -1,9 +1,7 @@
 ﻿function Get-InputInformation($Snapshot,[string]$Environment) {
     function Format-DatabaseDate($Value){if($Value -is [DateTime]){return $Value.ToString('yyyy-MM-ddTHH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)};return [string]$Value}
     $rows=@()
-    foreach($record in $Snapshot.Records){
-        if($record.Kind -ne 'I'){continue}
-        $value=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
+    foreach($value in (Get-SnapshotInputMetadata $Snapshot)){
         $row=[ordered]@{Category='';Environment=$Environment;Name='';Source='';Branch='';Commit='';Created=''}
         switch($value.Type){
             'GitSync' {}

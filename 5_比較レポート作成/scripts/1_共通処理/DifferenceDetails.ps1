@@ -258,11 +258,17 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
             if($available.Count -lt 2){continue}
             $basis=$available[0]
             $basisKey=if($basis.Name -ceq 'LOCAL'){$referenceKey}else{$targetKey}
-            $basisHash=if($basis.Assets.ContainsKey($basisKey)){$basis.Assets[$basisKey].Hash}else{'（なし）'}
+            $plannedDirectory=$basis.Name -ceq 'LOCAL' -and $targetKey.StartsWith('R|',[StringComparison]::Ordinal) -and $asset.PSObject.Properties['Participants']
+            $basisHash=if($plannedDirectory){$asset.Reference}elseif($basis.Assets.ContainsKey($basisKey)){$basis.Assets[$basisKey].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){
-                $targetHash=if($target.Assets.ContainsKey($targetKey)){$target.Assets[$targetKey].Hash}else{'（なし）'}
+                $targetHash=if($plannedDirectory){$asset.EnvironmentHashes[$target.Name]}elseif($target.Assets.ContainsKey($targetKey)){$target.Assets[$targetKey].Hash}else{'（なし）'}
                 if($basisHash -ceq $targetHash){continue}
-                $left=Get-DifferenceContent $details $basis $basisKey $assetName $sourceName
+                $left=if($plannedDirectory){
+                    $text=if($basisHash -ceq '（あり）'){'配布予定のフォルダです。'}else{'配布予定にないフォルダです。'}
+                    [pscustomobject]@{Path='';Lines=[string[]]@($text);Note=$text;CanDiff=$true;Missing=$false;Decompiled=$false}
+                }else{
+                    Get-DifferenceContent $details $basis $basisKey $assetName $sourceName
+                }
                 $right=Get-DifferenceContent $details $target $targetKey $assetName $sourceName
                 $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftFile=$left.Path;RightFile=$right.Path}
                 $reason='';$edits=$null

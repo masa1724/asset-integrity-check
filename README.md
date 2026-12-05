@@ -259,7 +259,7 @@ flowchart LR
 | 比較ID（連想配列のキー） | FILE・S3 | 不可 | — | 環境側の起点と対応付ける比較ID。値の中にIdを重複記載する必要はない。※6 | `'app'`、`'assets'` |
 | `Path` | FILE・S3 | 条件付き可 | — | ローカルの比較元フォルダ。Git管理・コミット済みかに関係なく実ファイルを比較。値を連想配列で指定する場合は必須。パスだけなら文字列形式を使用可。※3 | `'../2_Git資材の取得/outputs/shell/scripts'`、`'C:/source/static'` |
 | `Recursive` | FILE・S3 | 可 | `$true` | LOCALの比較元フォルダで再帰検索するか。このIDにだけ適用。対象環境は各 `Collect_FileRoots / Collect_S3Roots` で独立して指定。 | `$true`、`$false` |
-| `Exclude` | FILE・S3 | 可 | `@()` | 配布しないGit側のファイル。`Path` からの相対パスを配列で指定。 | `@('draft.txt')` |
+| `Exclude` | FILE・S3 | 可 | `@()` | 配布しないGit側のファイルを相対パスで指定。FILEでは、末尾に `/` を付けるとそのフォルダ自体の有無を点検対象から外す。 | `@('draft.txt')`、FILEの `@('logs/')` |
 | `PathMapping` | FILE・S3 | 可 | `@{}` | 環境IDごとに、Git側と配置後の相対パスを指定。元ファイルは共通の配布予定から自動で外れます。[設定例](#release-paths) | `@{ IT1=@{ 'settings-it1.conf'='settings.conf' } }` |
 | `Markers` | S3 | 可 | `@()`（マーカーなし） | 期待する0byte・末尾 `/` オブジェクトをS3起点からの相対パスで指定。空文字は起点自体。 | `@()`、`@('', 'logs/')` |
 
@@ -414,7 +414,7 @@ DB最新化記録には、実際に適用したSQLファイルのパスが適用
 | DB(DDL) | シーケンス | 型・開始値・増分・最小値・最大値・循環・キャッシュ設定。シーケンスごとに独立した資材として収集 |
 | DB(DML) | 指定テーブル | `Collect_DmlTables.ExcludeColumns` で除外した列を除く全登録行。行順に依存せず、重複行の件数も比較 |
 | FILE・S3 | 指定起点配下のファイル・オブジェクト | 相対パス・内容のSHA-256と、FILEの最終更新日時またはS3の `LastModified`。拡張子が `sh,json,py,txt,conf,env` のものは本文も保持。指定アーカイブ以外のバイナリはハッシュで比較 |
-| FILE | Linuxの収集起点配下のフォルダ | 空フォルダを含むフォルダの相対パス。同じ比較IDの収集先Linux間で有無を照合 |
+| FILE | Linuxの収集起点配下のフォルダ | 空フォルダを含むフォルダの相対パス。Gitの配布予定または同じ比較IDの収集先Linux間で有無を照合 |
 | FILE・S3 | `Compare_ArchiveFiles` で指定したJAR・ZIP | 内部比較用にアーカイブ本体のバイト列も保持。Linuxでは展開せず、比較実行Windowsで内部を読み取る |
 | S3 | 0byte・末尾 `/` オブジェクト | 実在するオブジェクトの相対パス・ハッシュ・`LastModified`。通常ファイルとは別に存在を比較 |
 
@@ -620,13 +620,19 @@ Gitのリポジトリ名は `origin` のURLから取得し、URLでエンコー�
 
 ##### ▸ Linuxのフォルダの有無
 
-各環境の `Collect_FileRoots` に設定した起点の配下で、フォルダの相対パスを照合します。たとえば同じ比較ID `app` の配下にある `cache/` がIT1にだけ存在する場合は、Excelの `app/cache/` の行で、IT1を「あり」、IT2を「なし」と表示して不一致にします。フォルダの行では、収集範囲外の環境とローカル側は「対象外」と表示します。
+各環境の `Collect_FileRoots` に設定した起点の配下で、フォルダの相対パスを照合します。同じ比較IDのGit側を再帰検索で収集した場合は、`Exclude` と `PathMapping` を反映した配布ファイルの親フォルダを、その環境の配布予定として扱います。たとえば配布予定にない空の `cache/` がIT1とIT2の両方にあれば、Excelの `app/cache/` はLOCAL「なし」、IT1・IT2「あり」で不一致になります。
+
+運用上作成するフォルダは、`Compare_FileSets` の `Exclude` に `logs/` のように指定できます。指定したフォルダ自体の行を除外し、配下のファイルとサブフォルダは引き続き照合します。各パスは比較IDの起点からの相対パスです。
+
+Git側の比較IDを収集していない場合や、Git側の起点が `Recursive=$false` の場合は、収集済みのLinux環境間でフォルダの有無を比較します。その場合、ExcelのLOCAL欄は「対象外」と表示します。収集先の起点が `Recursive=$false` の場合は、起点直下のフォルダまでを比較します。
 
 フォルダを記録していない過去の収集結果は、フォルダの有無を `未収集` として扱います。フォルダの有無も比較する場合は、新しい収集ツールで対象のLinux環境を再収集してください。
 
 #### ■ 設定変更後の再収集
 
 収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較IDを追加・削除した場合は、その環境を収集し直してください。`UseReference`・`Exclude`・`PathMapping` だけの変更では、対象環境の収集結果を再利用できます。`Exclude`・`PathMapping` を含む `LOCAL.psd1` を使って新たに環境情報を収集する場合は、設定と一緒に更新版の `6_共通処理` を配置してください。
+
+収集結果に記録されたDBの接続先・DB名、FILEの起点、S3のバケット・プレフィックスが、比較時の環境設定と異なる場合は、コマンドウィンドウに対象環境、設定項目、収集時と現在の値を表示します。比較は配置済みの収集結果で続けます。現在の接続先や起点を点検する場合は、その環境を再収集してください。
 
 <a id="release-paths"></a>
 
@@ -638,7 +644,7 @@ Git側の `config/` から、共通の `logging.conf` と環境別の設定フ�
 Compare_FileSets = @{
     app = @{
         Path = '../2_Git資材の取得/outputs/app/config'
-        Exclude = @('draft.txt')
+        Exclude = @('draft.txt', 'logs/')
         PathMapping = @{
             IT1 = @{ 'settings-it1.conf' = 'settings.conf' }
             IT2 = @{ 'settings-it2.conf' = 'settings.conf'; 'ops.conf' = 'ops.conf' }
@@ -648,10 +654,11 @@ Compare_FileSets = @{
 ```
 
 - `PathMapping` の左辺はGit側の `Path` から、右辺は各環境の `Collect_FileRoots` または `Collect_S3Roots` にある同じ比較IDの起点からの相対パスです。`/` 区切りでファイル名まで記載し、環境IDとパスは大文字・小文字まで合わせます。元のパスで配布する環境には、左右に同じパスを指定します。
+- 比較実行Windowsの `1_設定` に、`PathMapping` で指定した各環境のconfigを配置してください。対応する環境設定が見つからない場合は、比較IDと環境IDを表示して、Excelの作成前にエラーで停止します。環境設定があり、収集結果ファイルがない環境は「未収集」として扱います。
 - `PathMapping` の元ファイルは全環境共通の配布予定から外れ、指定した各環境の配置先と照合します。Git側に同じ配置パスの共通ファイルがある場合は、その環境の `PathMapping` を優先します。`Exclude` は配布しないGit側のファイルに指定します。収集先に配布予定のないファイルがあれば不一致です。
 - Git側の `Recursive=$false` でも、`PathMapping` に明示したサブフォルダの元ファイルを使用します。配置後のパスは対象環境の収集範囲に含めてください。元ファイルが見つからない場合や同じ環境の配置先が重複する場合はエラーになります。
 - 「比較結果」では配置先を環境ごとの行に分け、「比較に使ったデータ」の「環境別の配置パス」に元のパスと配置後のパスを表示します。ローカル資材を収集しない回では、その行は「比較不可」です。
-- FILEの配置先の親フォルダは、そのフォルダへの配置を設定した環境同士で有無を照合します。配置したファイルは環境ごとの行で照合します。
+- FILEの配置先の親フォルダも、各環境の配布予定に含めます。たとえばIT1専用の配置先に同名の空フォルダがIT2にもあれば、Gitの配布予定との比較ではIT2の不一致として表示します。
 - 既存の設定は `Rename` を `PathMapping` に変更し、元ファイルを `Exclude` から削除してください。
 
 `Compare_S3Sets` でも同じ設定を使えます。JAR・ZIPの内部まで照合する場合は、`Compare_ArchiveFiles.Path` に配置後の相対パスを指定し、`UseReference=$true` にします。内容の置換やテンプレート展開を伴う資材は、加工後のファイルを比較元として用意します。
@@ -687,7 +694,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
    | 設定ファイル | 「1_設定」の参照先 | 設定する項目 |
    |---|---|---|
    | `LOCAL.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId='LOCAL'`、`Common_Platform='Windows'` |
-   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。環境別の配置先は `PathMapping`、配布しないGit側のファイルは `Exclude` で指定。必要に応じて `Markers`、`Compare_CollectLocal`、`Compare_DiffMaxLines` を指定 |
+   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。環境別の配置先は `PathMapping`、配布しないGit側のファイルや有無を点検しないFILEのフォルダは `Exclude` で指定。必要に応じて `Markers`、`Compare_CollectLocal`、`Compare_DiffMaxLines` を指定 |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（JAR・ZIPの内部も比較する場合。対象追加・パス変更後は各環境で再収集） |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_EclipseFolder`（JAR内のクラスを逆コンパイルするEclipseを指定する場合） |
    | `LOCAL.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_Schemas`、`Collect_DmlTables`（各環境の収集時と同じ内容） |
@@ -793,7 +800,7 @@ HTMLと参照用ファイルは `5_比較レポート作成/outputs/<実行日�
 | `7_開発・検証/scripts/1_テスト/localdb-wildcards.ps1` | SQLワイルドカードの定義順・一致順・確定コミットの適用・再実行と、DB再作成前のエラー検知を検証 |
 | `7_開発・検証/scripts/1_テスト/ddl-selection.ps1` | Git資材の取得での対象一覧の生成、生成済み一覧の収集・比較での利用、DMLとの独立性、古い一覧の拒否を検証 |
 | `7_開発・検証/scripts/1_テスト/config-simplification.ps1` | 簡易書式と既存書式の比較条件・SQLの一致、役割・DML・SSHの省略値、起点による収集判定、再帰設定・マーカー、誤記・認証・環境名の検査を検証 |
-| `7_開発・検証/scripts/1_テスト/asset-release-rules.ps1` | FILE・S3の `Exclude`・`PathMapping`、同じ相対パスへの配置、環境別の判定、配置先の資材日時、差分ファイルとJAR・ZIP内部の照合を検証 |
+| `7_開発・検証/scripts/1_テスト/asset-release-rules.ps1` | FILE・S3の `Exclude`・`PathMapping`、FILEのフォルダの有無、環境別の判定と資材日時、JAR・ZIP内部の照合、収集先変更時の案内と環境configの検証 |
 | `7_開発・検証/scripts/1_テスト/difference-details.ps1` | 差分計算・変更資材の選別・表示上限・参照リンク・数値精度・出力の後片付けを検証 |
 | `7_開発・検証/scripts/1_テスト/linux-cleanup.sh` | テスト出力先に隔離してLinuxの正常終了・収集失敗・転送失敗・切断・強制終了・削除失敗時の後片付けを検証。run.ps1でも実際の収集処理との接続に使用 |
 | `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 1段・二段階SSHの設定、ログイン処理の生成、認証情報の引用符・転送資材への混入防止を検証 |
@@ -865,7 +872,7 @@ DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 | 区分 | 点検対象 | 対象外・エラーになるもの |
 | --- | --- | --- |
 | DB | 通常の行ストアテーブル、インデックス、シーケンス | メモリ最適化テーブル、テンポラルテーブル、FileTable、特殊インデックス、パーティションなどはエラーです。 |
-| FILE | 指定起点配下の通常ファイルと、Linux環境間で照合するフォルダの有無 | 収集起点の欠落、リンク、特殊ファイルはエラーです。 |
+| FILE | 指定起点配下の通常ファイルとフォルダの有無 | 収集起点の欠落、リンク、特殊ファイルはエラーです。 |
 | S3 | 現在のオブジェクトと、0byteでキーの末尾が `/` のマーカー | 過去バージョンやACLなどは比較対象外です。 |
 
 比較結果には、各環境でDB・FILE・S3をそれぞれ収集した時点の状態が反映されます。比較する環境のリリースをそろえ、対象資材の更新を止めてから収集してください。DBは `SERIALIZABLE` で読み取るため、更新が待機する場合があります。
