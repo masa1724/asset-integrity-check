@@ -64,13 +64,17 @@
             $stream.Write($bytes,0,$bytes.Length)
         }finally{$stream.Dispose()}
     }
-    function Save-Worksheet([int]$Number,$Rows,[int[]]$Widths,[string]$Pane,[string]$Extras) {
+    function Save-Worksheet([int]$Number,$Rows,[int[]]$Widths,[string]$Pane,[string]$Extras,[int]$VisibleColumns=$Widths.Count) {
+        $hasOutline=$VisibleColumns -lt $Widths.Count
         $columns=@(for($i=0;$i -lt $Widths.Count;$i++){
             $n=$i+1
-            '<col min="'+$n+'" max="'+$n+'" width="'+$Widths[$i]+'" customWidth="1"/>'
+            $outline=if($n -gt $VisibleColumns){' hidden="1" outlineLevel="1"'}elseif($hasOutline -and $n -eq $VisibleColumns){' collapsed="1"'}
+            '<col min="'+$n+'" max="'+$n+'" width="'+$Widths[$i]+'" customWidth="1"'+$outline+'/>'
         }) -join ''
+        $sheetProperties=if($hasOutline){'<sheetPr><outlinePr summaryRight="0" showOutlineSymbols="1"/></sheetPr>'}
+        $formatOutline=if($hasOutline){' outlineLevelCol="1"'}
         $last=(Get-ColumnLetter $Widths.Count)+$Rows.Count
-        $markup='<worksheet xmlns="'+$ns+'" xmlns:r="'+$relationshipNs+'"><dimension ref="A1:'+$last+'"/><sheetViews><sheetView showGridLines="0" workbookViewId="0">'+$Pane+'</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>'+$columns+'</cols><sheetData>'+($Rows -join '')+'</sheetData>'+$Extras+'<pageMargins left="0.25" right="0.25" top="0.25" bottom="0.25" header="0" footer="0"/><pageSetup orientation="landscape"/></worksheet>'
+        $markup='<worksheet xmlns="'+$ns+'" xmlns:r="'+$relationshipNs+'">'+$sheetProperties+'<dimension ref="A1:'+$last+'"/><sheetViews><sheetView showGridLines="0" workbookViewId="0">'+$Pane+'</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"'+$formatOutline+'/><cols>'+$columns+'</cols><sheetData>'+($Rows -join '')+'</sheetData>'+$Extras+'<pageMargins left="0.25" right="0.25" top="0.25" bottom="0.25" header="0" footer="0"/><pageSetup orientation="landscape"/></worksheet>'
         Save-WorkbookPart ('xl/worksheets/sheet'+$Number+'.xml') $markup
     }
     function Add-InputTable($SheetRows,[string]$Title,[string[]]$Headers,[object[]]$TableRows,[int[]]$DateColumns) {
@@ -127,7 +131,7 @@
             $reportRows.Add((New-Row 1 14 @()))
             $reportRows.Add((New-Row 2 24 (New-Cell 'A2' $styles.Title '資材の比較結果')))
             $reportRows.Add((New-Row 3 18 (New-Cell 'A3' $styles.Text '「判定」で結果を、「比較状況」で比較対象や比較不可の理由を確認します。差分は環境欄の「差分を開く」から確認できます。')))
-            $reportRows.Add((New-Row 4 18 (New-Cell 'A4' $styles.Muted '差分も共有・移動するときは、このExcelと diff フォルダを同じ場所に置いてください。')))
+            $reportRows.Add((New-Row 4 32 (New-Cell 'A4' $styles.Muted ('ハッシュは先頭12桁を表示します。全64桁は表の右端の「＋」で展開できます。'+"`n"+'差分も共有・移動するときは、このExcelと diff フォルダを同じ場所に置いてください。'))))
             $diffCount=@($Rows|Where-Object{$_.Status -eq '不一致'}).Count
             $unavailableCount=@($Rows|Where-Object{$_.Status -eq '比較不可'}).Count
             $matchCount=@($Rows|Where-Object{$_.Status -eq '一致'}).Count
@@ -156,6 +160,13 @@
                 $headers.Add((New-Cell ($dateColumn+'7') $styles.Header '資材日時'))
                 $reportWidths+=@(17,17)
             }
+            $visibleColumns=$reportWidths.Count
+            for($i=0;$i -lt $Environments.Count;$i++){
+                $fullHashColumn=Get-ColumnLetter ($visibleColumns+1+$i)
+                $groups.Add((New-Cell ($fullHashColumn+'6') $styles.Group $(if($i -eq 0){'SHA-256（全64桁）'})))
+                $headers.Add((New-Cell ($fullHashColumn+'7') $styles.Header $Environments[$i].Name))
+                $reportWidths+=72
+            }
             $reportRows.Add((New-Row 6 20 $groups.ToArray()))
             $reportRows.Add((New-Row 7 22 $headers.ToArray()))
             $linkNodes=New-Object 'Collections.Generic.List[string]'
@@ -165,6 +176,7 @@
             foreach($row in $Rows){
                 $index=$reportRows.Count+1
                 $cells=New-Object 'Collections.Generic.List[string]'
+                $fullHashes=New-Object 'Collections.Generic.List[string]'
                 $name=$row.Name
                 $comparisonDetail=$row.Reason
                 if(-not $comparisonDetail -and $row.Participants.Count){
@@ -183,6 +195,11 @@
                     $style=$styles.Text
                     if($hash -in @('（点検対象外）','（比較元なし）','未収集')){$style=$styles.Excluded}
                     elseif($row.Status -eq '不一致' -and $hash -cne $row.BasisHash){$style=$styles.Mismatch}
+                    if($hash -match '^[0-9A-F]{64}$'){
+                        $value=$hash.Substring(0,12)
+                        $fullHashColumn=Get-ColumnLetter ($visibleColumns+1+$i)
+                        $fullHashes.Add((New-Cell ($fullHashColumn+$index) $styles.Text $hash))
+                    }
                     $cell=(Get-ColumnLetter (5+2*$i))+$index
                     $linkPath=$null
                     if($Links.TryGetValue(($row.Key+'|'+$environment),[ref]$linkPath)){
@@ -199,7 +216,7 @@
                     if($date -in @('（点検対象外）','（なし）','（比較元なし）') -or -not $date){$date='—'}
                     $cells.Add((New-Cell ((Get-ColumnLetter (6+2*$i))+$index) $dateStyle $date))
                 }
-                $reportRows.Add((New-Row $index ([Math]::Min(409,14*$height+6)) $cells.ToArray()))
+                $reportRows.Add((New-Row $index ([Math]::Min(409,14*$height+6)) ($cells.ToArray()+$fullHashes.ToArray())))
             }
             $inputWidths=@(20,25,20,44,26)
             for($i=$inputWidths.Count;$i -lt $Inputs.RootHeaders.Count;$i++){$inputWidths+=26}
@@ -251,7 +268,7 @@
                 @{Label='比較元なし';Style=$styles.Excluded;Use='LOCAL欄は使わない';Text='このJAR・ZIPは収集済みの環境同士で照合します。Gitの比較元を省く設定の場合に、LOCAL欄に表示します。'}
                 @{Label='なし';Style=$styles.Text;Use='使う';Text='収集した範囲やGitの配布予定に、その資材がありません。その資材がある収集元と比べると不一致になります。'}
                 @{Label='あり';Style=$styles.Text;Use='使う';Text='環境の欄では、そのフォルダが収集先にあることを示します。LOCAL欄では、Gitの配布予定にそのフォルダが含まれています。'}
-                @{Label='ハッシュ値';Style=$styles.Text;Use='使う';Text=('欄に並ぶ長い英数字は、ファイルの中身やデータベースの定義・登録データから計算した値です。'+"`n"+'比較する欄の値が同じなら一致、違えば不一致です。')}
+                @{Label='ハッシュ値';Style=$styles.Text;Use='使う';Text=('ファイルの中身やデータベースの定義・登録データから計算したSHA-256です。一覧には先頭12桁を表示します。'+"`n"+'判定は全64桁で行います。全64桁は「比較結果」の右端の「＋」で展開できます。')}
             )
             $descriptionWidth=($inputWidths[2..4] | Measure-Object -Sum).Sum
             foreach($entry in $legend){
@@ -288,7 +305,7 @@
             if($relationships.Count){
                 Save-WorkbookPart 'xl/worksheets/_rels/sheet1.xml.rels' ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+($relationships -join '')+'</Relationships>')
             }
-            Save-Worksheet 1 $reportRows $reportWidths '<pane xSplit="4" ySplit="7" topLeftCell="E8" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="E8" sqref="E8"/>' $extras
+            Save-Worksheet 1 $reportRows $reportWidths '<pane xSplit="4" ySplit="7" topLeftCell="E8" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="E8" sqref="E8"/>' $extras $visibleColumns
         }finally{$zip.Dispose()}
         Move-Item -LiteralPath $partial -Destination $output -Force
     }finally{

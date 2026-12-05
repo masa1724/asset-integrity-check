@@ -34,6 +34,10 @@ function Get-ReportRows([string]$Path) {
     foreach($cell in $doc.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")){
         if($cell.InnerText){$columns[$cell.InnerText]=$cell.GetAttribute('r') -replace '\d',''}
     }
+    $fullHashColumns=@{}
+    foreach($cell in $doc.SelectNodes("//*[local-name()='row' and @r='7']/*[local-name()='c']")){
+        if($columns.ContainsKey($cell.InnerText)){$fullHashColumns[$cell.InnerText]=$cell.GetAttribute('r') -replace '\d',''}
+    }
     $status=@{対象外='（点検対象外）';なし='（なし）';あり='（あり）';比較元なし='（比較元なし）'}
     foreach ($row in $doc.SelectNodes("//*[local-name()='row' and number(@r)>7]")) {
         $values=@{}
@@ -44,6 +48,13 @@ function Get-ReportRows([string]$Path) {
         $hashes=@{}
         foreach($env in @('LOCAL','CICD','IT1','IT2')){
             $value=if($columns.ContainsKey($env)){($values[$columns[$env]] -split "`n",2)[0]}else{'未収集'}
+            if($value -cmatch '^[A-F0-9]{12}$'){
+                $fullHash=if($fullHashColumns.ContainsKey($env)){$values[$fullHashColumns[$env]]}
+                if($fullHash -cnotmatch '^[A-F0-9]{64}$' -or -not $fullHash.StartsWith($value,[StringComparison]::Ordinal)){
+                    throw "The shortened hash does not match the full hash for $env in row $($row.GetAttribute('r'))."
+                }
+                $value=$fullHash
+            }
             $hashes[$env]=if($status.ContainsKey($value)){$status[$value]}else{$value}
         }
         [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['C'];ComparisonDetail=$values['D']}

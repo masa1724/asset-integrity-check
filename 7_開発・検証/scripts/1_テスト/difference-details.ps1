@@ -137,7 +137,8 @@ $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
 $readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText
 $sharingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A4']").InnerText
-if($readingNote -cnotlike '*「判定」*「比較状況」*「差分を開く」*' -or $sharingNote -cnotlike '*Excel*diff*同じ場所*'){
+if($readingNote -cnotlike '*「判定」*「比較状況」*「差分を開く」*' -or
+    $sharingNote -cnotlike '*先頭12桁*全64桁*「＋」*Excel*diff*同じ場所*'){
     throw 'Missing instructions for reading the report and sharing it with its diff folder.'
 }
 $matchCount=@($reportRows|Where-Object Status -ceq '一致').Count
@@ -177,6 +178,9 @@ foreach($label in $expectedUse.Keys){
     }
     if($label -ceq '未収集' -and (-not $description.InnerText.Contains('登録データ') -or -not $description.InnerText.Contains('フォルダの有無'))){
         throw 'Missing concrete examples of uncollected assets.'
+    }
+    if($label -ceq 'ハッシュ値' -and $description.InnerText -cnotlike '*先頭12桁*判定は全64桁*「＋」*'){
+        throw 'Missing Excel instructions for the shortened hash display and the full hashes.'
     }
 }
 $expectedGuide=@{

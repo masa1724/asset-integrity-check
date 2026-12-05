@@ -216,11 +216,22 @@ foreach($header in @(@{Cell='I6';Name='IT1'},@{Cell='K6';Name='IT2'})){
 }
 $filter=$cicdSheet.SelectSingleNode("//*[local-name()='autoFilter']")
 $dataRows=@($cicdSheet.SelectNodes("//*[local-name()='row' and number(@r)>7]"))
-if(-not $dataRows.Count -or -not $filter -or $filter.GetAttribute('ref') -cne ('A7:L'+$dataRows[-1].GetAttribute('r')) -or $filter.HasChildNodes -or @($dataRows|Where-Object{$_.GetAttribute('hidden') -in @('1','true')}).Count){throw 'The asset table must have a filter with all rows visible.'}
+if(-not $dataRows.Count -or -not $filter -or $filter.GetAttribute('ref') -cne ('A7:P'+$dataRows[-1].GetAttribute('r')) -or
+    $filter.HasChildNodes -or @($dataRows|Where-Object{$_.GetAttribute('hidden') -in @('1','true')}).Count){
+    throw 'The filter must sort the full hash columns together with the visible asset columns and initially show all rows.'
+}
 $headers=@($cicdSheet.SelectNodes("//*[local-name()='row' and @r='7']/*[local-name()='c']") | ForEach-Object {$_.InnerText})
 if(($headers[0..3] -join '/') -cne '区分/資材名/判定/比較状況'){throw 'Category, asset name, decision and comparison details must be separate filterable columns.'}
 $categoryColumn=$cicdSheet.SelectSingleNode("//*[local-name()='col' and @min='1' and @max='1']")
 if(-not $categoryColumn -or $categoryColumn.GetAttribute('width') -cne '11'){throw 'The report category column has the wrong width.'}
+$hiddenColumns=@($cicdSheet.SelectNodes("//*[local-name()='col' and @hidden='1' and @outlineLevel='1']") | ForEach-Object {$_.GetAttribute('min')})
+$outline=$cicdSheet.SelectSingleNode("//*[local-name()='outlinePr' and @summaryRight='0']")
+$toggle=$cicdSheet.SelectSingleNode("//*[local-name()='col' and @min='12' and @collapsed='1' and not(@hidden)]")
+$hashHeaders=@($headers[12..15])
+if(($hiddenColumns -join ',') -cne '13,14,15,16' -or -not $outline -or -not $toggle -or
+    ($hashHeaders -join ',') -cne 'LOCAL,CICD,IT1,IT2'){
+    throw 'The full hashes must start collapsed to the right of the comparison table, in environment order.'
+}
 $pane=$cicdSheet.SelectSingleNode("//*[local-name()='pane']")
 if(-not $pane -or $pane.GetAttribute('state') -cne 'frozen' -or $pane.GetAttribute('xSplit') -cne '4' -or
     $pane.GetAttribute('ySplit') -cne '7' -or $pane.GetAttribute('topLeftCell') -cne 'E8'){
@@ -233,6 +244,9 @@ $book=Read-XlsxXml $report 'xl/workbook.xml'
 if((@($book.SelectNodes("//*[local-name()='sheet']")|ForEach-Object{$_.GetAttribute('name')}) -join ',') -cne '比較結果,比較に使ったデータ'){throw 'The report sheets are missing or out of order.'}
 if(@(Get-ReportDifferencePages $report).Count){throw 'Equal assets have difference links.'}
 $inputSheet=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
+if($inputSheet.SelectSingleNode("//*[local-name()='outlinePr' or (local-name()='col' and @hidden='1')]")){
+    throw 'The report data sheet unexpectedly contains hidden hash columns.'
+}
 foreach($name in @('CICD','IT1','IT2')){
     if(-not $inputSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'A') and .='$name']")){throw 'The collection table did not use Common_EnvironmentId.'}
 }
@@ -251,7 +265,17 @@ if((Test-Path -LiteralPath $oldMetadata) -or (Test-Path -LiteralPath $oldChecksu
    -not $persisted.LocalUpdatedUTC){throw 'Snapshot front matter did not replace the sidecar with all update/acquisition records.'}
 if(-not (Test-Path (Join-Path $testRoot '2_Git資材の取得/outputs/git-sync.json')) -or -not (Test-Path (Join-Path $testRoot '3_ローカルDB最新化/outputs/db-update.json'))){throw 'Function execution records were not written into their own outputs.'}
 $zip=[IO.Compression.ZipFile]::OpenRead($report)
-try{foreach($entry in $zip.Entries){if(-not $entry.FullName.EndsWith('.xml')){continue};$reader=New-Object IO.StreamReader ($entry.Open());try{$text=$reader.ReadToEnd();foreach($secret in @('local-secret','ci-secret','UNCOMMITTED_SOURCE','ORIGINAL_VALUE')){if($text.Contains($secret)){throw 'Credentials or body content leaked into the workbook.'}}}finally{$reader.Dispose()}}}finally{$zip.Dispose()}
+try{foreach($entry in $zip.Entries){
+    if($entry.FullName -match '^xl/(comments|threadedComments)'){throw 'The Excel report must not contain cell notes.'}
+    if(-not $entry.FullName.EndsWith('.xml')){continue}
+    $reader=New-Object IO.StreamReader ($entry.Open())
+    try{
+        $text=$reader.ReadToEnd()
+        foreach($secret in @('local-secret','ci-secret','UNCOMMITTED_SOURCE','ORIGINAL_VALUE')){
+            if($text.Contains($secret)){throw 'Credentials or body content leaked into the workbook.'}
+        }
+    }finally{$reader.Dispose()}
+}}finally{$zip.Dispose()}
 Test-Compare 0 -Files @($results[1],$results[2]) -NoLocal
 if((Test-Path -LiteralPath (Join-Path (Split-Path $report -Parent) 'snapshots/LOCAL_snapshot.txt')) -or (Get-Sha $firstReport) -cne $firstReportHash){
     throw 'An environment-only run included a baseline or modified an earlier report.'
@@ -308,6 +332,34 @@ if(-not @(Get-ReportRows $report|Where-Object{$_.B.EndsWith('（0byteマーカ�
 [void](Save-Result IT2 ($referenceRecords|Where-Object{-not $_.StartsWith('B|D|')}));Test-Compare 2
 [void](Save-Result IT2 $referenceRecords)
 Write-Host 'PASS: captured DB/Git input metadata, available-only comparison, differences, missing marker and corrupt body rejection'
+# Use two hash-only fixture records that agree in the displayed prefix.
+$sharedPrefix='0123456789AB'
+$it1Hash=$sharedPrefix+('0'*52)
+$it2Hash=$sharedPrefix+('1'*52)
+$assetName='app/same-prefix.bin'
+$manifestKey='F|'+(Get-HexKey $assetName)+'|'
+try{
+    [void](Save-Result IT1 ($referenceRecords+@($manifestKey+$it1Hash)))
+    [void](Save-Result IT2 ($referenceRecords+@($manifestKey+$it2Hash)))
+    Test-Compare 1 -Files @($results[1],$results[2]) -NoLocal
+    $hashRow=Get-ReportRows $report | Where-Object B -ceq $assetName
+    if(-not $hashRow -or $hashRow.Decision -cne '不一致' -or $hashRow.E -cne $it1Hash -or $hashRow.F -cne $it2Hash){
+        throw 'The two full hashes with the same visible prefix must produce a mismatch.'
+    }
+    $hashSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
+    $left=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='G$($hashRow.Index)']")
+    $right=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='I$($hashRow.Index)']")
+    if($left.InnerText -cne $sharedPrefix -or $right.InnerText -cne ($sharedPrefix+"`n差分を開く") -or
+        $left.GetAttribute('s') -ceq $right.GetAttribute('s')){
+        throw 'Matching visible prefixes must still retain mismatch styling and a difference link.'
+    }
+    $prefixPage=Get-ReportDifferencePages $report | Where-Object Name -ceq $assetName
+    if(-not $prefixPage -or $prefixPage.Environment -cne 'IT2'){throw 'The same-prefix mismatch has no working difference link.'}
+}finally{
+    [void](Save-Result IT1 $referenceRecords)
+    [void](Save-Result IT2 $referenceRecords)
+}
+Write-Host 'PASS: twelve displayed digits, full comparison and links for matching prefixes, and collapsed full hashes without cell notes'
 # Collect using a direct copy of the config, collection and shared folders.
 $carried=Join-Path $testRoot 'copied-collector'
 $carriedConfigs=Join-Path $carried '1_設定';New-Item -ItemType Directory -Path $carriedConfigs -Force|Out-Null
@@ -391,7 +443,7 @@ if(Test-Path -LiteralPath $Bash){
         throw 'The saved Linux snapshot differs from the TAR member.'
     }
     $comparisonSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-    $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")|ForEach-Object{$_.InnerText}|Where-Object{$_})
+    $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")|ForEach-Object{$_.InnerText}|Where-Object{$_ -and $_ -cne 'SHA-256（全64桁）'})
     if(($headers -join ',') -cne 'CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='H7']").InnerText -cne '資材日時'){
         throw 'Asset times are not appended in the configured environment order.'
     }

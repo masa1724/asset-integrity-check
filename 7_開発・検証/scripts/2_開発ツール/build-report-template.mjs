@@ -11,10 +11,18 @@ if (['--verify', '--verify-archives'].includes(mode)) {
   if (book.worksheets.getItemAt(0).name !== result.name || book.worksheets.getItemAt(1).name !== inputs.name) {
     throw new Error('The two report sheets are out of order.');
   }
-  const headers = result.getRange('A7:DV7').values[0].filter(Boolean);
-  if (headers.length < 6 || (headers.length - 4) % 2 !== 0 || headers.slice(0, 4).join('/') !== '区分/資材名/判定/比較状況' ||
-      !headers.slice(4).every((value, index) => value === (index % 2 ? '資材日時' : 'ハッシュ・状態'))) {
+  const [groups, headers] = result.getRange('A6:GE7').values;
+  const fullHashStart = groups.indexOf('SHA-256（全64桁）');
+  const environmentCount = (fullHashStart - 4) / 2;
+  if (!Number.isInteger(environmentCount) || environmentCount < 1 || headers.slice(0, 4).join('/') !== '区分/資材名/判定/比較状況' ||
+      !headers.slice(4, fullHashStart).every((value, index) => value === (index % 2 ? '資材日時' : 'ハッシュ・状態'))) {
     throw new Error('Unexpected comparison headers.');
+  }
+  const fullHashHeaders = headers.slice(fullHashStart).filter(Boolean);
+  const environments = groups.slice(4, fullHashStart).filter(Boolean);
+  if (fullHashHeaders.length !== environmentCount || environments.length !== environmentCount ||
+      !fullHashHeaders.every((name, index) => name === environments[index])) {
+    throw new Error('Full hash headers do not match the report environments.');
   }
   if (mode === '--verify-archives' && !result.getRange('B8:B150').values.some((row) => String(row[0]).includes('!/'))) {
     throw new Error('No archive entry found in the report.');
