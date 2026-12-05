@@ -126,7 +126,7 @@
             $reportRows=New-Object 'Collections.Generic.List[string]'
             $reportRows.Add((New-Row 1 14 @()))
             $reportRows.Add((New-Row 2 24 (New-Cell 'A2' $styles.Title '資材の比較結果')))
-            $reportRows.Add((New-Row 3 18 (New-Cell 'A3' $styles.Text '「判定」で不一致・比較不可を確認します。不一致の詳細は、該当する環境の「差分を開く」で確認できます。')))
+            $reportRows.Add((New-Row 3 18 (New-Cell 'A3' $styles.Text '「判定」で結果を、「比較状況」で比較対象や比較不可の理由を確認します。差分は環境欄の「差分を開く」から確認できます。')))
             $reportRows.Add((New-Row 4 18 (New-Cell 'A4' $styles.Muted '差分も共有・移動するときは、このExcelと diff フォルダを同じ場所に置いてください。')))
             $diffCount=@($Rows|Where-Object{$_.Status -eq '不一致'}).Count
             $unavailableCount=@($Rows|Where-Object{$_.Status -eq '比較不可'}).Count
@@ -136,9 +136,9 @@
                 (New-Cell 'E5' $styles.Section ($legendTitle+'を開く'))
             )))
 
-            $reportWidths=@(13,28,21)
+            $reportWidths=@(11,28,12,28)
             $merges=New-Object 'Collections.Generic.List[string]'
-            foreach($range in @('A2:C2','A3:H3','A4:H4','A5:D5','E5:G5')){
+            foreach($range in @('A2:D2','A3:H3','A4:H4','A5:D5','E5:G5')){
                 $merges.Add('<mergeCell ref="'+$range+'"/>')
             }
             $groups=New-Object 'Collections.Generic.List[string]'
@@ -146,8 +146,9 @@
             $headers.Add((New-Cell 'A7' $styles.Header '区分'))
             $headers.Add((New-Cell 'B7' $styles.Header '資材名'))
             $headers.Add((New-Cell 'C7' $styles.Header '判定'))
+            $headers.Add((New-Cell 'D7' $styles.Header '比較状況'))
             for($i=0;$i -lt $Environments.Count;$i++){
-                $hashColumn=Get-ColumnLetter (4+2*$i);$dateColumn=Get-ColumnLetter (5+2*$i)
+                $hashColumn=Get-ColumnLetter (5+2*$i);$dateColumn=Get-ColumnLetter (6+2*$i)
                 $groups.Add((New-Cell ($hashColumn+'6') $styles.Group $Environments[$i].Name))
                 $groups.Add((New-Cell ($dateColumn+'6') $styles.Group ''))
                 $merges.Add('<mergeCell ref="'+$hashColumn+'6:'+$dateColumn+'6"/>')
@@ -165,11 +166,15 @@
                 $index=$reportRows.Count+1
                 $cells=New-Object 'Collections.Generic.List[string]'
                 $name=$row.Name
-                $decision=$row.Status+$(if($row.Reason){"`n"+$row.Reason})
+                $comparisonDetail=$row.Reason
+                if(-not $comparisonDetail -and $row.Participants.Count){
+                    $comparisonDetail=($row.Participants -join '・')+'で比較'
+                }
                 $cells.Add((New-Cell "A$index" $styles.Text $row.Category))
                 $cells.Add((New-Cell "B$index" $styles.Text $name))
-                $cells.Add((New-Cell "C$index" $decisionStyles[$row.Status] $decision))
-                $height=[Math]::Max((Get-TextLines $name $reportWidths[1]),(Get-TextLines $decision $reportWidths[2]))
+                $cells.Add((New-Cell "C$index" $decisionStyles[$row.Status] $row.Status))
+                $cells.Add((New-Cell "D$index" $styles.Text $comparisonDetail))
+                $height=[Math]::Max((Get-TextLines $name $reportWidths[1]),(Get-TextLines $comparisonDetail $reportWidths[3]))
                 $assetTime=$AssetTimestamps[$row.Key]
                 for($i=0;$i -lt $Environments.Count;$i++){
                     $environment=$Environments[$i].Name
@@ -178,7 +183,7 @@
                     $style=$styles.Text
                     if($hash -in @('（点検対象外）','（比較元なし）','未収集')){$style=$styles.Excluded}
                     elseif($row.Status -eq '不一致' -and $hash -cne $row.BasisHash){$style=$styles.Mismatch}
-                    $cell=(Get-ColumnLetter (4+2*$i))+$index
+                    $cell=(Get-ColumnLetter (5+2*$i))+$index
                     $linkPath=$null
                     if($Links.TryGetValue(($row.Key+'|'+$environment),[ref]$linkPath)){
                         $id='rDiff'+($linkNodes.Count+1)
@@ -187,12 +192,12 @@
                         $relationships.Add('<Relationship Id="'+$id+'" Type="'+$relationshipNs+'/hyperlink" Target="'+$target+'" TargetMode="External"/>')
                         $value+="`n差分を開く";$style=$styles.Link
                     }
-                    $height=[Math]::Max($height,(Get-TextLines $value ($reportWidths[3]+2)))
+                    $height=[Math]::Max($height,(Get-TextLines $value ($reportWidths[4]+2)))
                     $cells.Add((New-Cell $cell $style $value))
                     $date=if($assetTime){$assetTime[$i]}else{$null}
                     $dateStyle=if($date -is [DateTime]){$styles.Date}else{$styles.Muted}
                     if($date -in @('（点検対象外）','（なし）','（比較元なし）') -or -not $date){$date='—'}
-                    $cells.Add((New-Cell ((Get-ColumnLetter (5+2*$i))+$index) $dateStyle $date))
+                    $cells.Add((New-Cell ((Get-ColumnLetter (6+2*$i))+$index) $dateStyle $date))
                 }
                 $reportRows.Add((New-Row $index ([Math]::Min(409,14*$height+6)) $cells.ToArray()))
             }
@@ -230,7 +235,7 @@
             Add-GuideNotes $inputRows $legendMerges '判定欄の見方' @(
                 @{Label='一致（緑）';Style=$styles.Match;Text='比較できた範囲で、資材の内容や有無が一致しています。'}
                 @{Label='不一致（赤）';Style=$styles.Mismatch;Text='比較できた範囲で、資材の内容や有無が異なります。色が付いた環境の欄にある「差分を開く」で詳しく確認できます。'}
-                @{Label='比較不可（黄）';Style=$styles.Unavailable;Text='比較できる収集元が2つ未満か、対象のJAR・ZIPがどの収集元にもありません。各行の理由は「判定」欄に表示します。'}
+                @{Label='比較不可（黄）';Style=$styles.Unavailable;Text='比較できる収集元が2つ未満か、対象のJAR・ZIPがどの収集元にもありません。各行の理由は「比較状況」欄に表示します。'}
             ) $noteWidth
             $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
             $headerRow=$inputRows.Count+1
@@ -283,7 +288,7 @@
             if($relationships.Count){
                 Save-WorkbookPart 'xl/worksheets/_rels/sheet1.xml.rels' ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+($relationships -join '')+'</Relationships>')
             }
-            Save-Worksheet 1 $reportRows $reportWidths '<pane xSplit="3" ySplit="7" topLeftCell="D8" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="D8" sqref="D8"/>' $extras
+            Save-Worksheet 1 $reportRows $reportWidths '<pane xSplit="4" ySplit="7" topLeftCell="E8" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="E8" sqref="E8"/>' $extras
         }finally{$zip.Dispose()}
         Move-Item -LiteralPath $partial -Destination $output -Force
     }finally{

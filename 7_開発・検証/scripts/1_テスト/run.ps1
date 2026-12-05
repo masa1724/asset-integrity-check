@@ -210,19 +210,21 @@ if((Get-Sha $report) -cne $firstReportHash){throw 'A concurrent comparison repla
 if(Test-Path -LiteralPath (Join-Path $reportDir '.comparison.lock')){throw 'The comparison lock was not cleaned up.'}
 Write-Host 'PASS: the comparison lock prevents a second run from collecting local data or replacing the report'
 $cicdSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='F6']").InnerText -cne 'CICD' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='F8']").InnerText -cne '対象外'){throw 'CICD report header or excluded FILE scope is wrong.'}
-foreach($header in @(@{Cell='H6';Name='IT1'},@{Cell='J6';Name='IT2'})){
+if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='G6']").InnerText -cne 'CICD' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='G8']").InnerText -cne '対象外'){throw 'CICD report header or excluded FILE scope is wrong.'}
+foreach($header in @(@{Cell='I6';Name='IT1'},@{Cell='K6';Name='IT2'})){
     if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='$($header.Cell)']").InnerText -cne $header.Name){throw 'A report header did not use Common_EnvironmentId.'}
 }
 $filter=$cicdSheet.SelectSingleNode("//*[local-name()='autoFilter']")
 $dataRows=@($cicdSheet.SelectNodes("//*[local-name()='row' and number(@r)>7]"))
-if(-not $dataRows.Count -or -not $filter -or $filter.GetAttribute('ref') -cne ('A7:K'+$dataRows[-1].GetAttribute('r')) -or $filter.HasChildNodes -or @($dataRows|Where-Object{$_.GetAttribute('hidden') -in @('1','true')}).Count){throw 'The asset table must have a filter with all rows visible.'}
+if(-not $dataRows.Count -or -not $filter -or $filter.GetAttribute('ref') -cne ('A7:L'+$dataRows[-1].GetAttribute('r')) -or $filter.HasChildNodes -or @($dataRows|Where-Object{$_.GetAttribute('hidden') -in @('1','true')}).Count){throw 'The asset table must have a filter with all rows visible.'}
 $headers=@($cicdSheet.SelectNodes("//*[local-name()='row' and @r='7']/*[local-name()='c']") | ForEach-Object {$_.InnerText})
-if(($headers[0..2] -join '/') -cne '区分/資材名/判定'){throw 'Category, asset name and decision must be separate filterable columns.'}
+if(($headers[0..3] -join '/') -cne '区分/資材名/判定/比較状況'){throw 'Category, asset name, decision and comparison details must be separate filterable columns.'}
+$categoryColumn=$cicdSheet.SelectSingleNode("//*[local-name()='col' and @min='1' and @max='1']")
+if(-not $categoryColumn -or $categoryColumn.GetAttribute('width') -cne '11'){throw 'The report category column has the wrong width.'}
 $pane=$cicdSheet.SelectSingleNode("//*[local-name()='pane']")
-if(-not $pane -or $pane.GetAttribute('state') -cne 'frozen' -or $pane.GetAttribute('xSplit') -cne '3' -or
-    $pane.GetAttribute('ySplit') -cne '7' -or $pane.GetAttribute('topLeftCell') -cne 'D8'){
-    throw 'The asset identity, decision and headers must remain visible when scrolling.'
+if(-not $pane -or $pane.GetAttribute('state') -cne 'frozen' -or $pane.GetAttribute('xSplit') -cne '4' -or
+    $pane.GetAttribute('ySplit') -cne '7' -or $pane.GetAttribute('topLeftCell') -cne 'E8'){
+    throw 'The asset identity, decision, comparison details and headers must remain visible when scrolling.'
 }
 $categories=@(Get-ReportRows $report|Where-Object{$_.Index -gt 1}|Select-Object -ExpandProperty A -Unique)
 foreach($category in @('FILE','S3','DB(DDL)','DB(DML)')){if($category -cnotin $categories){throw 'A report category does not use the canonical physical name.'}}
@@ -390,19 +392,19 @@ if(Test-Path -LiteralPath $Bash){
     }
     $comparisonSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
     $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")|ForEach-Object{$_.InnerText}|Where-Object{$_})
-    if(($headers -join ',') -cne 'CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='G7']").InnerText -cne '資材日時'){
+    if(($headers -join ',') -cne 'CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='H7']").InnerText -cne '資材日時'){
         throw 'Asset times are not appended in the configured environment order.'
     }
     foreach($check in @(
-        @{Name='table:[dbo].[CodeMaster]';Column='G';Expected=[datetime]'2026-12-01T10:00:00'}
-        @{Name='table:[dbo].[CodeMaster]';Column='I';Expected=[datetime]'2026-12-02T11:00:00'}
-        @{Name='app/app.txt';Column='E';Expected='—'}
-        @{Name='app/app.txt';Column='G';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
-        @{Name='app/app.txt';Column='I';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='G';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='I';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='G';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='I';Expected='未取得'}
+        @{Name='table:[dbo].[CodeMaster]';Column='H';Expected=[datetime]'2026-12-01T10:00:00'}
+        @{Name='table:[dbo].[CodeMaster]';Column='J';Expected=[datetime]'2026-12-02T11:00:00'}
+        @{Name='app/app.txt';Column='F';Expected='—'}
+        @{Name='app/app.txt';Column='H';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
+        @{Name='app/app.txt';Column='J';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='H';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='J';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='H';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='J';Expected='未取得'}
     )){
         $assetRow=@(Get-ReportRows $report|Where-Object{$_.B -ceq $check.Name})[0]
         $cell=$comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='$($check.Column)$($assetRow.Index)']")
@@ -452,9 +454,9 @@ $stgRecords=@($referenceRecords|Where-Object{$_ -notmatch '^(F\||B\|F\|)'})
 $stgResult=Save-Result STG $stgRecords 'ddl,data,s3'
 Test-Compare 0 -Files ($results+@($stgResult))
 $dynamic=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='H6']").InnerText -cne 'STG'){throw 'Copied environment config did not add the ordered report column.'}
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='H8']").InnerText -cne '対象外'){throw 'The copied config scope was not applied.'}
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='I7']").InnerText -cne '資材日時'){throw 'The added environment has no asset timestamp column.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='I6']").InnerText -cne 'STG'){throw 'Copied environment config did not add the ordered report column.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='I8']").InnerText -cne '対象外'){throw 'The copied config scope was not applied.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='J7']").InnerText -cne '資材日時'){throw 'The added environment has no asset timestamp column.'}
 $workflowLog=Join-Path $testRoot 'workflow-report.log'
 & (Join-Path $scripts '5_比較レポート作成/scripts/Run-Comparison.ps1') -ConfigDirectory $configs -Results ($results+@($stgResult)) -ReportDirectory (Join-Path $testRoot 'workflow-report') *> $workflowLog
 if($LASTEXITCODE -ne 0){throw "The full comparison entry point failed. See $workflowLog"}

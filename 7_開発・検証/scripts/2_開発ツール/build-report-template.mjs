@@ -11,9 +11,9 @@ if (['--verify', '--verify-archives'].includes(mode)) {
   if (book.worksheets.getItemAt(0).name !== result.name || book.worksheets.getItemAt(1).name !== inputs.name) {
     throw new Error('The two report sheets are out of order.');
   }
-  const headers = result.getRange('A7:DU7').values[0].filter(Boolean);
-  if (headers.length < 5 || (headers.length - 3) % 2 !== 0 || headers.slice(0, 3).join('/') !== '区分/資材名/判定' ||
-      !headers.slice(3).every((value, index) => value === (index % 2 ? '資材日時' : 'ハッシュ・状態'))) {
+  const headers = result.getRange('A7:DV7').values[0].filter(Boolean);
+  if (headers.length < 6 || (headers.length - 4) % 2 !== 0 || headers.slice(0, 4).join('/') !== '区分/資材名/判定/比較状況' ||
+      !headers.slice(4).every((value, index) => value === (index % 2 ? '資材日時' : 'ハッシュ・状態'))) {
     throw new Error('Unexpected comparison headers.');
   }
   if (mode === '--verify-archives' && !result.getRange('B8:B150').values.some((row) => String(row[0]).includes('!/'))) {

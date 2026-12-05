@@ -92,7 +92,7 @@ $pageLinks=Write-DifferencePages $details
 $reportRows=@(foreach($row in $rows){
     $left=if($leftAssets.ContainsKey($row.Key)){$leftAssets[$row.Key].Hash}else{'（なし）'}
     $right=if($rightAssets.ContainsKey($row.Key)){$rightAssets[$row.Key].Hash}else{'（なし）'}
-    [pscustomobject]@{Key=$row.Key;Name=$row.Name;Category=$row.Category;Status=$(if($left -ceq $right){'一致'}else{'不一致'});Reason='';BasisHash=$left;EnvironmentHashes=@{IT1=$left;IT2=$right}}
+    [pscustomobject]@{Key=$row.Key;Name=$row.Name;Category=$row.Category;Status=$(if($left -ceq $right){'一致'}else{'不一致'});Reason='';Participants=@('IT1','IT2');BasisHash=$left;EnvironmentHashes=@{IT1=$left;IT2=$right}}
 })
 Write-ExcelReport $report $reportRows $profiles @{GitRows=@();EnvironmentRows=@();RootHeaders=@('区分','比較ID');RootRows=@()} $pageLinks @{}
 $links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
@@ -137,7 +137,7 @@ $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
 $readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText
 $sharingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A4']").InnerText
-if($readingNote -cnotlike '*「判定」*「差分を開く」*' -or $sharingNote -cnotlike '*Excel*diff*同じ場所*'){
+if($readingNote -cnotlike '*「判定」*「比較状況」*「差分を開く」*' -or $sharingNote -cnotlike '*Excel*diff*同じ場所*'){
     throw 'Missing instructions for reading the report and sharing it with its diff folder.'
 }
 $matchCount=@($reportRows|Where-Object Status -ceq '一致').Count
@@ -180,7 +180,7 @@ foreach($label in $expectedUse.Keys){
     }
 }
 $expectedGuide=@{
-    '一致（緑）'='*内容や有無が一致*';'不一致（赤）'='*差分を開く*';'比較不可（黄）'='*2つ未満*判定*'
+    '一致（緑）'='*内容や有無が一致*';'不一致（赤）'='*差分を開く*';'比較不可（黄）'='*2つ未満*比較状況*'
     '基準'='*LOCALが基準*最も左*';'資材日時'='*JST*作成日時*SQL Server*';'収集日時'='*取得した日時*JST*'
     '未取得'='*資材日時の記録がありません*';'—'='*日時を表示しない*';'!/'='*release.zip!/added.txt*'
     '（IT1）など'='*環境別の行*';'table:・sequence:'='*テーブル定義*シーケンス定義*'

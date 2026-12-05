@@ -163,6 +163,9 @@ if($identityFile.C -cne $identityFile.E -or $identityFile.F -cne '（点検対�
 }
 $common=@($rows|Where-Object{$_.B -ceq 'app/logging.conf'})[0]
 if($common.C -cne $common.E -or $common.C -cne $common.F){throw 'Shared files no longer use the common comparison.'}
+if($common.Decision -cne '一致' -or $common.ComparisonDetail -cne 'LOCAL・IT1・IT2・IT3で比較'){
+    throw 'The report did not separate the match verdict from its four comparison sources.'
+}
 $folder=@($rows|Where-Object{$_.B -ceq 'app/it1-only/'})[0]
 if($folder.C -cne '（あり）' -or $folder.E -cne '（あり）' -or $folder.F -cne '（点検対象外）' -or $folder.Decision -cnotlike '一致*'){throw 'The directory planned for IT1 was not matched.'}
 $commonFolder=@($rows|Where-Object{$_.B -ceq 'app/conf/'})[0]
@@ -171,7 +174,10 @@ $it1=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT1）'})[0]
 $it2=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT2）'})[0]
 if($it1.C -ceq $it2.C -or $it1.F -cne '（点検対象外）' -or $it2.E -cne '（点検対象外）'){throw 'Different release expectations were not isolated by environment.'}
 $sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-$timestamp=$sheet.SelectSingleNode("//*[local-name()='c' and @r='G$($it1.Index)']")
+if($sheet.SelectSingleNode("//*[local-name()='c' and @r='K6']").InnerText -cne 'IT3'){
+    throw 'The configured IT3 environment was omitted from the report.'
+}
+$timestamp=$sheet.SelectSingleNode("//*[local-name()='c' and @r='H$($it1.Index)']")
 $expectedDate=[DateTimeOffset]::FromUnixTimeSeconds(1760000000).UtcDateTime.AddHours(9)
 if($timestamp.InnerText -notmatch '^[0-9]+([.][0-9]+)?$' -or [Math]::Abs(([DateTime]::FromOADate([double]$timestamp.InnerText)-$expectedDate).TotalSeconds) -gt 1){throw 'The mapped row lost the deployed file timestamp.'}
 $inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
@@ -185,7 +191,9 @@ $directoryReport=Compare-Case 'git-directory-presence' 1 $directoryChanges
 $directoryRows=@(Get-ReportRows $directoryReport)
 $extraDirectory=@($directoryRows|Where-Object{$_.B -ceq 'app/cache/'})[0]
 if($extraDirectory.C -cne '（なし）' -or $extraDirectory.E -cne '（あり）' -or $extraDirectory.F -cne '（あり）' -or
-    $extraDirectory.Decision -cnotlike '不一致*'){throw 'A shared empty directory outside the Git plan was not detected.'}
+    $extraDirectory.Decision -cne '不一致' -or $extraDirectory.ComparisonDetail -cne '基準はLOCAL'){
+    throw 'A shared empty directory did not show a mismatch with its comparison basis in a separate cell.'
+}
 $missingDirectory=@($directoryRows|Where-Object{$_.B -ceq 'app/required/'})[0]
 if($missingDirectory.C -cne '（あり）' -or $missingDirectory.E -cne '（なし）' -or $missingDirectory.F -cne '（なし）' -or
     $missingDirectory.Decision -cnotlike '不一致*'){throw 'A planned directory missing from all environments was not detected.'}
@@ -266,7 +274,7 @@ foreach($path in @('app/variants/app-it2.tmpl','app/draft.txt','app/it1-only.con
 
 $report=Compare-Case 'without-local' 2 @($equal[0],$equal[1]) -WithoutLocal
 $rows=@(Get-ReportRows $report)
-if(@($rows|Where-Object{$_.B -like 'app/conf/app.conf（*' -and $_.Decision -like '比較不可*Git資材が未収集'}).Count -ne 2){
+if(@($rows|Where-Object{$_.B -like 'app/conf/app.conf（*' -and $_.Decision -ceq '比較不可' -and $_.ComparisonDetail -ceq '環境別のGit資材が未収集'}).Count -ne 2){
     throw 'The environment-only report compared intentional release variants directly.'
 }
 $local.Compare_FileSets.app.Recursive=$false

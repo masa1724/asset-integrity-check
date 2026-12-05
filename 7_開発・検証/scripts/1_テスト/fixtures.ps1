@@ -46,7 +46,7 @@ function Get-ReportRows([string]$Path) {
             $value=if($columns.ContainsKey($env)){($values[$columns[$env]] -split "`n",2)[0]}else{'未収集'}
             $hashes[$env]=if($status.ContainsKey($value)){$status[$value]}else{$value}
         }
-        [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['C']}
+        [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['C'];ComparisonDetail=$values['D']}
     }
 }
 

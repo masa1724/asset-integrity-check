@@ -100,11 +100,17 @@ foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/�
 }
 foreach($name in @('only_it1_files/root.txt','only_it1_s3/root.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
-    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne '（点検対象外）' -or $row.Decision -cne "比較不可`n比較対象がIT1のみ"){throw "An asset with a root only in IT1 was omitted or reported as missing: $name"}
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne '（点検対象外）' -or
+        $row.Decision -cne '比較不可' -or $row.ComparisonDetail -cne '比較対象がIT1のみ'){
+        throw "An asset with a root only in IT1 was omitted or reported as missing: $name"
+    }
 }
 foreach($name in @('both_files/root.txt','both_s3/root.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
-    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne $row.E -or $row.Decision -cne "一致`nIT1・IT2で比較"){throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"}
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne $row.E -or
+        $row.Decision -cne '一致' -or $row.ComparisonDetail -cne 'IT1・IT2で比較'){
+        throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"
+    }
 }
 $inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
 if(-not $inputs.DocumentElement.InnerText.Contains('直下のみ') -or -not $inputs.DocumentElement.InnerText.Contains('設定なし')){throw 'The root mapping omitted a captured depth policy or an unconfigured root.'}
