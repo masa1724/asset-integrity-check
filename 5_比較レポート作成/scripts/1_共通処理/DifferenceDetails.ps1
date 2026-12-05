@@ -158,11 +158,13 @@ function Get-DifferenceFileName([string]$Key,[string]$Name,[string]$Extension,[i
     return $kind+'-'+$label+$suffix
 }
 
-function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
-    $cacheKey=$Source.Name+'|'+$Key
-    if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
+function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[string]$SourceName) {
     if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Path='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true;Decompiled=$false}}
     $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null;$decompiled=$false
+    $fileKey=$Key
+    if($kind -in @('F','S','A') -and $Name -cne $records[0].Name){$fileKey+='|'+$Name}
+    $cacheKey=$Source.Name+'|'+$fileKey
+    if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
     $hintKind=if($kind -eq 'A'){$records[0].ArchiveKind}else{$kind}
     $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind $records[0].Name
     if($kind -eq 'D') {
@@ -186,10 +188,10 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
         $text='0byte・末尾 / オブジェクトが存在します。';$note='S3マーカーの存在'
     } elseif($kind -eq 'R') {
         $text='フォルダが存在します。'+"`n"+'収集元: '+$hint;$note='フォルダの有無'
-    } elseif($kind -in @('F','S') -and $Name -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
+    } elseif($kind -in @('F','S') -and $SourceName -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
         $text='アーカイブ本体のハッシュに差分があります。内部ファイルの比較結果を確認してください。'+"`n"+'収集元: '+$hint
         $canDiff=$false;$note='アーカイブ本体のバイト列差分。内部ファイルは !/ を含む行で比較します。'
-    } elseif($kind -ceq 'A' -and $records[0].ArchiveName.EndsWith('.jar',[StringComparison]::OrdinalIgnoreCase) -and $Name.EndsWith('.class',[StringComparison]::OrdinalIgnoreCase)) {
+    } elseif($kind -ceq 'A' -and $SourceName -match '(?i)\.jar\z' -and $Name.EndsWith('.class',[StringComparison]::OrdinalIgnoreCase)) {
         try{
             $text=Get-JavaClassDecompilation $Details $Source $records[0]
             $note='Eclipseプラグイン同梱のCFRで復元したJavaコード'
@@ -209,7 +211,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name) {
         else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できないため省略。参照ファイルを適切な文字コードで開いてください。'}}
     }
     $directory=Join-Path $Details.Root $Source.Name;Assert-DifferenceDirectory $directory;[void][IO.Directory]::CreateDirectory($directory)
-    $file=Get-DifferenceFileName $Key $records[0].Name $extension $Details.MaxFileNameLength
+    $file=Get-DifferenceFileName $fileKey $records[0].Name $extension $Details.MaxFileNameLength
     $path=Join-Path $directory $file
     if(Test-Path -LiteralPath $path){throw 'Unexpected existing difference content file.'}
     if($null -ne $raw){[IO.File]::WriteAllBytes($path,$raw)}else{[IO.File]::WriteAllText($path,$text,(New-Object Text.UTF8Encoding $false))}
@@ -241,16 +243,27 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
     }
     try {
         foreach($asset in $Rows){
-            $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
             $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-            $directoryRow=$asset.Key.StartsWith('R|',[StringComparison]::Ordinal)
-            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (-not $directoryRow -or $_.FileDirectoriesCollected) -and (Test-AssetInCollectionScope $_.Policies $asset.Scope $sourceName)})
+            $assetName=if($asset.PSObject.Properties['AssetName']){$asset.AssetName}else{$asset.Name}
+            if($asset.PSObject.Properties['Participants']){
+                if($asset.Status -ne '不一致'){continue}
+                $available=@($Sources|Where-Object{$_.Name -cin $asset.Participants})
+                $targetKey=$asset.TargetKey;$referenceKey=$asset.ReferenceKey
+            }else{
+                $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
+                $directoryRow=$asset.Key.StartsWith('R|',[StringComparison]::Ordinal)
+                $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (-not $directoryRow -or $_.FileDirectoriesCollected) -and (Test-AssetInCollectionScope $_.Policies $asset.Scope $sourceName)})
+                $targetKey=$asset.Key;$referenceKey=$asset.Key
+            }
             if($available.Count -lt 2){continue}
-            $basis=$available[0];$basisHash=if($basis.Assets.ContainsKey($asset.Key)){$basis.Assets[$asset.Key].Hash}else{'（なし）'}
+            $basis=$available[0]
+            $basisKey=if($basis.Name -ceq 'LOCAL'){$referenceKey}else{$targetKey}
+            $basisHash=if($basis.Assets.ContainsKey($basisKey)){$basis.Assets[$basisKey].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){
-                $targetHash=if($target.Assets.ContainsKey($asset.Key)){$target.Assets[$asset.Key].Hash}else{'（なし）'}
+                $targetHash=if($target.Assets.ContainsKey($targetKey)){$target.Assets[$targetKey].Hash}else{'（なし）'}
                 if($basisHash -ceq $targetHash){continue}
-                $left=Get-DifferenceContent $details $basis $asset.Key $asset.Name;$right=Get-DifferenceContent $details $target $asset.Key $asset.Name
+                $left=Get-DifferenceContent $details $basis $basisKey $assetName $sourceName
+                $right=Get-DifferenceContent $details $target $targetKey $assetName $sourceName
                 $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftFile=$left.Path;RightFile=$right.Path}
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}

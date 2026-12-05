@@ -2,6 +2,7 @@
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Git.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/FolderAssets.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/AssetReleaseRules.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/DB/DbSnapshot.ps1')
 function Read-SourceGitValue([string]$Folder,[string[]]$Arguments) {
     $old=$ErrorActionPreference
@@ -48,6 +49,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     $expectedDdlCommit=if($dbGit){$dbGit.Commit}
     $plan=Get-InspectionPlan $cfg $ConfigDirectory -ExpectedDdlCommit $expectedDdlCommit
     $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
+    $releasePlan=Get-AssetReleasePlan $cfg $archiveSpecs
     $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$updated=''
     if($dbGit){
         $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
@@ -70,12 +72,16 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
             $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
             $git=Get-SourceGitInfo $folder $cfg
+            $mappings=@($releasePlan.Mappings|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id})
+            $explicitPaths=@($mappings|ForEach-Object{$_.From})
+            $excluded=@($set['Exclude']|Where-Object{$_ -and $_ -cnotin $explicitPaths})
             $archivePaths=@($archiveSpecs|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id -and $_.UseReference}|ForEach-Object{$_.Path})
+            $bodyPaths=$archivePaths+@($mappings|Where-Object{$_.ReadBody}|ForEach-Object{$_.From})
             $recursive=Get-AssetSetRecursive $set
-            foreach($file in @(Get-FolderAssets $folder $archivePaths $recursive)){
+            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded)){
                 $key=Get-HexKey ($set.Id+'/'+$file.Within)
                 $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
-                if((Test-TextAsset $file.Within) -or $file.Within -cin $archivePaths){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
+                if($null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
             }
             $afterGit=Get-SourceGitInfo $folder $cfg
             if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
@@ -96,6 +102,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         LocalUpdatedUTC = $updated
     }
     foreach($key in @('DbUpdate','GitSync')){if($localMetadata.ContainsKey($key)){$metadata[$key]=$localMetadata[$key]}}
+    if($releasePlan.Signature){$metadata.ReleaseRulesSHA256=$releasePlan.Signature}
     New-Item -ItemType Directory -Force -Path $ReferenceDirectory|Out-Null
     $snapshotPath=Join-Path $ReferenceDirectory 'LOCAL_snapshot.txt'
     Write-Utf8 ($snapshotPath+'.partial') ((New-SnapshotHeader $metadata) + $records.ToArray())

@@ -1,9 +1,39 @@
 function Get-AssetSetRecursive($Set) {
     if($Set -isnot [Collections.IDictionary]){throw 'FILE/S3 comparison sets must be dictionaries.'}
-    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive')){throw "Unknown FILE/S3 set field: $key"}}
+    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive','Exclude','Rename')){throw "Unknown FILE/S3 set field: $key"}}
     if(-not $Set.Contains('Recursive')){return $true}
     if($Set.Recursive -isnot [bool]){throw 'Recursive must be $true or $false in the FILE/S3 comparison set.'}
     return $Set.Recursive
+}
+
+function Assert-AssetRelativeFilePath($Path,[string]$Setting) {
+    if($Path -isnot [string] -or [string]::IsNullOrWhiteSpace($Path) -or $Path.Length -gt 32700 -or $Path -match '[\\:*?\x00-\x1f\x7f]' -or @($Path.Split('/')|Where-Object{ -not $_ -or $_ -in @('.','..') }).Count){
+        throw "$Setting must use a relative file path with / separators, without wildcards or . and .. segments."
+    }
+}
+
+function Assert-AssetReleaseSettings($Set,[string]$Setting) {
+    if($Set.Contains('Exclude')){
+        if($Set.Exclude -isnot [array]){throw "$Setting.Exclude must be an array of relative file paths."}
+        $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        foreach($path in $Set.Exclude){
+            Assert-AssetRelativeFilePath $path "$Setting.Exclude"
+            if(-not $seen.Add($path)){throw "Duplicate $Setting.Exclude path: $path"}
+        }
+    }
+    if(-not $Set.Contains('Rename')){return}
+    if($Set.Rename -isnot [Collections.IDictionary]){throw "$Setting.Rename must be a dictionary keyed by environment ID."}
+    foreach($environment in $Set.Rename.Keys){
+        $paths=$Set.Rename[$environment]
+        if($environment -isnot [string] -or $environment -cnotmatch '\A[A-Za-z][A-Za-z0-9_-]*\z' -or $environment -ieq 'LOCAL' -or $paths -isnot [Collections.IDictionary]){throw "$Setting.Rename requires a target environment ID and a dictionary of source and destination paths."}
+        $destinations=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        foreach($source in $paths.Keys){
+            $destination=$paths[$source]
+            Assert-AssetRelativeFilePath $source "$Setting.Rename.$environment source"
+            Assert-AssetRelativeFilePath $destination "$Setting.Rename.$environment destination"
+            if(-not $destinations.Add($destination)){throw "Duplicate $Setting.Rename destination for ${environment}: $destination"}
+        }
+    }
 }
 function Get-RootCollectionSetting($Value) {
     if($Value -is [string]){return @{Path=$Value;Recursive=$true}}

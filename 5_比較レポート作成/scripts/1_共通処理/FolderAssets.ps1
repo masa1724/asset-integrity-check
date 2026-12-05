@@ -9,7 +9,7 @@
         $folder=[IO.Path]::GetFullPath((Join-Path $LegacyRoot $Set.GitPath))
     }
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "Source folder not found: $folder" }
-    return (Resolve-Path -LiteralPath $folder).Path.TrimEnd('\','/')
+    return (Resolve-Path -LiteralPath $folder).Path
 }
 function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
     $root=Get-Item -LiteralPath $Directory -Force
@@ -28,16 +28,34 @@ function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
     $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
     return $sorted
 }
-function Get-FolderAssets([string]$Directory,[string[]]$ArchivePaths=@(),[bool]$Recursive=$true) {
+function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@()) {
     $paths=@(Get-FolderAssetPaths $Directory $Recursive)
-    foreach ($path in $paths) {
+    $prefix=$Directory.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+    $selected=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach($path in $paths){[void]$selected.Add($path)}
+    foreach($relative in $ExplicitPaths){
+        Assert-AssetRelativeFilePath $relative 'Rename source'
+        $path=$Directory
+        foreach($part in $relative.Split('/')){
+            if($part -ieq '.git'){throw "Rename cannot use a Git metadata path: $relative"}
+            $path=Join-Path $path $part
+            $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            if(-not $item -or $item.Name -cne $part){throw "Rename source not found under Path: $relative"}
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Rename source uses a symbolic link: $relative"}
+        }
+        if($item.PSIsContainer){throw "Rename source must be a file: $relative"}
+        [void]$selected.Add($item.FullName)
+    }
+    $sorted=[string[]]@($selected);[Array]::Sort($sorted,[StringComparer]::Ordinal)
+    foreach ($path in $sorted) {
+        $within=$path.Substring($prefix.Length).Replace('\','/')
+        if($within -cin $Exclude){continue}
         $before=Get-Item -LiteralPath $path -Force
         $length=$before.Length; $modified=$before.LastWriteTimeUtc.Ticks
-        $within=$path.Substring($Directory.Length+1).Replace('\','/')
         $body=$null
         $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         try {
-            if ((Test-TextAsset $within) -or $within -cin $ArchivePaths) {
+            if ((Test-TextAsset $within) -or $within -cin $BodyPaths) {
                 $buffer=New-Object IO.MemoryStream
                 try { $stream.CopyTo($buffer); $body=$buffer.ToArray() } finally { $buffer.Dispose() }
                 $hash=Get-BytesSha $body

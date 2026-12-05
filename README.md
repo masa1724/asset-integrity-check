@@ -259,6 +259,8 @@ flowchart LR
 | 比較ID（連想配列のキー） | FILE・S3 | 不可 | — | 環境側の起点と対応付ける比較ID。値の中にIdを重複記載する必要はない。※6 | `'app'`、`'assets'` |
 | `Path` | FILE・S3 | 条件付き可 | — | ローカルの比較元フォルダ。Git管理・コミット済みかに関係なく実ファイルを比較。値を連想配列で指定する場合は必須。パスだけなら文字列形式を使用可。※3 | `'../2_Git資材の取得/outputs/shell/scripts'`、`'C:/source/static'` |
 | `Recursive` | FILE・S3 | 可 | `$true` | LOCALの比較元フォルダで再帰検索するか。このIDにだけ適用。対象環境は各 `Collect_FileRoots / Collect_S3Roots` で独立して指定。 | `$true`、`$false` |
+| `Exclude` | FILE・S3 | 可 | `@()` | 共通の配布予定から外すGit側のファイル。`Path` からの相対パスを配列で指定。 | `@('it1/settings.conf', 'it2/settings.conf')` |
+| `Rename` | FILE・S3 | 可 | `@{}` | 環境IDごとに、`Path` からの相対パスを配置後の相対パスへ読み替えます。[設定例](#release-paths) | `@{ IT1=@{ 'it1/settings.conf'='conf/settings.conf' } }` |
 | `Markers` | S3 | 可 | `@()`（マーカーなし） | 期待する0byte・末尾 `/` オブジェクトをS3起点からの相対パスで指定。空文字は起点自体。 | `@()`、`@('', 'logs/')` |
 
 | Compare_ArchiveFiles内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
@@ -624,7 +626,34 @@ Gitのリポジトリ名は `origin` のURLから取得し、URLでエンコー�
 
 #### ■ 設定変更後の再収集
 
-収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較IDを追加・削除した場合は、その環境を収集し直してください。`UseReference` だけの変更では再収集不要です。
+収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較IDを追加・削除した場合は、その環境を収集し直してください。`UseReference`・`Exclude`・`Rename` だけの変更では、対象環境の収集結果を再利用できます。`Exclude`・`Rename` を含む `LOCAL.psd1` を使って新たに環境情報を収集する場合は、設定と一緒に更新版の `6_共通処理` を配置してください。
+
+<a id="release-paths"></a>
+
+#### ■ 環境別のファイル名・配置先の読み替え
+
+Git側の `config/` に共通の `logging.conf` と環境別の `it1/settings.conf`・`it2/settings.conf` があり、どちらの環境にも `conf/settings.conf` として配布する場合の例です。
+
+```powershell
+Compare_FileSets = @{
+    app = @{
+        Path = '../2_Git資材の取得/outputs/app/config'
+        Exclude = @('it1/settings.conf', 'it2/settings.conf')
+        Rename = @{
+            IT1 = @{ 'it1/settings.conf' = 'conf/settings.conf' }
+            IT2 = @{ 'it2/settings.conf' = 'conf/settings.conf' }
+        }
+    }
+}
+```
+
+- `Rename` の左辺はGit側の `Path` から、右辺は各環境の `Collect_FileRoots` または `Collect_S3Roots` にある同じ比較IDの起点からの相対パスです。`/` 区切りでファイル名まで記載し、環境IDとパスは大文字・小文字まで合わせます。
+- `Exclude` は共通の配布予定に適用します。`Rename` に指定した元ファイルは、`Exclude` に含まれていても配置後の名前で照合します。Git側に共通の配置先がある場合、指定した環境では `Rename` の元ファイルが優先されます。収集先に配布予定のないファイルがあれば不一致です。
+- Git側の `Recursive=$false` でも、`Rename` に明示したサブフォルダの元ファイルを使用します。配置後のパスは対象環境の収集範囲に含めてください。元ファイルが見つからない場合や同じ環境の配置先が重複する場合はエラーになります。
+- 「比較結果」では読み替え先を環境ごとの行に分け、「比較に使ったデータ」に元のパスと配置後のパスを表示します。ローカル資材を収集しない回では、その行は「比較不可」です。
+- FILEの読み替え先の親フォルダは、そのフォルダへの読み替えを設定した環境同士で有無を照合します。配置したファイルは環境ごとの行で照合します。
+
+`Compare_S3Sets` でも同じ設定を使えます。JAR・ZIPの内部まで照合する場合は、`Compare_ArchiveFiles.Path` に配置後の相対パスを指定し、`UseReference=$true` にします。内容の置換やテンプレート展開を伴う資材は、加工後のファイルを比較元として用意します。
 
 #### ■ 環境・起点ごとの再帰検索
 
@@ -657,7 +686,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
    | 設定ファイル | 「1_設定」の参照先 | 設定する項目 |
    |---|---|---|
    | `LOCAL.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId='LOCAL'`、`Common_Platform='Windows'` |
-   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。必要に応じて `Compare_S3Sets` 内の `Markers` と、`Compare_CollectLocal`・`Compare_DiffMaxLines` を指定 |
+   | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_FileSets`、`Compare_S3Sets` の比較ID・パス。環境ごとに配置先が変わる場合は `Exclude`・`Rename` を指定。必要に応じて `Markers`、`Compare_CollectLocal`、`Compare_DiffMaxLines` を指定 |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（JAR・ZIPの内部も比較する場合。対象追加・パス変更後は各環境で再収集） |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_EclipseFolder`（JAR内のクラスを逆コンパイルするEclipseを指定する場合） |
    | `LOCAL.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_Schemas`、`Collect_DmlTables`（各環境の収集時と同じ内容） |
@@ -717,6 +746,7 @@ HTMLと参照用ファイルは `5_比較レポート作成/outputs/<実行日�
 | `5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1` | ZIP／tar.gzの読み込み、本文の復元・ハッシュ・件数の検証、比較用データの組み立て |
 | `5_比較レポート作成/scripts/1_共通処理/ArchiveAssets.ps1` | 指定JAR・ZIPをメモリ上で読み取り、内部ファイルのハッシュ・対象テキスト本文を比較用データへ追加 |
 | `5_比較レポート作成/scripts/1_共通処理/AssetPolicies.ps1` | 環境・起点ごとの再帰設定を収集結果から読み取り、対象範囲外の資材を比較から除外。設定変更後の未再収集も検出 |
+| `5_比較レポート作成/scripts/1_共通処理/AssetReleaseRules.ps1` | 共通の配布予定から除外するGit資材と、環境別に読み替える資材を比較用に整理 |
 | `5_比較レポート作成/scripts/1_共通処理/InputInformation.ps1` | Git資材・各環境の収集データ・起点の対応を整形し、資材日時を取得 |
 | `5_比較レポート作成/scripts/1_共通処理/Write-ExcelReport.ps1` | 「比較結果」と「比較に使ったデータ」をExcelへ出力し、フィルターと差分リンクを設定 |
 | `5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1` | 変更資材の選択、本文の整形・差分計算、表示上限の判定、参照用ファイルの自動出力 |
@@ -762,6 +792,7 @@ HTMLと参照用ファイルは `5_比較レポート作成/outputs/<実行日�
 | `7_開発・検証/scripts/1_テスト/localdb-wildcards.ps1` | SQLワイルドカードの定義順・一致順・確定コミットの適用・再実行と、DB再作成前のエラー検知を検証 |
 | `7_開発・検証/scripts/1_テスト/ddl-selection.ps1` | Git資材の取得での対象一覧の生成、生成済み一覧の収集・比較での利用、DMLとの独立性、古い一覧の拒否を検証 |
 | `7_開発・検証/scripts/1_テスト/config-simplification.ps1` | 簡易書式と既存書式の比較条件・SQLの一致、役割・DML・SSHの省略値、起点による収集判定、再帰設定・マーカー、誤記・認証・環境名の検査を検証 |
+| `7_開発・検証/scripts/1_テスト/asset-release-rules.ps1` | FILE・S3の `Exclude`・`Rename`、環境別の判定、読み替え先の資材日時、差分ファイルとJAR・ZIP内部の照合を検証 |
 | `7_開発・検証/scripts/1_テスト/difference-details.ps1` | 差分計算・変更資材の選別・表示上限・参照リンク・数値精度・出力の後片付けを検証 |
 | `7_開発・検証/scripts/1_テスト/linux-cleanup.sh` | テスト出力先に隔離してLinuxの正常終了・収集失敗・転送失敗・切断・強制終了・削除失敗時の後片付けを検証。run.ps1でも実際の収集処理との接続に使用 |
 | `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 1段・二段階SSHの設定、ログイン処理の生成、認証情報の引用符・転送資材への混入防止を検証 |
@@ -790,6 +821,8 @@ pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/ddl-selection.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/ddl-selection.ps1'
 pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/config-simplification.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/config-simplification.ps1'
+pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/asset-release-rules.ps1'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/asset-release-rules.ps1'
 pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/ssh-login.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/ssh-login.ps1'
 pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/archives.ps1'

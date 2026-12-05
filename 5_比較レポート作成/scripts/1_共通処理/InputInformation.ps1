@@ -123,7 +123,8 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
     $minEpoch=[DateTimeOffset]::MinValue.ToUnixTimeSeconds()
     $maxEpoch=[DateTimeOffset]::MaxValue.AddHours(-9).ToUnixTimeSeconds()
     foreach($row in $Rows){
-        $kind=$row.Key[0]
+        $targetKey=if($row.PSObject.Properties['TargetKey']){$row.TargetKey}else{$row.Key}
+        $kind=$targetKey[0]
         $name=$row.Name
         if($kind -ceq 'D' -and $name.StartsWith('table:',[StringComparison]::Ordinal)){
             $name=$name.Substring(6)
@@ -140,7 +141,7 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
             $capture=$Snapshots[$environment.Name]
             $modifiedTimes=if($capture){$capture.ModifiedTimes}
             $seconds=0L
-            if($modifiedTimes -and $modifiedTimes.TryGetValue($row.Key,[ref]$seconds) -and $seconds -ge $minEpoch -and $seconds -le $maxEpoch){
+            if($modifiedTimes -and $modifiedTimes.TryGetValue($targetKey,[ref]$seconds) -and $seconds -ge $minEpoch -and $seconds -le $maxEpoch){
                 [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime.AddHours(9)
             }else{'未取得'}
         })

@@ -1,0 +1,139 @@
+﻿function Get-AssetReleasePlan($Config,[object[]]$ArchiveSpecs) {
+    $excluded=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $sources=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $targets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $fileDirectories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $mappings=New-Object 'Collections.Generic.List[object]'
+    $bodySources=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $referenceArchives=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $archives=@{};$signatureInputs=@{}
+    foreach($spec in $ArchiveSpecs){
+        $key=$spec.Kind+'|'+(Get-HexKey $spec.Name)
+        $archives[$key]=$spec
+        if($spec.UseReference){$referenceArchives.Add($key,$spec)}
+    }
+    if($Config){
+        foreach($group in @(@{Key='FileSets';Kind='F';Scope='files';Category='FILE'},@{Key='S3Sets';Kind='S';Scope='s3';Category='S3'})){
+            $kind=$group.Kind
+            foreach($set in @($Config[$group.Key] | Where-Object {$_})){
+                $prefix=$set.Id+'/'
+                foreach($path in $set['Exclude']){
+                    $key=$kind+'|'+(Get-HexKey ($prefix+$path))
+                    [void]$excluded.Add($key);$signatureInputs['exclude|'+$key]=$true
+                }
+                if(-not $set.Contains('Rename')){continue}
+                foreach($environment in $set.Rename.Keys){
+                    $names=$set.Rename[$environment]
+                    foreach($from in $names.Keys){
+                        $to=$names[$from]
+                        $sourceName=$prefix+$from;$targetName=$prefix+$to
+                        $sourceKey=$kind+'|'+(Get-HexKey $sourceName);$targetKey=$kind+'|'+(Get-HexKey $targetName)
+                        [void]$sources.Add($sourceKey);$signatureInputs['rename|'+$environment+'|'+$sourceKey]=$targetKey
+                        $archive=$archives[$targetKey]
+                        if($archive -and -not $archive.UseReference){throw "Rename and Compare_ArchiveFiles UseReference=false cannot both apply to $targetName."}
+                        $readBody=(Test-TextAsset $to) -or [bool]$archive
+                        if($readBody){[void]$bodySources.Add($kind+'|'+$sourceName)}
+                        if($archive -and -not $referenceArchives.ContainsKey($sourceKey)){
+                            $referenceArchives.Add($sourceKey,[pscustomobject]@{Kind=$kind;Type=$group.Category;Name=$sourceName;UseReference=$true})
+                        }
+                        $mapping=[pscustomobject]@{
+                            Environment=$environment;Kind=$kind;Scope=$group.Scope;Id=$set.Id
+                            From=$from;To=$to;SourceKey=$sourceKey;TargetKey=$targetKey;TargetName=$targetName;ReadBody=$readBody
+                        }
+                        $mappings.Add($mapping)
+                        if(-not $targets.ContainsKey($targetKey)){
+                            $targets.Add($targetKey,[pscustomobject]@{
+                                Category=$group.Category;Name=$targetName;SourceName=$targetName;Scope=$group.Scope
+                                Mappings=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
+                            })
+                        }
+                        $targets[$targetKey].Mappings.Add($environment,$mapping)
+                        if($kind -ceq 'F'){
+                            $parts=$to.Split('/');$directory=$prefix
+                            for($i=0;$i -lt $parts.Length-1;$i++){
+                                $directory+=$parts[$i]+'/'
+                                $directoryKey='R|'+(Get-HexKey $directory)
+                                if(-not $fileDirectories.ContainsKey($directoryKey)){
+                                    $fileDirectories.Add($directoryKey,(New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)))
+                                }
+                                [void]$fileDirectories[$directoryKey].Add($environment)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return @{
+        Excluded=$excluded;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
+        BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values)
+        Signature=$(if($signatureInputs.Count){Get-CollectionPlanId $signatureInputs}else{''})
+    }
+}
+
+function Get-ReleaseAssetOwner([string]$Key,$Asset) {
+    if($Asset.PSObject.Properties['ArchiveOwner']){return $Asset.ArchiveOwner}
+    return $Key
+}
+
+function Get-ReleaseArchiveEntryKey([string]$Key,[string]$OwnerKey) {
+    return 'A|'+$OwnerKey+'|'+$Key.Substring($Key.LastIndexOf('|')+1)
+}
+
+function Get-RenamedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
+    $expected=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    foreach($key in $Plan.Targets.Keys){$expected.Add($key,$Plan.Targets[$key])}
+    if(-not $Plan.Targets.Count -or -not $RawReference.Count){return ,$expected}
+
+    $entriesByOwner=@{}
+    foreach($key in $RawReference.Keys){
+        if(-not $key.StartsWith('A|',[StringComparison]::Ordinal)){continue}
+        $owner=$RawReference[$key].ArchiveOwner
+        if(-not $entriesByOwner.ContainsKey($owner)){$entriesByOwner[$owner]=New-Object 'Collections.Generic.List[string]'}
+        $entriesByOwner[$owner].Add($key)
+    }
+    foreach($mapping in $Plan.Mappings){
+        if(-not $ArchiveOwners.ContainsKey($mapping.TargetKey)){continue}
+        foreach($key in $entriesByOwner[$mapping.SourceKey]){
+            $renamed=Get-ReleaseArchiveEntryKey $key $mapping.TargetKey
+            if($expected.ContainsKey($renamed)){continue}
+            $asset=$RawReference[$key]
+            $expected.Add($renamed,[pscustomobject]@{
+                Category=$asset.Category;Name=$mapping.TargetName+$asset.Name.Substring($asset.SourceName.Length);SourceName=$mapping.TargetName
+                Scope=$asset.Scope;ArchiveOwner=$mapping.TargetKey;UseReference=$true
+            })
+        }
+    }
+    return ,$expected
+}
+
+function Get-AssetComparisonItems($Keys,$Reference,$RawReference,$Assets,[object[]]$Profiles,$ReleasePlan,$RenamedAssets,$ConfiguredAssets) {
+    foreach($key in $Keys){
+        $asset=if($Reference.ContainsKey($key)){$Reference[$key]}elseif($RenamedAssets.ContainsKey($key)){$RenamedAssets[$key]}else{
+            $found=$null
+            foreach($map in $Assets.Values){if($map.ContainsKey($key)){$found=$map[$key];break}}
+            if($found){$found}else{$ConfiguredAssets[$key]}
+        }
+        $owner=Get-ReleaseAssetOwner $key $asset
+        $referenceKey=if($Reference.ContainsKey($key)){$key}else{''}
+        if(-not $ReleasePlan.Targets.ContainsKey($owner)){
+            [pscustomobject]@{Key=$key;TargetKey=$key;ReferenceKey=$referenceKey;Environment='';Asset=$asset;Mapping=$null}
+            continue
+        }
+        $entry=$key.StartsWith('A|',[StringComparison]::Ordinal)
+        $target=$ReleasePlan.Targets[$owner]
+        foreach($profile in $Profiles){
+            $name=$profile.Name
+            $targetAssets=$Assets[$name]
+            $hasTarget=$targetAssets -and $targetAssets.ContainsKey($key)
+            $mapping=$null;[void]$target.Mappings.TryGetValue($name,[ref]$mapping)
+            $original=$referenceKey
+            if($mapping){
+                $original=if($entry){Get-ReleaseArchiveEntryKey $key $mapping.SourceKey}else{$mapping.SourceKey}
+                if(-not $RawReference.ContainsKey($original)){$original=''}
+            }
+            if(-not $original -and -not $hasTarget -and (-not $mapping -or $entry)){continue}
+            [pscustomobject]@{Key=('V|'+$name+'|'+$key);TargetKey=$key;ReferenceKey=$original;Environment=$name;Asset=$asset;Mapping=$mapping}
+        }
+    }
+}

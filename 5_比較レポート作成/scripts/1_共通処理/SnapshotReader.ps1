@@ -96,7 +96,7 @@ function Read-SnapshotDocument([string[]]$Lines) {
     [Array]::Copy($Lines,$recordStart,$records,0,$records.Length)
     return [pscustomobject]@{Metadata=$metadata;RecordLines=$records}
 }
-function Read-SnapshotRecords([string[]]$Lines) {
+function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources) {
     $records=New-Object 'Collections.Generic.List[object]'
     $byIdentity=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -150,7 +150,8 @@ function Read-SnapshotRecords([string[]]$Lines) {
         $body=$byIdentity[$r.Identity].Body
         if ($required -and $null -eq $body) { throw "Required body is missing: $($r.Name)" }
         $archive=$r.Kind -in @('F','S') -and $r.Name -match '(?i)\.(jar|zip)\z'
-        if (-not $required -and -not $archive -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
+        $renamedBody=$AdditionalBodySources -and $AdditionalBodySources.Contains($r.Kind+'|'+$r.Name)
+        if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
         $r.Body=$body
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
         if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw 'Invalid 0-byte S3 marker.' }
