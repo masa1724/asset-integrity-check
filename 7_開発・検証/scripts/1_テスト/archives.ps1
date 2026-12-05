@@ -35,6 +35,8 @@ foreach($bad in @(@{Type='FILE';Id='app';Path='../escape.zip'},@{Type='FILE';Id=
     if(-not $rejected){throw 'Invalid archive config was accepted.'}
 }
 $noArchives=$local.Clone();$noArchives.ArchiveFiles=@()
+$targetArchive=$local.Clone();$targetArchive.ArchiveFiles=@(@{Type='FILE';Id='it_only';Path='service.jar';UseReference=$false})
+if((Get-ArchiveFileSpecs $targetArchive).Name -cne 'it_only/service.jar'){throw 'An archive ID with roots only in the target environments was rejected.'}
 $legacyPlan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds=@('app');S3SetIds=@('assets')}
 if((Get-CollectionPlanId (Get-InspectionPlan $noArchives)) -cne (Get-CollectionPlanId $legacyPlan)){throw 'Archive-free configurations changed the existing collection plan identity.'}
 $toggled=$local.Clone();$toggled.ArchiveFiles=@(foreach($spec in $local.ArchiveFiles){$copy=$spec.Clone();$copy.UseReference=-not $copy.UseReference;$copy})

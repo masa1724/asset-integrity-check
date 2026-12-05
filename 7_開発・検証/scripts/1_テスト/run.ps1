@@ -302,7 +302,7 @@ Write-Host 'PASS: captured DB/Git input metadata, available-only comparison, dif
 $carried=Join-Path $testRoot 'copied-collector'
 $carriedConfigs=Join-Path $carried '1_設定';New-Item -ItemType Directory -Path $carriedConfigs -Force|Out-Null
 foreach($name in @('LOCAL','CICD')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $carriedConfigs}
-Copy-Item -LiteralPath (Join-Path $configs 'outputs') -Destination (Join-Path $carriedConfigs 'outputs') -Recurse
+Copy-Item -LiteralPath (Join-Path $configs 'ddl-targets.json') -Destination $carriedConfigs
 foreach($name in @('4_環境情報の収集','6_共通処理')){
     $destination=Join-Path $carried $name;New-Item -ItemType Directory -Path $destination|Out-Null
     Get-ChildItem -LiteralPath (Join-Path $root $name)|Where-Object{$_.Name -ne 'outputs'}|Copy-Item -Destination $destination -Recurse

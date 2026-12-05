@@ -52,8 +52,6 @@ try {
         foreach($spec in $archiveSpecs){$archiveOwners.Add(($spec.Kind+'|'+(Get-HexKey $spec.Name)),$spec)}
     }
     $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
-    $rootKeys=@()
-    if($localConfig){$rootKeys=@(@($localConfig.FileSets|ForEach-Object{'files|'+$_.Id})+@($localConfig.S3Sets|ForEach-Object{'s3|'+$_.Id}))}
     $reference=@{};$refMeta=$null;$refSnapshot=$null;$inputs=@();$planId='';$refPolicies=@{}
     if($ReferenceDirectory){
         $path=Join-Path $snapshotDirectory $localSnapshotName
@@ -87,11 +85,11 @@ try {
         $archiveBytes=$null
         $snapshot=Read-SnapshotRecords $document.RecordLines
         $policies=Get-SnapshotAssetPolicies $snapshot
-        Assert-SnapshotAssetPolicies $policies $profilePolicies[$name] $scopes $rootKeys
+        Assert-SnapshotAssetPolicies $policies $profilePolicies[$name]
         foreach($record in $snapshot.Records){
             if($record.Kind -eq 'I'){continue}
             if($scopeFor[$record.Kind] -notin $scopes){throw "Unexpected scope in result: $name"}
-            if(-not (Test-AssetDepthApplicable $policies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured Recursive scope: $name / $($record.Name)"}
+            if(-not (Test-AssetInCollectionScope $policies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured root or Recursive scope: $name / $($record.Name)"}
         }
         $modifiedTimes=$snapshot.ModifiedTimes
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
@@ -105,7 +103,7 @@ try {
     foreach($owner in $archiveOwners.Keys){
         $spec=$archiveOwners[$owner];$scope=if($spec.Kind -eq 'F'){'files'}else{'s3'}
         $configuredAssets[$owner]=[pscustomobject]@{Category=$spec.Type;Name=$spec.Name;SourceName=$spec.Name;Scope=$scope}
-        $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetDepthApplicable $_.Policies $scope $spec.Name)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetDepthApplicable $refPolicies $scope $spec.Name))
+        $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetInCollectionScope $_.Policies $scope $spec.Name)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetInCollectionScope $refPolicies $scope $spec.Name))
         if($applicable){[void]$keys.Add($owner)}
     }
     $rows=@();$different=$false;$uncomparedArchives=0
@@ -116,14 +114,14 @@ try {
         if($archiveOwners.ContainsKey($key)){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-        $refApplicable=$refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and (Test-AssetDepthApplicable $refPolicies $asset.Scope $sourceName)
+        $refApplicable=$refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and (Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName)
         $hash=if(-not $useReference){'（比較元なし）'}elseif(-not $refMeta){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($reference.ContainsKey($key)){$reference[$key].Hash}else{'（なし）'}
         $values=New-Object 'Collections.Generic.List[string]';if($refApplicable){$values.Add($hash)}
         $present=if($refApplicable -and $reference.ContainsKey($key)){1}else{0}
         $row=[ordered]@{Category=$asset.Category;Name=$asset.Name;SourceName=$sourceName;Key=$key;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
         foreach($profile in $profiles){
             $name=$profile.Name;$scopes=if($snapshots.ContainsKey($name)){$snapshots[$name].Scopes}else{$profile.Scopes}
-            if($asset.Scope -notin $scopes -or -not (Test-AssetDepthApplicable $profilePolicies[$name] $asset.Scope $sourceName)){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
+            if($asset.Scope -notin $scopes -or -not (Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName)){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if(-not $snapshots.ContainsKey($name)){$row.EnvironmentHashes[$name]='未収集';continue}
             $value=if($assets[$name].ContainsKey($key)){$assets[$name][$key].Hash}else{'（なし）'}
             if($assets[$name].ContainsKey($key)){$present++}

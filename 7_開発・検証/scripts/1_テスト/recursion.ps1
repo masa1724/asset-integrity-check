@@ -67,8 +67,12 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure){
 }
 foreach($name in @('IT1','IT2')){
     $cfg=Read-EnvironmentConfig $configs $name;$cfg.SshHost='recursion-linux'
-    $cfg.FileRoots=@{app=@{Path=$unixFiles;Recursive=($name -eq 'IT2')};deep=$unixFiles}
-    $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/'}
+    $cfg.FileRoots=@{app=@{Path=$unixFiles;Recursive=($name -eq 'IT2')};deep=$unixFiles;both_files=$unixFiles}
+    $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/';both_s3='s3://test-bucket/deep/'}
+    if($name -eq 'IT1'){
+        $cfg.FileRoots.only_it1_files=@{Path=$unixFiles;Recursive=$false}
+        $cfg.S3Roots.only_it1_s3=@{Path='s3://test-bucket/deep/';Recursive=$false}
+    }
     Save-Config $cfg;$results+=Collect-TestResult $name
 }
 $names=@($snapshots.IT1.Records|Where-Object{$_.Kind -in @('F','S','Z')}|ForEach-Object{$_.Name})
@@ -88,11 +92,22 @@ foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/�
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
     if($row.E -cne '（点検対象外）' -or $row.C -cne $row.F){throw 'Per-environment depth was reported as a missing file or applied to another environment.'}
 }
+foreach($name in @('only_it1_files/root.txt','only_it1_s3/root.txt')){
+    $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne '（点検対象外）'){throw "An asset with a root only in IT1 was omitted or reported as missing: $name"}
+}
+foreach($name in @('both_files/root.txt','both_s3/root.txt')){
+    $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne $row.E){throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"}
+}
 $inputs=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
 if(-not $inputs.DocumentElement.InnerText.Contains('無効（直下のみ）')){throw 'The input sheet omitted the captured depth policy.'}
 $cfg=Read-EnvironmentConfig $configs IT1;$cfg.FileRoots.app.Recursive=$true;Save-Config $cfg
 [void](Test-Report 'changed-config' 2)
 $cfg.FileRoots.app.Recursive=$false;Save-Config $cfg
+$cfg.FileRoots.added=$unixFiles;Save-Config $cfg
+[void](Test-Report 'added-root-config' 2)
+$cfg.FileRoots.Remove('added');Save-Config $cfg
 Collect-TestResult IT1 -HeadFailure
 $local.FileSets[0].Recursive=$false;Save-Config $local;[void](Collect-LocalInputs $configs $reference)
 $localReport=Test-Report 'local-independent' 0

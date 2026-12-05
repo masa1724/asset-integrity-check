@@ -88,6 +88,8 @@ foreach($case in @(
     @{Compare_DisplayName='removed'},
     @{Compare_FileSets=@{app=@{Path='C:/src';Recusrive=$false}}},
     @{Compare_FileSets=@{App='C:/src'}},
+    @{Collect_FileRoots=@{'bad-id'='/opt/app'}},
+    @{Collect_S3Roots=@{Assets='s3://bucket/assets/'}},
     @{Compare_FileSets=@{app=@{Recursive=$false}}},
     @{Compare_S3Sets=@{assets=@{Path='C:/src';Recursive=$false;Markers=@('a/b/')}}},
     @{Collect_Schemas=@('dbo','other');Collect_DmlTables=@(@{Table='CodeMaster'})},

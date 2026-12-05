@@ -70,6 +70,9 @@ function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
     foreach($key in @('FileRoots','S3Roots')){
         if(-not $Config.Contains($key)){$Config[$key]=@{}}
         if($Config[$key] -isnot [Collections.IDictionary]){throw "$((Get-ConfigKeyMap)[$key]) must be a dictionary keyed by comparison ID."}
+        foreach($id in $Config[$key].Keys){
+            if($id -isnot [string] -or $id -cnotmatch '^[a-z][a-z0-9_]*\z'){throw "Invalid comparison ID in $((Get-ConfigKeyMap)[$key]): $id"}
+        }
     }
     if($Config.Contains('DmlTables')){$Config.DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config['Schemas'])}
     if(-not $Config.Contains('DatabaseCollation')){$Config.DatabaseCollation=''}

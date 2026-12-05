@@ -18,12 +18,13 @@
     Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
     # SSH接続先。二段階SSHでは1段目の中継Linuxを指定します。
     Collect_SshHost = 'it1.example.internal'
-    # キーはLOCALのCompare_FileSetsと同じ比較ID。値はLinuxの絶対パス。
+    # キーは比較ID、値はLinuxの絶対パス。照合する起点には環境間で同じIDを使います。
+    # この環境にだけあるIDも収集します。例：@{ app='/opt/app'; logs='/var/log/app' }
     # 起点があれば収集し、@{}なら点検対象外。FILE・S3は別々に指定します。
     # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
-    # LOCALのCompare_S3SetsのIdに対する配置先。URIの末尾/は必須。
+    # 比較IDごとに、この環境のバケット・プレフィックスを指定。URIの末尾/は必須。
     # S3の認証は、収集先LinuxのAWS CLI標準設定を使用します。
     # falseでも起点自身と直下の末尾/オブジェクトは対象。下位のオブジェクトは取得しません。
     Collect_S3Roots = @{ assets='s3://example-it1/assets/' }

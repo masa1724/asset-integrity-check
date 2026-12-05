@@ -18,7 +18,8 @@
     Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
     # SSH接続先。二段階SSHでは1段目の中継Linuxを指定します。
     Collect_SshHost = 'it2.example.internal'
-    # キーはLOCALのCompare_FileSets / Compare_S3Setsと同じ比較ID。
+    # キーは比較ID。照合する起点には環境間で同じIDを使います。
+    # この環境にだけあるIDも収集します。
     # 起点があれば収集し、@{}なら点検対象外。配置先は環境ごとに指定します。
     # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }

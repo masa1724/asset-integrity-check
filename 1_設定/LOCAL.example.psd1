@@ -63,12 +63,13 @@
     # ===== 5_比較レポート作成（Compare_） =====
     # キーが比較ID。値はconfig起点のフォルダパス、または絶対パス。
     # Git管理・コミット済みかは検査しません。シェル・Pythonで別リポジトリでも指定できます。
-    # 比較IDは英小文字始まりの英小文字・数字・_。対象環境のCollect_FileRootsのキーと合わせます。
+    # 比較IDは英小文字始まりの英小文字・数字・_。LOCALと照合する起点のCollect_FileRootsのキーに合わせます。
+    # 環境間だけで照合する比較IDは、対象環境の起点に記載します。
     # RecursiveはLOCALの起点にだけ適用。true・省略なら再帰検索、falseなら直下のみ。
     # 対象環境は各環境configのCollect_FileRoots / Collect_S3Rootsで別々に指定します。
     # 直下のみの例：@{ python=@{ Path='C:/work/python-repo/src'; Recursive=$false } }
     Compare_FileSets = @{ app='../2_Git資材の取得/outputs/shell/scripts' }
-    # S3比較元のIdは対象環境のCollect_S3Rootsと合わせます。
+    # LOCALと照合するS3起点のCollect_S3Rootsのキーに合わせます。
     # Markersは期待する0byte・末尾/オブジェクト（プレフィックス相対）。
     # @()ならマーカーなし。@('', 'logs/')ならプレフィックス自体とlogs/の存在を期待します。
     # Git上の通常ディレクトリとは別に指定します。
@@ -79,8 +80,8 @@
     Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
 
     # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。
-    # TypeはFILE/S3、Idは上の比較ID、Pathは起点からの相対パス（/区切り）。
-    # UseReferenceはGit正本と比較するか。GitにないJAR等はfalseで環境間のみ比較します。
+    # TypeはFILE/S3、Idは比較ID、Pathは起点からの相対パス（/区切り）。
+    # UseReferenceはGit正本と比較するか。対象環境にだけあるIDはfalseにして環境間で比較します。
     # 例：@{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
     # 例：@{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$true }
     # 対象追加・Path変更時は各環境で再収集してください。UseReferenceだけの変更は再収集不要です。

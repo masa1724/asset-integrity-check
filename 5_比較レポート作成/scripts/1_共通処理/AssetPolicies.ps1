@@ -30,23 +30,22 @@ function Get-EnvironmentAssetPolicies($Config) {
     }
     return ,$policies
 }
-function Test-AssetDepthApplicable($Policies,[string]$Scope,[string]$Name) {
+function Test-AssetInCollectionScope($Policies,[string]$Scope,[string]$Name) {
     if($Scope -notin @('files','s3')){return $true}
     $slash=$Name.IndexOf('/')
-    if($slash -lt 0){return $true}
+    if($slash -lt 1){return $false}
     $key=$Scope+'|'+$Name.Substring(0,$slash)
-    if(-not $Policies.ContainsKey($key) -or $Policies[$key]){return $true}
+    if(-not $Policies.ContainsKey($key)){return $false}
+    if($Policies[$key]){return $true}
     $within=$Name.Substring($slash+1)
     # The prefix itself and immediate folder-marker objects remain in S3 scope.
     if($Scope -eq 's3' -and $within.EndsWith('/')){$within=$within.Substring(0,$within.Length-1)}
     return -not $within.Contains('/')
 }
-function Assert-SnapshotAssetPolicies($Actual,$Configured,[string[]]$Scopes,[string[]]$RootKeys) {
-    $keys=if($RootKeys.Count){$RootKeys}else{@($Actual.Keys)}
+function Assert-SnapshotAssetPolicies($Actual,$Configured) {
+    $keys=@(@($Actual.Keys)+@($Configured.Keys)|Sort-Object -Unique)
     foreach($key in $keys){
-        if($key.Split('|')[0] -notin $Scopes){continue}
-        $captured=if($Actual.ContainsKey($key)){$Actual[$key]}else{$true}
-        $current=if($Configured.ContainsKey($key)){$Configured[$key]}else{$true}
-        if($captured -ne $current){throw "Recursive changed for $key. Recollect this environment with its current config."}
+        if(-not $Actual.ContainsKey($key) -or -not $Configured.ContainsKey($key)){throw "Collection root ID changed for $key. Recollect this environment with its current config."}
+        if($Actual[$key] -ne $Configured[$key]){throw "Recursive changed for $key. Recollect this environment with its current config."}
     }
 }

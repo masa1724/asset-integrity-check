@@ -241,7 +241,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
         foreach($asset in $Rows){
             $skipReference=$asset.PSObject.Properties['UseReference'] -and -not $asset.UseReference
             $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (Test-AssetDepthApplicable $_.Policies $asset.Scope $sourceName)})
+            $available=@($Sources|Where-Object{$asset.Scope -in $_.Scopes -and (-not $skipReference -or $_.Name -cne 'LOCAL') -and (Test-AssetInCollectionScope $_.Policies $asset.Scope $sourceName)})
             if($available.Count -lt 2){continue}
             $basis=$available[0];$basisHash=if($basis.Assets.ContainsKey($asset.Key)){$basis.Assets[$asset.Key].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){

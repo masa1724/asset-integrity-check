@@ -11,8 +11,8 @@
     }
     Write-Utf8 (Join-Path $payload 'scripts/common/input.records') @(New-InfoRecords ('input:'+$cfg.Name) $Info)
     $lines=@(('ENV_NAME='+(Quote-Sh $cfg.Name)),('COLLECT_SCOPES='+(Quote-Sh ($Scopes -join ','))),('DB_SERVER='+(Quote-Sh $cfg.Server)),('DB_NAME='+(Quote-Sh $cfg.Database)),('DB_USER='+(Quote-Sh $cfg.User)),('DB_PASSWORD='+(Quote-Sh $cfg.Password)))
-    $fileIds=if('files' -in $Scopes){@($Context.Plan.FileSetIds)}else{@()}
-    $s3Ids=if('s3' -in $Scopes){@($Context.Plan.S3SetIds)}else{@()}
+    $fileIds=@($Info.FileRoots.Keys | Sort-Object)
+    $s3Ids=@($Info.S3Roots.Keys | Sort-Object)
     $lines+='FILE_IDS=('+(@($fileIds|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
     $lines+='S3_IDS=('+(@($s3Ids|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
     $archiveSpecs=if($Context.Plan.ContainsKey('ArchiveFiles')){@($Context.Plan.ArchiveFiles)}else{@()}
