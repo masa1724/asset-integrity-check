@@ -11,13 +11,27 @@ function Read-SourceGitValue([string]$Folder,[string[]]$Arguments) {
 function Get-SourceGitInfo([string]$Folder,$Config) {
     $parent=Get-Item -LiteralPath $Folder
     while($parent -and -not (Test-Path -LiteralPath (Join-Path $parent.FullName '.git'))){$parent=$parent.Parent}
-    if(-not $parent){return [ordered]@{Repository='';Branch='';Commit=''}}
+    if(-not $parent){return [ordered]@{Repository='';RepositoryName='';RepositoryId='';RelativePath='';Branch='';Commit=''}}
     $head=Read-SourceGitValue $parent.FullName @('rev-parse','HEAD')
     $branch=Read-SourceGitValue $parent.FullName @('symbolic-ref','--quiet','--short','HEAD')
     if(-not $branch -and $Config.ContainsKey('GitSources')){
         foreach($source in $Config.GitSources){if([IO.Path]::GetFullPath((Join-Path (Get-ToolLocations).Git $source.Folder)) -eq $parent.FullName){$branch=$source.Branch}}
     }
-    return [ordered]@{Repository=$parent.FullName;Branch=$branch;Commit=$head}
+    $origin=Read-SourceGitValue $parent.FullName @('remote','get-url','origin')
+    $repositoryName=$parent.Name;$repositoryId=$parent.FullName
+    $originHost='';$originPath='';$uri=$null
+    if($origin -match '^[a-z][a-z0-9+.-]*://' -and [Uri]::TryCreate($origin,[UriKind]::Absolute,[ref]$uri) -and -not $uri.IsFile){
+        $originHost=$uri.Authority;$originPath=$uri.AbsolutePath
+    }elseif($origin -match '^(?:[^@/\\]+@)?(?<host>[^:/\\]+):(?<path>[^/\\].*)$' -and $Matches.host.Length -gt 1){
+        $originHost=$Matches.host;$originPath=$Matches.path
+    }
+    if($originHost -and $originPath){
+        $decoded=[Uri]::UnescapeDataString(($originPath.Trim('/') -replace '\.git$',''))
+        if($decoded){$repositoryName=$decoded;$repositoryId=$originHost.ToLowerInvariant()+'/'+$decoded}
+    }
+    $relativePath=[IO.Path]::GetFullPath($Folder).Substring($parent.FullName.TrimEnd('\','/').Length).Trim('\','/').Replace('\','/')
+    if(-not $relativePath){$relativePath='.'}
+    return [ordered]@{Repository=$parent.FullName;RepositoryName=$repositoryName;RepositoryId=$repositoryId;RelativePath=$relativePath;Branch=$branch;Commit=$head}
 }
 function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirectory) {
     $path=Join-Path $ConfigDirectory 'LOCAL.psd1'
@@ -45,7 +59,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         if($plan.ContainsKey('DdlTables')){$dbInfo.DdlTables=@($plan.DdlTables)}
         $records.AddRange([string[]]@(New-InfoRecords 'input:LOCAL' $dbInfo))
         $dbSource=Get-SourceGitInfo $dbGit.Root $cfg
-        $records.AddRange([string[]]@(New-InfoRecords 'db-source' ([ordered]@{Type='DbSource';SourcePath=$dbGit.Root;Branch=$dbSource.Branch;Commit=$dbGit.Commit})))
+        $records.AddRange([string[]]@(New-InfoRecords 'db-source' ([ordered]@{Type='DbSource';SourcePath=$dbGit.Root;Repository=$dbSource.Repository;RepositoryName=$dbSource.RepositoryName;RepositoryId=$dbSource.RepositoryId;Branch=$dbSource.Branch;Commit=$dbGit.Commit})))
         $records.AddRange([string[]]@(New-InfoRecords 'db-update' ([ordered]@{Type='DbUpdate';Status=$state.Status;Commit=$state.GitCommit;PlanSHA256=$state.PlanSHA256;Database=$cfg.Database;Server=$cfg.Server})))
     }
     if($localMetadata.ContainsKey('GitSync')){foreach($item in $localMetadata.GitSync){$records.AddRange([string[]]@(New-InfoRecords ('git-sync:'+$item.Folder) ([ordered]@{Type='GitSync';Folder=$item.Folder;SourcePath=$item.Path;Branch=$item.Branch;RequestedCommit=$item.RequestedCommit;Commit=$item.ActualCommit})))}}
@@ -65,7 +79,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             }
             $afterGit=Get-SourceGitInfo $folder $cfg
             if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
-            $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;Branch=$git.Branch;Commit=$git.Commit;Recursive=$recursive}
+            $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;RepositoryName=$git.RepositoryName;RepositoryId=$git.RepositoryId;RelativePath=$git.RelativePath;Branch=$git.Branch;Commit=$git.Commit;Recursive=$recursive}
             $records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
             if($scope.Kind -eq 'S' -and $set.ContainsKey('Markers')){
                 foreach($marker in @(Get-ScopedS3Markers $set)){$records.Add('Z|'+(Get-HexKey ($set.Id+'/'+$marker))+'|'+(Get-BytesSha ([byte[]]@())))}

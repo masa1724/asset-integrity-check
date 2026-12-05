@@ -1,37 +1,112 @@
-﻿function Get-InputInformation($Snapshot,[string]$Environment,[string]$Archive,[bool]$FileDirectoriesCollected=$false) {
+﻿function Get-InputInformation($Snapshot,[string]$Environment) {
     function Format-DatabaseDate($Value){if($Value -is [DateTime]){return $Value.ToString('yyyy-MM-ddTHH:mm:ss.fff',[Globalization.CultureInfo]::InvariantCulture)};return [string]$Value}
     $rows=@()
     foreach($record in $Snapshot.Records){
         if($record.Kind -ne 'I'){continue}
         $value=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
-        $row=[ordered]@{Category='';Environment=$Environment;Name='';Source='';Branch='';Commit='';Created='';Modified='';Note=''}
+        $row=[ordered]@{Category='';Environment=$Environment;Name='';Source='';Branch='';Commit='';Created=''}
         switch($value.Type){
-            'GitSync' {$row.Category='Git取得（直近成功）';$row.Name=$value.Folder;$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note='取得時の指定コミット: '+$value.RequestedCommit;$rows+=[pscustomobject]$row}
-            'DbUpdate' {$row.Category='DB最新化';$row.Name=$value.Database;$row.Source=$value.Server;$row.Commit=$value.Commit;$row.Note='成功 / 適用条件の識別ハッシュ: '+$value.PlanSHA256;$rows+=[pscustomobject]$row}
-            'DbSource' {$row.Category='DB適用資材';$row.Name='DDL・DML';$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note='LOCAL DB最新化に使用したGit確定コミット';$rows+=[pscustomobject]$row}
-            'DbTable' {$row.Category='DBテーブル';$row.Name=$value.Table;$row.Created=Format-DatabaseDate $value.CreatedDate;$row.Modified=Format-DatabaseDate $value.ModifiedDate;$row.Note='SQL Serverローカル時刻（ハッシュ対象外）';$rows+=[pscustomobject]$row}
-            'LocalSource' {$row.Category=if($value.Scope -eq 'files'){'FILE（ローカル）'}else{'S3（ローカル）'};$row.Name=$value.Id;$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit;$row.Note=if($value.Commit){'HEADは元となるコミット。実ファイルの内容はハッシュで比較'}else{'Git情報は未取得'};if($value.PSObject.Properties['Recursive']){$row.Note+=' / 再帰検索: '+$(if($value.Recursive){'有効'}else{'無効（直下のみ）'})};$rows+=[pscustomobject]$row}
+            'GitSync' {}
+            'DbUpdate' {}
+            'DbSource' {
+                $row.Category='DB適用資材';$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit
+                foreach($property in @('Repository','RepositoryName','RepositoryId')){$row[$property]=if($value.PSObject.Properties[$property]){$value.$property}}
+                $rows+=[pscustomobject]$row
+            }
+            'DbTable' {$row.Category='DBテーブル';$row.Name=$value.Table;$row.Created=Format-DatabaseDate $value.CreatedDate;$rows+=[pscustomobject]$row}
+            'LocalSource' {
+                $row.Category=if($value.Scope -eq 'files'){'FILE（ローカル）'}else{'S3（ローカル）'}
+                $row.Name=$value.Id;$row.Source=$value.SourcePath;$row.Branch=$value.Branch;$row.Commit=$value.Commit
+                foreach($property in @('Repository','RepositoryName','RepositoryId','RelativePath')){$row[$property]=if($value.PSObject.Properties[$property]){$value.$property}}
+                $row.Recursive=if($value.PSObject.Properties['Recursive']){$value.Recursive}else{$true}
+                $rows+=[pscustomobject]$row
+            }
             'Environment' {
                 if($value.Name -cne $Environment){throw 'Input environment metadata does not match the result header.'}
-                $row.Category='DB';$row.Name=$value.Database;$row.Source=$value.Server;$row.Note='スキーマ: '+($value.Schemas -join ',');$rows+=[pscustomobject]$row
-                if($value.PSObject.Properties['DdlTables']){
-                    foreach($table in $value.DdlTables){$rows+=[pscustomobject]@{Category='DDL比較対象';Environment=$Environment;Name=((Quote-Sql $table.Schema)+'.'+(Quote-Sql $table.Table));Source='';Branch='';Commit='';Created='';Modified='';Note='指定DDLのCREATE TABLEから抽出（DML対象とは独立）'}}
-                }
                 foreach($kind in @(@{Key='FileRoots';Category='FILE'},@{Key='S3Roots';Category='S3'})){
                     foreach($property in $value.($kind.Key).PSObject.Properties){
                         $modeKey=if($kind.Category -eq 'FILE'){'FileRecursive'}else{'S3Recursive'};$recursive=$true
                         if($value.PSObject.Properties[$modeKey] -and $value.$modeKey.PSObject.Properties[$property.Name]){$recursive=[bool]$value.$modeKey.($property.Name)}
-                        $note='収集時点の比較起点 / 再帰検索: '+$(if($recursive){'有効'}else{'無効（直下のみ）'})
-                        if($kind.Category -ceq 'FILE'){$note+=' / フォルダの有無: '+$(if($FileDirectoriesCollected){'収集済み'}else{'未収集'})}
-                        $rows+=[pscustomobject]@{Category=$kind.Category;Environment=$Environment;Name=$property.Name;Source=[string]$property.Value;Branch='';Commit='';Created='';Modified='';Note=$note}
+                        $rows+=[pscustomobject]@{Category=$kind.Category;Environment=$Environment;Name=$property.Name;Source=[string]$property.Value;Recursive=$recursive}
                     }
                 }
             }
             default {throw 'Unknown input metadata type.'}
         }
     }
-    if($Archive){$rows+=[pscustomobject]@{Category='収集ファイル';Environment=$Environment;Name=[IO.Path]::GetFileName($Archive);Source=[IO.Path]::GetFullPath($Archive);Branch='';Commit='';Created='';Modified='';Note='比較に使用した収集結果'}}
     return $rows
+}
+
+function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$ProfilePolicies,$LocalMetadata,$LocalConfig) {
+    $repositories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $roots=@{};$rootKeys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach($item in $Inputs){
+        if($item.Category -in @('DB適用資材','FILE（ローカル）','S3（ローカル）')){
+            $repository=[string]$item.Repository
+            $isDb=$item.Category -eq 'DB適用資材'
+            if(-not $repository -and $item.Commit){$repository=$item.Source} # Earlier snapshots omit the DB repository field.
+            $display=[string]$item.RepositoryName
+            if(-not $display -and $repository){$display=[IO.Path]::GetFileName($repository.TrimEnd('/','\'))}
+            if($isDb){
+                $uses=@('DDL','DML')
+                if($LocalConfig -and $LocalConfig.ContainsKey('UpdateScripts')){$uses=@($uses|Where-Object{ @($LocalConfig.UpdateScripts[$_] | Where-Object { $_ }).Count })}
+                $purpose=($uses -join '・')+'（ローカルDBに適用）'
+            }else{
+                $purpose=$item.Category -replace '（ローカル）',''
+                $key=$purpose+'|'+$item.Name
+                $relative=[string]$item.RelativePath
+                if(-not $relative -and $repository){
+                    $prefix=$repository.TrimEnd('/','\')
+                    if($item.Source -eq $prefix){$relative='.'}
+                    elseif($item.Source.StartsWith($prefix+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or $item.Source.StartsWith($prefix+'/',[StringComparison]::OrdinalIgnoreCase)){$relative=$item.Source.Substring($prefix.Length+1).Replace('\','/')}
+                }
+                if(-not $relative){$relative=$item.Source}
+                $roots['LOCAL|'+$key]=@{Repository=$display;Path=$relative;Recursive=$item.Recursive}
+                [void]$rootKeys.Add($key)
+            }
+            if($repository){
+                $identity=if($item.RepositoryId){$item.RepositoryId}else{$repository}
+                $group=$identity+"`n"+$item.Branch+"`n"+$item.Commit
+                if(-not $repositories.ContainsKey($group)){
+                    $repositories.Add($group,[pscustomobject]@{Name=$display;Branch=$item.Branch;Commit=$item.Commit;Uses=(New-Object 'Collections.Generic.List[string]');UpdatedUTC=$null})
+                }
+                $repo=$repositories[$group]
+                if($purpose -notin $repo.Uses){$repo.Uses.Add($purpose)}
+                if($isDb){$repo.UpdatedUTC=$LocalMetadata.LocalUpdatedUTC}
+            }
+        }elseif($item.Category -in @('FILE','S3')){
+            $key=$item.Category+'|'+$item.Name
+            $roots[$item.Environment+'|'+$key]=@{Path=$item.Source;Recursive=$item.Recursive}
+            [void]$rootKeys.Add($key)
+        }
+    }
+    $scopeNames=@{ddl='DB(DDL)';data='DB(DML)';files='FILE';s3='S3'}
+    $environmentRows=@(foreach($profile in $Profiles){
+        $capture=$Snapshots[$profile.Name]
+        if($capture){$labels=@($capture.Scopes|ForEach-Object{$scopeNames[$_]}) -join '・'}else{
+            $labels='未収集'
+            foreach($key in $ProfilePolicies[$profile.Name].Keys){[void]$rootKeys.Add(($key -creplace '^files\|','FILE|' -creplace '^s3\|','S3|'))}
+        }
+        ,@($profile.Name,$(if($capture){$capture.Timestamp}else{'未収集'}),$labels)
+    })
+    $gitRows=@(foreach($repo in ($repositories.Values|Sort-Object Name,Branch,Commit)){
+        ,@($repo.Name,($repo.Uses -join '・'),$repo.Branch,$repo.Commit,$repo.UpdatedUTC)
+    })
+    $rootProfiles=@($Profiles|Where-Object{$ProfilePolicies[$_.Name].Count})
+    $rootRows=@(foreach($key in ($rootKeys|Sort-Object)){
+        $kind,$id=$key.Split('|',2)
+        $gitRoot=$roots['LOCAL|'+$key]
+        $gitPath=if($gitRoot){$gitRoot.Path+$(if(-not $gitRoot.Recursive){"`n直下のみ"})}elseif($LocalMetadata){'設定なし'}else{'未収集'}
+        $paths=@(foreach($profile in $rootProfiles){
+            $root=$roots[$profile.Name+'|'+$key]
+            $policyKey=$(if($kind -eq 'FILE'){'files'}else{'s3'})+'|'+$id
+            if($root){$root.Path+$(if(-not $root.Recursive){"`n直下のみ"})}
+            elseif($ProfilePolicies[$profile.Name].ContainsKey($policyKey)){'未収集'}
+            else{'設定なし'}
+        })
+        ,(@($kind,$id,$(if($gitRoot){$gitRoot.Repository}),$gitPath)+$paths)
+    })
+    return @{GitRows=$gitRows;EnvironmentRows=$environmentRows;RootHeaders=(@('区分','比較ID','リポジトリ名','Git内の起点')+@($rootProfiles|ForEach-Object{$_.Name+'の起点'}));RootRows=$rootRows}
 }
 
 function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[object[]]$Environments) {
@@ -51,28 +126,25 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
         $kind=$row.Key[0]
         $name=$row.Name
         if($kind -ceq 'D' -and $name.StartsWith('table:',[StringComparison]::Ordinal)){
-            $name=$name.Substring(6);$dateKind='作成日時（SQL Server時刻）'
-        }elseif($kind -ceq 'F'){
-            $dateKind='最終更新日時（JST）'
-        }elseif($kind -cin @('S','Z')){
-            $dateKind='LastModified（JST）'
-        }else{continue}
+            $name=$name.Substring(6)
+        }elseif($kind -cnotin @('F','S','Z')){continue}
 
         $values=@(foreach($environment in $Environments){
-            $status=$row.EnvironmentHashes[$environment.Name]
-            if($status -cin @('未収集','（なし）','（点検対象外）')){$status;continue}
+            $status=if($environment.Name -eq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$environment.Name]}
+            if($status -cin @('未収集','（なし）','（点検対象外）','（比較元なし）')){$status;continue}
             if($kind -ceq 'D'){
                 $tableKey=$environment.Name+'|'+$name
                 if($tableDates.ContainsKey($tableKey)){$tableDates[$tableKey]}else{'未取得'}
                 continue
             }
-            $modifiedTimes=$Snapshots[$environment.Name].ModifiedTimes
+            $capture=$Snapshots[$environment.Name]
+            $modifiedTimes=if($capture){$capture.ModifiedTimes}
             $seconds=0L
-            if($modifiedTimes.TryGetValue($row.Key,[ref]$seconds) -and $seconds -ge $minEpoch -and $seconds -le $maxEpoch){
+            if($modifiedTimes -and $modifiedTimes.TryGetValue($row.Key,[ref]$seconds) -and $seconds -ge $minEpoch -and $seconds -le $maxEpoch){
                 [DateTimeOffset]::FromUnixTimeSeconds($seconds).UtcDateTime.AddHours(9)
             }else{'未取得'}
         })
-        $timestamps.Add($row.Key,[pscustomobject]@{DateKind=$dateKind;Values=$values})
+        $timestamps.Add($row.Key,$values)
     }
     return ,$timestamps
 }

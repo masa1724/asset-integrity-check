@@ -44,7 +44,7 @@ $leftRecords=@();$rightRecords=@()
 foreach($side in @('left','right')){
     $records=@(New-FileFixture F 'app/same.txt' (Text-Bytes 'UNCHANGED_FILE'))
     $records+=@(New-InfoRecords 'environment' @{Type='Environment';Server='test-sql';Database='app';FileRoots=@{app='/opt/app'};S3Roots=@{assets='s3://example/assets/'}})
-    $records+=@(New-FileFixture F 'app/changed.conf' (Text-Bytes ("before`nMODE="+$(if($side -eq 'left'){'old'}else{'new'})+"`nafter`n")))
+    $records+=@(New-FileFixture F 'app/changed.conf' (Text-Bytes ("before`nMODE="+$(if($side -eq 'left'){'<b>old</b>'}else{'new'})+"`nafter`n")))
     $records+=@(New-FileFixture S 'assets/settings.json' (Text-Bytes ('{"enabled":'+$(if($side -eq 'left'){'true'}else{'false'})+'}')))
     foreach($name in $sameLeafNames){$records+=@(New-FileFixture F $name (Text-Bytes ($name+' '+$side)))}
     foreach($name in @($specialName,$longName)){$records+=@(New-FileFixture S $name (Text-Bytes ('{"side":"'+$side+'"}')))}
@@ -88,9 +88,16 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
 if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
 $report=Join-Path $output 'comparison.xlsx'
 $profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
-Write-ExcelReport $report $rows @() -Environments $profiles -Inputs @() -Details $details.Rows.ToArray()
+$pageLinks=Write-DifferencePages $details
+$reportRows=@(foreach($row in $rows){
+    $left=if($leftAssets.ContainsKey($row.Key)){$leftAssets[$row.Key].Hash}else{'（なし）'}
+    $right=if($rightAssets.ContainsKey($row.Key)){$rightAssets[$row.Key].Hash}else{'（なし）'}
+    [pscustomobject]@{Key=$row.Key;Name=$row.Name;Category=$row.Category;Status=$(if($left -ceq $right){'一致'}else{'不一致'});Reason='';BasisHash=$left;EnvironmentHashes=@{IT1=$left;IT2=$right}}
+})
+Write-ExcelReport $report $reportRows $profiles @{GitRows=@();EnvironmentRows=@();RootHeaders=@('区分','比較ID');RootRows=@()} $pageLinks @{}
 $links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
-$linkedPaths=@($links.File | Sort-Object -Unique)
+$pages=@(Get-ReportDifferencePages $report)
+$linkedPaths=@(($links.File+$pages.File) | Sort-Object -Unique)
 $exportedPaths=@(Get-ChildItem -LiteralPath $diffPath -Recurse -File -Force | ForEach-Object {$_.FullName.Substring($output.Length+1).Replace('\','/')})
 if(Compare-Object $linkedPaths $exportedPaths -CaseSensitive){throw 'The exported files and the Excel link targets differ.'}
 $sameLeafFiles=@($links|Where-Object{$_.Name -cin $sameLeafNames -and $_.Environment -ceq 'IT1'}|Select-Object -ExpandProperty File -Unique)
@@ -120,9 +127,12 @@ foreach($file in @($links|Where-Object{$_.Category -in @('FILE','S3') -and $_.Na
 }
 Write-Host 'PASS: changed-only DDL/DML/FILE/S3, additions/deletions, markers, byte differences and bounded fallbacks'
 
-$sheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
+$sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
 if(@($sheet.SelectNodes("//*[local-name()='f']")).Count){throw 'Literal content was interpreted as an Excel formula.'}
-if(-not $sheet.DocumentElement.InnerText.Contains('=1+1') -or -not $sheet.DocumentElement.InnerText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
+$pageText=$pages.Text -join "`n"
+if(-not $pageText.Contains('=1+1') -or -not $pageText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
+$literalPage=@($pages|Where-Object{$_.Name -eq 'app/changed.conf'})[0]
+if(-not $literalPage.Text.Contains('<b>old</b>') -or $literalPage.Html.SelectNodes('//b').Count){throw 'Collected markup was not preserved as literal text.'}
 $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'

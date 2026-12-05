@@ -68,7 +68,7 @@ try {
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
         $refSnapshot=Expand-SnapshotArchives $refSnapshot $archiveSpecs $true;$reference=Get-SnapshotAssets $refSnapshot
         $planId=[string]$refMeta.PlanId
-        $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL' (Join-Path $runDirectory ('snapshots/'+$localSnapshotName)))
+        $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL')
     }
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
     foreach($path in $Results){
@@ -97,7 +97,7 @@ try {
         $modifiedTimes=$snapshot.ModifiedTimes
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
         $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
-        $inputRows=@(Get-InputInformation $snapshot $name $path -FileDirectoriesCollected $fileDirectoriesCollected);foreach($row in $inputRows){$row.Environment=$profile.Name};$inputs+=$inputRows
+        $inputs+=@(Get-InputInformation $snapshot $profile.Name)
     }
     if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -120,7 +120,9 @@ try {
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
         $refApplicable=-not $directoryRow -and $refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and (Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName)
         $hash=if($directoryRow){'（点検対象外）'}elseif(-not $useReference){'（比較元なし）'}elseif(-not $refMeta){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($reference.ContainsKey($key)){$reference[$key].Hash}else{'（なし）'}
-        $values=New-Object 'Collections.Generic.List[string]';if($refApplicable){$values.Add($hash)}
+        $values=New-Object 'Collections.Generic.List[string]'
+        $participants=New-Object 'Collections.Generic.List[string]'
+        if($refApplicable){$values.Add($hash);$participants.Add('LOCAL')}
         $present=if($refApplicable -and $reference.ContainsKey($key)){1}else{0}
         $row=[ordered]@{Category=$asset.Category;Name=$asset.Name;SourceName=$sourceName;Key=$key;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
         foreach($profile in $profiles){
@@ -129,17 +131,22 @@ try {
             if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
             $value=if(-not $assets[$name].ContainsKey($key)){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
             if($assets[$name].ContainsKey($key)){$present++}
-            $row.EnvironmentHashes[$name]=$value;$values.Add($value)
+            $row.EnvironmentHashes[$name]=$value;$values.Add($value);$participants.Add($name)
         }
-        if($values.Count -ge 2){foreach($value in $values){if($value -cne $values[0]){$different=$true}}}
-        if($archiveRow -and ($values.Count -lt 2 -or $present -eq 0)){$uncomparedArchives++}
+        $row.Status='一致';$row.Reason='';$row.Basis='';$row.BasisHash=''
+        if($values.Count -ge 2 -and $present -gt 0){
+            $row.Basis=$participants[0];$row.BasisHash=$values[0]
+            foreach($value in $values){if($value -cne $values[0]){$row.Status='不一致';$different=$true;break}}
+            if($participants.Count -eq 2){$row.Reason=($participants -join '・')+'で比較'}
+            elseif($row.Status -eq '不一致'){$row.Reason='基準は'+$row.Basis}
+        }else{
+            $row.Status='比較不可'
+            $row.Reason=if($values.Count -eq 1){'比較対象が'+$participants[0]+'のみ'}elseif($values.Count -eq 0){'比較対象が未収集'}elseif($archiveRow){'比較対象のJAR／ZIPが未配置'}else{'比較対象の資材が未配置'}
+            if($archiveRow){$uncomparedArchives++}
+        }
         $rows+=[pscustomobject]$row
     }
     $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
-    $stamps=@([pscustomobject]@{Label='ローカル資材収集';Value=$(if($refMeta){$refMeta.CollectedUTC}else{''})},[pscustomobject]@{Label='LOCAL DB最新化';Value=$(if($refMeta){$refMeta.LocalUpdatedUTC}else{''})})
-    if($refMeta -and $refMeta.PSObject.Properties['GitSync']){foreach($item in $refMeta.GitSync){$stamps+=[pscustomobject]@{Label=('Git取得 '+$item.Folder);Value=$item.UpdatedUTC}}}
-    foreach($profile in $profiles){$stamps+=[pscustomobject]@{Label=($profile.Name+' 収集');Value=$(if($snapshots.ContainsKey($profile.Name)){$snapshots[$profile.Name].Timestamp}else{''})}}
-    $stamps+=[pscustomobject]@{Label='レポート生成';Value=[DateTime]::UtcNow.ToString('o')}
     $output=Join-Path $stagingDirectory 'comparison.xlsx'
     $maxLines=200
     if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
@@ -152,13 +159,12 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
-    $summary=@(@{Name='比較判定';Value=$(if($different){'差分あり'}elseif($uncomparedArchives){'比較不可のアーカイブあり（収集数不足または全収集元で未配置）'}else{'一致（比較可能な行）'})},@{Name='比較条件の識別ハッシュ';Value=$planId},@{Name='比較対象';Value=(@($(if($refMeta){'Git正本'});foreach($profile in $profiles){if($snapshots.ContainsKey($profile.Name)){$profile.Name}}) -join ', ')})
-    foreach($spec in $archiveSpecs){$inputs+=[pscustomobject]@{Category='アーカイブ比較';Environment='共通';Name=$spec.Name;Source='';Branch='';Commit='';Created='';Modified='';Note=($spec.Type+' / '+$(if($spec.UseReference){'Git正本と環境を比較'}else{'環境間で比較（Git正本なし）'}))}}
-    if($archiveSpecs.Count){$inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name='比較できないアーカイブ行数';Source='';Branch='';Commit='';Created='';Modified='';Note=([string]$uncomparedArchives+'行（比較対象が2つ未満、または対象アーカイブが全収集元に存在しない）')}}
-    foreach($item in $summary){$inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name=$item.Name;Source='';Branch='';Commit='';Created='';Modified='';Note=$item.Value}}
-    $inputs+=[pscustomobject]@{Category='比較処理';Environment='共通';Name='差分詳細の表示上限';Source='';Branch='';Commit='';Created='';Modified='';Note=([string]$maxLines+'行（1資材・比較先あたり、削除行＋追加行）。超過時は参照ファイルを案内')}
-    $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $profiles
-    Write-ExcelReport $output $rows $stamps -Environments $profiles -Inputs $inputs -Details $details.Rows.ToArray() -AssetTimestamps $assetTimestamps
+    $links=Write-DifferencePages $details
+    $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
+    $reportEnvironments=$profiles
+    if($refMeta){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
+    $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
+    Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps
     [IO.Directory]::Move($stagingDirectory,$runDirectory)
     $stagingDirectory=$null
     Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsx')"

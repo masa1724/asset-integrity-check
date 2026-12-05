@@ -22,6 +22,7 @@ foreach($ext in @('sh','json','py','txt','conf','env')){Write-Utf8 (Join-Path $r
 & git -C $repo add .
 & git -C $repo -c user.name=SelfTest -c user.email=selftest@example.invalid commit --quiet -m fixture
 if($LASTEXITCODE){throw 'Git fixture failed.'}
+& git -C $repo remote add origin 'https://example.invalid/team/%E8%B3%87%E6%9D%90.git'
 function Write-TestConfig($cfg){[IO.File]::WriteAllText((Join-Path $configs ($cfg.Name+'.psd1')),(ConvertTo-EnvironmentConfigText $cfg),(New-Object Text.UTF8Encoding $true))}
 $rejected=$false
 try{[void](ConvertFrom-EnvironmentConfig @{Common_DBServer='fixture';Server='fixture'})}catch{$rejected=$true}
@@ -206,29 +207,31 @@ if((Get-Sha $report) -cne $firstReportHash){throw 'A concurrent comparison repla
 if(Test-Path -LiteralPath (Join-Path $reportDir '.comparison.lock')){throw 'The comparison lock was not cleaned up.'}
 Write-Host 'PASS: the comparison lock prevents a second run from collecting local data or replacing the report'
 $cicdSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D1']").InnerText -cne 'CICDのハッシュ' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='D2']").InnerText -cne '（点検対象外）'){throw 'CICD report header or excluded FILE scope is wrong.'}
-foreach($header in @(@{Cell='E1';Name='IT1'},@{Cell='F1';Name='IT2'})){
-    if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='$($header.Cell)']").InnerText -cne ($header.Name+'のハッシュ')){throw 'A report header did not use Common_EnvironmentId.'}
+if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='E6']").InnerText -cne 'CICD' -or $cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='E8']").InnerText -cne '対象外'){throw 'CICD report header or excluded FILE scope is wrong.'}
+foreach($header in @(@{Cell='G6';Name='IT1'},@{Cell='I6';Name='IT2'})){
+    if($cicdSheet.SelectSingleNode("//*[local-name()='c' and @r='$($header.Cell)']").InnerText -cne $header.Name){throw 'A report header did not use Common_EnvironmentId.'}
 }
+$filter=$cicdSheet.SelectSingleNode("//*[local-name()='autoFilter']")
+$dataRows=$cicdSheet.SelectNodes("//*[local-name()='row' and number(@r)>7]")
+if(-not $filter -or $filter.GetAttribute('ref') -cne ('A7:J'+$dataRows[-1].GetAttribute('r')) -or $filter.HasChildNodes -or @($dataRows|Where-Object{$_.GetAttribute('hidden') -in @('1','true')}).Count){throw 'The asset table must have a filter with all rows visible.'}
 $categories=@(Get-ReportRows $report|Where-Object{$_.Index -gt 1}|Select-Object -ExpandProperty A -Unique)
 foreach($category in @('FILE','S3','DB(DDL)','DB(DML)')){if($category -cnotin $categories){throw 'A report category does not use the canonical physical name.'}}
 if(@($categories|Where-Object{$_ -cnotin @('FILE','S3','DB(DDL)','DB(DML)')}).Count){throw 'An unexpected category was written to the report.'}
 $book=Read-XlsxXml $report 'xl/workbook.xml'
-if((@($book.SelectNodes("//*[local-name()='sheet']")|ForEach-Object{$_.GetAttribute('name')}) -join ',') -cne '比較結果,タイムスタンプ,インプット情報,差分詳細'){throw 'The report sheets are missing or out of order.'}
-$equalDetails=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
-if(-not $equalDetails.DocumentElement.InnerText.Contains('差分はありません')){throw 'Equal assets were included in the detail sheet.'}
-$inputSheet=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
-$stampSheet=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
+if((@($book.SelectNodes("//*[local-name()='sheet']")|ForEach-Object{$_.GetAttribute('name')}) -join ',') -cne '比較結果,比較に使ったデータ'){throw 'The report sheets are missing or out of order.'}
+if(@(Get-ReportDifferencePages $report).Count){throw 'Equal assets have difference links.'}
+$inputSheet=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
 foreach($name in @('CICD','IT1','IT2')){
-    if(-not $stampSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'A') and .='$name 収集']") -or -not $inputSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'B') and .='$name']")){throw 'Timestamp or input information did not use Common_EnvironmentId.'}
+    if(-not $inputSheet.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'A') and .='$name']")){throw 'The collection table did not use Common_EnvironmentId.'}
 }
-$actualTime=[DateTime]::FromOADate([double]$stampSheet.SelectSingleNode("//*[local-name()='c' and @r='B2']").InnerText)
-$expectedTime=[DateTimeOffset]::Parse($meta.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime.AddHours(9)
+$cicdTime=$inputSheet.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='CICD']]/*[local-name()='c' and starts-with(@r,'B')]")
+$actualTime=[DateTime]::FromOADate([double]$cicdTime.InnerText)
+$capture=Read-SnapshotDocument (Read-ArchiveSnapshot $results[0])
+$rawTime=$capture.Metadata.CollectedUTC
+$expectedUtc=if($rawTime -is [DateTime]){$rawTime.ToUniversalTime()}else{[DateTimeOffset]::Parse($rawTime,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime}
+$expectedTime=$expectedUtc.AddHours(9)
 if([Math]::Abs(($actualTime-$expectedTime).TotalSeconds) -gt 1){throw 'The collection timestamp was not converted from UTC to JST.'}
-foreach($expected in @('2026-12-01T10:00:00',(& git -C $repo rev-parse HEAD),'[dbo].[CodeMaster]')){if(-not $inputSheet.DocumentElement.InnerText.Contains($expected)){throw 'Input metadata is missing.'}}
-if(-not $inputSheet.DocumentElement.InnerText.Contains('DB適用資材')){throw 'The DB source commit metadata is missing.'}
-foreach($label in @('Git取得（直近成功）','DB最新化','比較判定','比較条件の識別ハッシュ','比較対象')){if(-not $inputSheet.DocumentElement.InnerText.Contains($label)){throw 'Management information was not included in the workbook.'}}
-if(-not $stampSheet.DocumentElement.InnerText.Contains('Git取得 fixture')){throw 'The Git acquisition timestamp is missing.'}
+foreach($label in @('Git資材','DB最新化日時','DDL・DML（ローカルDBに適用）','FILE・S3の起点の対応','team/資材','deploy/linux',(& git -C $repo rev-parse HEAD))){if(-not $inputSheet.DocumentElement.InnerText.Contains($label)){throw "Comparison input information is missing: $label"}}
 if(Test-Path -LiteralPath (Join-Path $reportDir '2_ツール管理情報')){throw 'An unnecessary management folder was created.'}
 $persisted=$referenceDocument.Metadata
 if((Test-Path -LiteralPath $oldMetadata) -or (Test-Path -LiteralPath $oldChecksum) -or $persisted.Environment -cne 'LOCAL' -or $persisted.DbUpdate.Status -ne 'Success' -or
@@ -270,18 +273,11 @@ foreach($change in @(
     [void](Save-Result IT2 $changed);Test-Compare 1
     $ddlRow=@(Get-ReportRows $report|Where-Object{$_.A -ceq 'DB(DDL)' -and $_.B -ceq $change.Name})
     if($ddlRow.Count -ne 1 -or $ddlRow[0].C -cne $ddlRow[0].E -or $ddlRow[0].C -ceq $ddlRow[0].F -or $ddlRow[0].F -cnotmatch '^[0-9A-F]{64}$'){throw 'A foreign key or sequence definition change was not reported in its DDL row.'}
-    $detailSheet=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
-    if(-not $detailSheet.DocumentElement.InnerText.Contains($change.Name) -or $detailSheet.DocumentElement.InnerText.Contains('差分はありません')){throw 'DDL differences were missing from the detail sheet.'}
-    $relationships=Read-XlsxXml $report 'xl/worksheets/_rels/sheet4.xml.rels'
-    foreach($relationship in $relationships.DocumentElement.ChildNodes){
-        $target=[Uri]::UnescapeDataString($relationship.GetAttribute('Target'))
-        if($target -cnotmatch '^diff/(LOCAL|IT2)/[^/]+$' -or -not (Test-Path -LiteralPath (Join-Path (Split-Path $report -Parent) $target) -PathType Leaf)){throw 'A difference hyperlink does not resolve within the completed run.'}
-    }
-    foreach($detailRow in $detailSheet.SelectNodes("//*[local-name()='row' and @r!='1']")){
-        if($detailRow.SelectSingleNode("*[local-name()='c' and starts-with(@r,'C')]").InnerText -cne 'Git正本' -or $detailRow.SelectSingleNode("*[local-name()='c' and starts-with(@r,'D')]").InnerText -cne 'IT2'){throw 'Difference details did not use Common_EnvironmentId and the reference label.'}
-    }
+    $detail=@(Get-ReportDifferencePages $report|Where-Object{$_.Name -ceq $change.Name -and $_.Environment -ceq 'IT2'})
+    if(-not $detail.Count -or -not $detail[0].Text.Contains('Git正本 → IT2')){throw 'DDL differences were missing or linked from the wrong environment.'}
+    if(@(Get-ReportDifferenceLinks $report|Where-Object{$_.Name -ceq $change.Name}).Count -ne 2){throw 'Both source documents must be reachable from the difference page.'}
     $expected=if($change.Name -ceq $tableAssetName){'CASCADE'}else{'"increment_value": "2"'}
-    if(-not $detailSheet.DocumentElement.InnerText.Contains($expected)){throw 'The changed DDL field was not shown in the detail sheet.'}
+    if(-not $detail[0].Text.Contains($expected)){throw 'The changed DDL field was not shown in the difference page.'}
 }
 $sequenceKey=Get-HexKey $sequenceAssetName
 $withoutSequence=@($referenceRecords|Where-Object{-not $_.StartsWith('D|'+$sequenceKey+'|') -and -not $_.StartsWith('B|D|'+$sequenceKey+'|')})
@@ -381,28 +377,23 @@ if(Test-Path -LiteralPath $Bash){
         throw 'The saved Linux snapshot differs from the TAR member.'
     }
     $comparisonSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-    $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='1']/*[local-name()='c']")|ForEach-Object{$_.InnerText})
-    if(($headers -join ',') -cne '種別,資材名,Git正本のハッシュ,CICDのハッシュ,IT1のハッシュ,IT2のハッシュ,日時の種類,CICDの日時,IT1の日時,IT2の日時'){
+    $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")|ForEach-Object{$_.InnerText}|Where-Object{$_})
+    if(($headers -join ',') -cne 'CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='F7']").InnerText -cne '資材日時'){
         throw 'Asset times are not appended in the configured environment order.'
     }
-    $hashFormatting=$comparisonSheet.SelectSingleNode("//*[local-name()='conditionalFormatting']")
-    if($hashFormatting.GetAttribute('sqref') -cnotmatch '^D2:F[0-9]+$' -or -not $hashFormatting.InnerText.Contains('$C2:$F2')){
-        throw 'The hash comparison formatting includes timestamp columns.'
-    }
     foreach($check in @(
-        @{Name='table:[dbo].[CodeMaster]';Column='G';Expected='作成日時（SQL Server時刻）'}
-        @{Name='table:[dbo].[CodeMaster]';Column='I';Expected=[datetime]'2026-12-01T10:00:00'}
-        @{Name='table:[dbo].[CodeMaster]';Column='J';Expected=[datetime]'2026-12-02T11:00:00'}
-        @{Name='app/app.txt';Column='H';Expected='（点検対象外）'}
-        @{Name='app/app.txt';Column='I';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
-        @{Name='app/app.txt';Column='J';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='I';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='J';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='I';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='J';Expected='未取得'}
+        @{Name='table:[dbo].[CodeMaster]';Column='F';Expected=[datetime]'2026-12-01T10:00:00'}
+        @{Name='table:[dbo].[CodeMaster]';Column='H';Expected=[datetime]'2026-12-02T11:00:00'}
+        @{Name='app/app.txt';Column='D';Expected='—'}
+        @{Name='app/app.txt';Column='F';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
+        @{Name='app/app.txt';Column='H';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='F';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='H';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='F';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='H';Expected='未取得'}
     )){
-        $assetRow=$comparisonSheet.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'B') and .='$($check.Name)']]")
-        $cell=$assetRow.SelectSingleNode("*[local-name()='c' and starts-with(@r,'$($check.Column)')]")
+        $assetRow=@(Get-ReportRows $report|Where-Object{$_.B -ceq $check.Name})[0]
+        $cell=$comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='$($check.Column)$($assetRow.Index)']")
         if($check.Expected -is [DateTime]){
             if($cell.GetAttribute('t') -eq 'inlineStr' -or [Math]::Abs(([DateTime]::FromOADate([double]$cell.InnerText)-$check.Expected).TotalSeconds) -gt 0.001){throw "Incorrect Excel timestamp for $($check.Name) / $($check.Column)."}
         }elseif($cell.InnerText -cne $check.Expected){throw "Incorrect timestamp status for $($check.Name) / $($check.Column)."}
@@ -449,9 +440,9 @@ $stgRecords=@($referenceRecords|Where-Object{$_ -notmatch '^(F\||B\|F\|)'})
 $stgResult=Save-Result STG $stgRecords 'ddl,data,s3'
 Test-Compare 0 -Files ($results+@($stgResult))
 $dynamic=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='E1']").InnerText -cne 'STGのハッシュ'){throw 'Copied environment config did not add the ordered report column.'}
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='E2']").InnerText -cne '（点検対象外）'){throw 'The copied config scope was not applied.'}
-if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='J1']").InnerText -cne 'STGの日時'){throw 'The added environment has no asset timestamp column.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='G6']").InnerText -cne 'STG'){throw 'Copied environment config did not add the ordered report column.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='G8']").InnerText -cne '対象外'){throw 'The copied config scope was not applied.'}
+if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='H7']").InnerText -cne '資材日時'){throw 'The added environment has no asset timestamp column.'}
 $workflowLog=Join-Path $testRoot 'workflow-report.log'
 & (Join-Path $scripts '5_比較レポート作成/scripts/Run-Comparison.ps1') -ConfigDirectory $configs -Results ($results+@($stgResult)) -ReportDirectory (Join-Path $testRoot 'workflow-report') *> $workflowLog
 if($LASTEXITCODE -ne 0){throw "The full comparison entry point failed. See $workflowLog"}
@@ -501,7 +492,7 @@ if($LASTEXITCODE -ne 0){throw "Local comparison failed. See $isolatedLog"}
 $isolatedReport=Get-TestComparisonReport $defaultOutputs
 if(-not (Test-Path -LiteralPath (Join-Path (Split-Path $isolatedReport -Parent) 'snapshots/LOCAL_snapshot.txt'))){throw 'Local comparison did not save the collected snapshot.'}
 if(Test-Path -LiteralPath (Join-Path $defaultRoot '4_環境情報の収集/scripts')){throw 'Local comparison created collection scripts.'}
-$isolatedInputSheet=Read-XlsxXml $isolatedReport 'xl/worksheets/sheet3.xml'
-foreach($label in @('DB適用資材','Git取得（直近成功）','DB最新化',(& git -C $repo rev-parse HEAD))){if(-not $isolatedInputSheet.DocumentElement.InnerText.Contains($label)){throw 'Independent comparison lost DB/Git input metadata.'}}
+$isolatedInputSheet=Read-XlsxXml $isolatedReport 'xl/worksheets/sheet2.xml'
+foreach($label in @('DDL・DML（ローカルDBに適用）','Git資材','DB最新化',(& git -C $repo rev-parse HEAD))){if(-not $isolatedInputSheet.DocumentElement.InnerText.Contains($label)){throw 'Independent comparison lost DB/Git input metadata.'}}
 Write-Host 'PASS: local DB, Git assets and execution records included without collection scripts'
 Write-Host "All checks passed. Fixtures: $testRoot"

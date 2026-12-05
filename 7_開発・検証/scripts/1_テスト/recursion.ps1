@@ -100,22 +100,22 @@ foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/�
 }
 foreach($name in @('only_it1_files/root.txt','only_it1_s3/root.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
-    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne '（点検対象外）'){throw "An asset with a root only in IT1 was omitted or reported as missing: $name"}
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne '（点検対象外）' -or $row.Decision -cne "比較不可`n比較対象がIT1のみ"){throw "An asset with a root only in IT1 was omitted or reported as missing: $name"}
 }
 foreach($name in @('both_files/root.txt','both_s3/root.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
-    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne $row.E){throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"}
+    if($row.C -cne '（点検対象外）' -or $row.E -cnotmatch '^[A-F0-9]{64}$' -or $row.F -cne $row.E -or $row.Decision -cne "一致`nIT1・IT2で比較"){throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"}
 }
-$inputs=Read-XlsxXml $report 'xl/worksheets/sheet3.xml'
-if(-not $inputs.DocumentElement.InnerText.Contains('無効（直下のみ）')){throw 'The input sheet omitted the captured depth policy.'}
+$inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
+if(-not $inputs.DocumentElement.InnerText.Contains('直下のみ') -or -not $inputs.DocumentElement.InnerText.Contains('設定なし')){throw 'The root mapping omitted a captured depth policy or an unconfigured root.'}
 $reportRows=@(Get-ReportRows $report)
 $missingFolder=@($reportRows|Where-Object{$_.B -ceq 'folders/cache/'})[0]
 if($missingFolder.A -cne 'FILE' -or $missingFolder.C -cne '（点検対象外）' -or $missingFolder.D -cne '（点検対象外）' -or $missingFolder.E -cne '（あり）' -or $missingFolder.F -cne '（なし）'){throw 'The empty directory difference did not appear in the comparison sheet.'}
 $sharedFolder=@($reportRows|Where-Object{$_.B -ceq 'folders/shared/'})[0]
 $nestedFolder=@($reportRows|Where-Object{$_.B -ceq 'app/dir/nested/'})[0]
 if($sharedFolder.E -cne '（あり）' -or $sharedFolder.F -cne '（あり）' -or $nestedFolder.E -cne '（点検対象外）' -or $nestedFolder.F -cne '（あり）'){throw 'Directory presence or directory depth was reported incorrectly.'}
-$details=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
-if(-not $details.DocumentElement.InnerText.Contains('folders/cache/') -or -not $details.DocumentElement.InnerText.Contains('フォルダが存在します。')){throw 'The directory difference did not appear in the detail sheet.'}
+$details=@(Get-ReportDifferencePages $report|Where-Object{$_.Name -ceq 'folders/cache/'})
+if(-not $details.Count -or -not $details[0].Text.Contains('フォルダが存在します。')){throw 'The directory difference did not appear in its difference page.'}
 
 $currentResults=$results
 $olderArchive=Join-Path $output 'IT2-before-directory-collection.zip'
@@ -127,8 +127,7 @@ $results=@($results[0],$olderArchive)
 $olderReport=Test-Report 'before-directory-collection' 0
 $results=$currentResults
 $olderRow=@(Get-ReportRows $olderReport|Where-Object{$_.B -ceq 'folders/cache/'})[0]
-$olderInputs=Read-XlsxXml $olderReport 'xl/worksheets/sheet3.xml'
-if($olderRow.F -cne '未収集' -or -not $olderInputs.DocumentElement.InnerText.Contains('フォルダの有無: 未収集')){throw 'An older result without directory collection was treated as a missing directory.'}
+if($olderRow.F -cne '未収集'){throw 'An older result without directory collection was treated as a missing directory.'}
 $cfg=Read-EnvironmentConfig $configs IT1;$cfg.FileRoots.app.Recursive=$true;Save-Config $cfg
 [void](Test-Report 'changed-config' 2)
 $cfg.FileRoots.app.Recursive=$false;Save-Config $cfg

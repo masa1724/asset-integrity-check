@@ -3,144 +3,62 @@ import path from 'node:path';
 import { Workbook, SpreadsheetFile, FileBlob } from '@oai/artifact-tool';
 
 const root = process.cwd();
-if (['--verify','--verify-archives'].includes(process.argv[2])) {
-  const file=path.resolve(process.argv[3]);
-  const book=await SpreadsheetFile.importXlsx(await FileBlob.load(file));
-  const output=path.join(root,'7_開発・検証/outputs',process.argv[4] || 'report-preview');
-  await fs.mkdir(output,{recursive:true});
-  book.recalculate();
-  const sh=book.worksheets.getItem('比較結果');
-  const headers=sh.getRange('A1:DT1').values[0];
-  const count=headers.reduce((last,value,i)=>value ? i+1 : last,0);
-  const col=(n)=>{let s='';while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;};
-  const last=col(count);
-  const dateKindIndex=headers.indexOf('日時の種類');
-  const hashCount=dateKindIndex < 0 ? count : dateKindIndex;
-  const lastHash=col(hashCount);
-  const row=sh.getRange(`A2:${lastHash}2`).values[0];
-  const available=row.map((value,i)=>i>=2 && value && !['未収集','（点検対象外）','（比較元なし）'].includes(value) ? i : -1).filter(i=>i>=0);
-  if(available.length<2) throw new Error('The verification row needs at least two collected sources.');
-  const testCell=col(available.at(-1)+1)+'2';
-  const sourceCell=col(available[0]+1)+'2';
-  const original=sh.getRange(testCell).values;
-  sh.getRange(testCell).values=sh.getRange(sourceCell).values;
-  book.recalculate();
-  const changedStyle=(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:testCell,maxChars:1200})).ndjson;
-  if (!changedStyle.includes('FFE2F0D9')) throw new Error('A matching edited hash did not become green.');
-  console.log(changedStyle);
-  sh.getRange(testCell).values=[['F'.repeat(64)]];
-  book.recalculate();
-  if (!(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:testCell,maxChars:1200})).ndjson.includes('FFFCE4D6')) throw new Error('A changed hash did not become red.');
-  sh.getRange(testCell).values=[['未収集']];
-  book.recalculate();
-  if (!(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:testCell,maxChars:1200})).ndjson.includes('FFD9D9D9')) throw new Error('An unavailable source did not become gray.');
-  sh.getRange(testCell).values=original;
-  book.recalculate();
-  if(process.argv[2] === '--verify-archives') {
-    const values=sh.getRange(`A2:${lastHash}150`).values;
-    const index=values.findIndex(row=>row[1]==='app/service.jar!/conf/app.json');
-    if(index<0) throw new Error('Archive verification row not found.');
-    const r=index+2;
-    if(sh.getRange(`C${r}`).values[0][0]!=='（比較元なし）') throw new Error('The JAR row unexpectedly includes the Git reference.');
-    const left=`E${r}`,right=`F${r}`;
-    const leftSaved=sh.getRange(left).values,rightSaved=sh.getRange(right).values;
-    const hasColor=async(cell,color)=>(await book.inspect({kind:'computedStyle',sheetId:'比較結果',range:cell,maxChars:1200})).ndjson.includes(color);
-    if(!await hasColor(right,'FFFCE4D6')) throw new Error('A changed JAR entry did not become red.');
-    sh.getRange(right).values=leftSaved;book.recalculate();
-    if(!await hasColor(right,'FFE2F0D9')) throw new Error('An equal reference-free JAR entry did not become green.');
-    sh.getRange(left).values=[['未収集']];book.recalculate();
-    if(!await hasColor(right,'FFD9D9D9')) throw new Error('One applicable JAR source did not become gray.');
-    sh.getRange(left).values=[['（なし）']];sh.getRange(right).values=[['（なし）']];book.recalculate();
-    if(!await hasColor(right,'FFD9D9D9')) throw new Error('An archive absent everywhere was marked as matching.');
-    sh.getRange(left).values=leftSaved;sh.getRange(right).values=rightSaved;book.recalculate();
-    console.log('PASS: archive conditional formatting reacts to matches, differences, unavailable sources and missing-everywhere inputs');
+const mode = process.argv[2];
+if (['--verify', '--verify-archives'].includes(mode)) {
+  const book = await SpreadsheetFile.importXlsx(await FileBlob.load(path.resolve(process.argv[3])));
+  const result = book.worksheets.getItem('比較結果');
+  const inputs = book.worksheets.getItem('比較に使ったデータ');
+  if (book.worksheets.getItemAt(0).name !== result.name || book.worksheets.getItemAt(1).name !== inputs.name) {
+    throw new Error('The two report sheets are out of order.');
   }
-  for (const [sheet,range,name] of [['比較結果',`A1:${last}16`,'comparison'],['タイムスタンプ',`A1:B${hashCount+1}`,'timestamps'],['インプット情報','A1:I12','inputs'],['差分詳細','A1:I12','differences']]) {
-    console.log((await book.inspect({kind:'region',sheetId:sheet,range,maxChars:1800})).ndjson);
-    const image=await book.render({sheetName:sheet,range,scale:1,format:'png'});
-    await fs.writeFile(path.join(output,name+'.png'),new Uint8Array(await image.arrayBuffer()));
+  const headers = result.getRange('A7:DT7').values[0].filter(Boolean);
+  if (headers.length < 6 || headers[0] !== '資材名' || headers[1] !== '判定' ||
+      !headers.slice(2).every((value, index) => value === (index % 2 ? '資材日時' : 'ハッシュ・状態'))) {
+    throw new Error('Unexpected comparison headers.');
+  }
+  if (mode === '--verify-archives' && !result.getRange('A8:B150').values.some((row) => String(row[0]).includes('!/'))) {
+    throw new Error('No archive entry found in the report.');
+  }
+  const output = path.join(root, '7_開発・検証/outputs', process.argv[4] || 'report-preview');
+  await fs.mkdir(output, { recursive: true });
+  for (const [sheet, file] of [[result, 'comparison'], [inputs, 'inputs']]) {
+    const region = sheet.getUsedRange().address.split('!').at(-1);
+    const preview = await book.render({ sheetName: sheet.name, range: region, scale: 1, format: 'png' });
+    await fs.writeFile(path.join(output, file + '.png'), new Uint8Array(await preview.arrayBuffer()));
   }
   process.exit(0);
 }
-const wb = Workbook.create();
-const report = wb.worksheets.add('比較結果');
-const stamps = wb.worksheets.add('タイムスタンプ');
-const inputs = wb.worksheets.add('インプット情報');
-const details = wb.worksheets.add('差分詳細');
-details.showGridLines=false;
-details.getRange('A1:I2').values=[['種別','資材名','比較基準','比較先','行・判定','基準の内容','比較先の内容','基準ファイル','比較先ファイル'],['FILE','app/example.conf','Git正本','IT2環境','基準行 2–2\n比較先行 2–2','MODE=old','MODE=new','ファイルを開く','ファイルを開く']];
-details.getRange('A1:I2').format.font={name:'Helvetica Neue',size:10,color:'#222222'};
-details.getRange('A1:I2').format.verticalAlignment='center';
-details.getRange('A1:I2').format.wrapText=true;
-details.getRange('A1:I2').format.rowHeight=32;
-details.getRange('A1:I1').format.fill='#F2F2F2';
-details.getRange('A1:I1').format.font.bold=true;
-details.getRange('A1:I1').format.horizontalAlignment='center';
-details.getRange('A1:I1').format.rowHeight=28;
-details.getRange('F2').format.fill='#FCE4D6';
-details.getRange('G2').format.fill='#E2F0D9';
-details.getRange('H2:I2').format.font.color='#0563C1';
-for(const [c,width] of [['A',14],['B',32],['C',16],['D',16],['E',36],['F',58],['G',58],['H',22],['I',22]]) details.getRange(`${c}:${c}`).format.columnWidth=width;
-details.freezePanes.freezeRows(1);details.freezePanes.freezeColumns(2);
-inputs.showGridLines=false;
-inputs.getRange('A1:I2').values=[['種別','環境','資材・対象','参照先・入力ファイル','ブランチ','コミット','作成日時','定義変更日時','備考'],['FILE','ローカル','app','C:/source/scripts','main','A'.repeat(40),'未取得','未取得','収集時点の入力情報']];
-inputs.getRange('A1:I2').format.font={name:'Helvetica Neue',size:10,color:'#222222'};
-inputs.getRange('A1:I2').format.verticalAlignment='center';
-inputs.getRange('A1:I2').format.wrapText=true;
-inputs.getRange('A1:I2').format.rowHeight=28;
-inputs.getRange('A1:I1').format.fill='#F2F2F2';
-inputs.getRange('A1:I1').format.font.bold=true;
-inputs.getRange('A1:I1').format.horizontalAlignment='center';
-for(const [c,width] of [['A',16],['B',18],['C',38],['D',62],['E',24],['F',46],['G',24],['H',24],['I',48]]) inputs.getRange(`${c}:${c}`).format.columnWidth=width;
-inputs.freezePanes.freezeRows(1);inputs.freezePanes.freezeColumns(2);
-for (const sh of [report, stamps]) sh.showGridLines = false;
-report.getRange('A1:F2').format.font = { name: 'Helvetica Neue', size: 10, color: '#222222' };
-report.getRange('A1:F2').format.verticalAlignment = 'center';
-report.getRange('A1:F2').format.wrapText = true;
-report.getRange('A1:F1').values = [['種別','資材名','Git正本のハッシュ','CICDのハッシュ','IT1環境のハッシュ','IT2環境のハッシュ']];
-report.getRange('A2:F2').values = [['FILE','app/example.conf','A'.repeat(64),'（点検対象外）','A'.repeat(64),'B'.repeat(64)]];
-report.getRange('A1:F1').format.fill = '#F2F2F2';
-report.getRange('A1:F1').format.font.bold = true;
-report.getRange('A1:F1').format.horizontalAlignment = 'center';
-report.getRange('A1:F1').format.rowHeight = 28;
-report.getRange('A2:F2').format.rowHeight = 32;
-report.getRange('A:A').format.columnWidth = 15;
-report.getRange('B:B').format.columnWidth = 48;
-report.getRange('C:F').format.columnWidth = 43;
-report.freezePanes.freezeRows(1);
-report.freezePanes.freezeColumns(2);
-const status = report.getRange('D2:F2');
-// Missing assets still participate as （なし）; missing sources do not participate.
-const sourceCount='COUNTA($C2:$F2)-COUNTIF($C2:$F2,"未収集")-COUNTIF($C2:$F2,"（点検対象外）")';
-const reference='IF($C2<>"未収集",$C2,IF(AND($D2<>"未収集",$D2<>"（点検対象外）"),$D2,IF(AND($E2<>"未収集",$E2<>"（点検対象外）"),$E2,$F2)))';
-status.conditionalFormats.addCustom(`OR(D2="（点検対象外）",D2="未収集",${sourceCount}<2)`,{fill:'#D9D9D9',font:{color:'#666666'}});
-status.conditionalFormats.addCustom(`AND(D2<>"（点検対象外）",D2<>"未収集",${sourceCount}>=2,EXACT(D2,${reference}))`,{fill:'#E2F0D9',font:{color:'#245B20'}});
-status.conditionalFormats.addCustom(`AND(D2<>"（点検対象外）",D2<>"未収集",${sourceCount}>=2,NOT(EXACT(D2,${reference})))`,{fill:'#FCE4D6',font:{color:'#9C0006'}});
-stamps.getRange('A1:B2').values = [['対象','タイムスタンプ（JST）'],['レポート生成',new Date('2026-12-02T00:00:00Z')]];
-stamps.getRange('A1:B2').format.font = { name:'Helvetica Neue',size:10,color:'#222222' };
-stamps.getRange('A1:B2').format.verticalAlignment='center';
-stamps.getRange('A1:B1').format.fill='#F2F2F2';
-stamps.getRange('A1:B1').format.font.bold=true;
-stamps.getRange('A1:B1').format.horizontalAlignment='center';
-stamps.getRange('A1:B2').format.rowHeight=20;
-stamps.getRange('A:A').format.columnWidth=28;
-stamps.getRange('B:B').format.columnWidth=32;
-stamps.getRange('B2').setNumberFormat('yyyy-mm-dd hh:mm:ss');
-report.getRange('G1:J2').values = [
-  ['日時の種類','CICDの日時','IT1の日時','IT2の日時'],
-  ['最終更新日時（JST）','（点検対象外）',new Date('2026-12-02T12:04:05Z'),new Date('2026-12-03T12:04:05Z')],
+
+const book = Workbook.create();
+const result = book.worksheets.add('比較結果');
+book.worksheets.add('比較に使ったデータ');
+
+// The writer reads these styles by position and replaces both worksheet grids.
+const styles = [
+  { label: 'Title', font: { size: 14, bold: true, color: '#233B50' } },
+  { label: 'Muted', font: { color: '#536471' } },
+  { label: 'Group', fill: '#EAF1F5', horizontalAlignment: 'center', font: { bold: true, color: '#233B50' } },
+  { label: 'Header', fill: '#F2F2F2', horizontalAlignment: 'center', font: { bold: true, color: '#233B50' } },
+  { label: 'Text' },
+  { label: 'Match', fill: '#E8F4EC', horizontalAlignment: 'center', font: { color: '#205732', bold: true } },
+  { label: 'Mismatch', fill: '#FCEBED', horizontalAlignment: 'center', font: { color: '#8C2337', bold: true } },
+  { label: 'Unavailable', fill: '#FFF2D9', horizontalAlignment: 'center', font: { color: '#774605', bold: true } },
+  { label: 'Date', horizontalAlignment: 'center', numberFormat: 'yyyy/mm/dd hh:mm:ss' },
+  { label: 'Link', fill: '#FCEBED', font: { color: '#184D75', underline: 'single' } },
+  { label: 'Excluded', fill: '#F1F3F5', font: { color: '#536471' } },
+  { label: 'Section', fill: '#EAF1F5', font: { bold: true, color: '#233B50' } },
 ];
-report.getRange('G1:J2').format.font = { name:'Helvetica Neue',size:10,color:'#222222' };
-report.getRange('G1:J2').format.verticalAlignment='center';
-report.getRange('G1:J2').format.wrapText=true;
-report.getRange('G1:J1').format.fill='#F2F2F2';
-report.getRange('G1:J1').format.font.bold=true;
-report.getRange('G1:J1').format.horizontalAlignment='center';
-report.getRange('H2:J2').format.horizontalAlignment='right';
-report.getRange('H2:J2').setNumberFormat('yyyy-mm-dd hh:mm:ss');
-report.getRange('G:G').format.columnWidth=32;
-report.getRange('H:J').format.columnWidth=24;
-wb.recalculate();
-await fs.mkdir(path.join(root,'5_比較レポート作成/scripts/2_Excelひな形'),{recursive:true});
-console.log((await wb.inspect({kind:'region',sheetId:'比較結果',range:'A1:F2',maxChars:1800})).ndjson);
-await (await SpreadsheetFile.exportXlsx(wb)).save(path.join(root,'5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx'));
+for (const [index, style] of styles.entries()) {
+  const cell = result.getCell(0, index);
+  const { label, font, numberFormat, ...format } = style;
+  cell.values = [[label]];
+  cell.format = {
+    verticalAlignment: 'center', wrapText: true,
+    font: { name: 'Yu Gothic UI', size: 10, color: '#1E2934', ...font },
+    ...format,
+  };
+  if (numberFormat) cell.setNumberFormat(numberFormat);
+}
+book.recalculate();
+const target = path.join(root, '5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx');
+await (await SpreadsheetFile.exportXlsx(book)).save(target);

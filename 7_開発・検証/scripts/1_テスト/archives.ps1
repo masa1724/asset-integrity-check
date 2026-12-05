@@ -128,9 +128,9 @@ $report=Test-ArchiveComparison 'changed' 1
 $rows=@(Get-ReportRows $report)
 foreach($name in @('app/service.jar!/conf/app.json','app/service.jar!/pkg/Main.class')){if(-not @($rows|Where-Object{$_.B -ceq $name -and $_.E -cne $_.F}).Count){throw 'Archive entry change was missed.'}}
 if(-not @($rows|Where-Object{$_.B -eq 'app/service.jar!/empty.txt' -and $_.F -eq '（なし）'}).Count -or -not @($rows|Where-Object{$_.B -eq 'app/service.jar!/new.txt' -and $_.E -eq '（なし）'}).Count){throw 'Archive entry addition/deletion was missed.'}
-$details=Read-XlsxXml $report 'xl/worksheets/sheet4.xml'
-$textDifference=$details.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'B') and .='app/service.jar!/conf/app.json']][*[local-name()='c' and starts-with(@r,'C') and .='IT1']][*[local-name()='c' and starts-with(@r,'D') and .='IT2']]")
-if(-not $textDifference -or -not $textDifference.InnerText.Contains('mode')){throw 'Archive text differences were not included in the existing detail sheet.'}
+$details=@(Get-ReportDifferencePages $report)
+$textDifference=@($details|Where-Object{$_.Name -ceq 'app/service.jar!/conf/app.json' -and $_.Environment -ceq 'IT2'})
+if(-not $textDifference.Count -or -not $textDifference[0].Text.Contains('mode') -or -not $textDifference[0].Text.Contains('IT1 → IT2')){throw 'Archive text differences were not included in the difference page.'}
 $className='app/service.jar!/pkg/Main.class'
 $classRow=@($rows|Where-Object B -ceq $className)[0]
 if($classRow.E -cne (Get-BytesSha $classes[1]) -or $classRow.F -cne (Get-BytesSha $classes[2])){
@@ -152,8 +152,9 @@ if($testCfr){
             throw 'An Excel link did not open the expected CFR output.'
         }
     }
-    if(-not $details.DocumentElement.InnerText.Contains('return 1;') -or -not $details.DocumentElement.InnerText.Contains('return 2;')){
-        throw 'The changed Java code was not shown in the Excel difference sheet.'
+    $codeDifference=($details|Where-Object{$_.Name -ceq $className}).Text
+    if(-not $codeDifference.Contains('return 1;') -or -not $codeDifference.Contains('return 2;')){
+        throw 'The changed Java code was not shown in the difference page.'
     }
 }
 $originalEclipseFolder=$local['EclipseFolder']
@@ -165,8 +166,8 @@ try{
     if($originalEclipseFolder){$local.EclipseFolder=$originalEclipseFolder}else{$local.Remove('EclipseFolder')}
     Save-TestConfig $local
 }
-$noCfrDetail=Read-XlsxXml $withoutCfr 'xl/worksheets/sheet4.xml'
-if(-not $noCfrDetail.DocumentElement.InnerText.Contains('Compare_EclipseFolder に eclipse.exe があるフォルダを指定してください')){
+$noCfrDetail=(Get-ReportDifferencePages $withoutCfr|Where-Object{$_.Name -ceq $className}).Text
+if(-not $noCfrDetail.Contains('Compare_EclipseFolder に eclipse.exe があるフォルダを指定してください')){
     throw 'The comparison did not explain the unavailable Eclipse location.'
 }
 if($testCfr){
@@ -175,8 +176,8 @@ if($testCfr){
     $it2=Save-TestResult IT2
     $sameCodeReport=Test-ArchiveComparison 'class-metadata-change' 1
     $sameCodeRow=@(Get-ReportRows $sameCodeReport | Where-Object B -ceq $className)[0]
-    $sameCodeDetails=Read-XlsxXml $sameCodeReport 'xl/worksheets/sheet4.xml'
-    if($sameCodeRow.E -ceq $sameCodeRow.F -or -not $sameCodeDetails.DocumentElement.InnerText.Contains('CFRの逆コンパイル結果は一致しています。')){
+    $sameCodeDetails=(Get-ReportDifferencePages $sameCodeReport|Where-Object{$_.Name -ceq $className}).Text
+    if($sameCodeRow.E -ceq $sameCodeRow.F -or -not $sameCodeDetails.Contains('CFRの逆コンパイル結果は一致しています。')){
         throw 'An identical CFR listing must still report differing class hashes.'
     }
     $invalidClassEntries=@($changed|Where-Object Name -cne 'pkg/Main.class')+@{Name='pkg/Main.class';Value=[byte[]]@(202,254,186,190,0,2)}

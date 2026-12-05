@@ -251,11 +251,11 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 $targetHash=if($target.Assets.ContainsKey($asset.Key)){$target.Assets[$asset.Key].Hash}else{'（なし）'}
                 if($basisHash -ceq $targetHash){continue}
                 $left=Get-DifferenceContent $details $basis $asset.Key $asset.Name;$right=Get-DifferenceContent $details $target $asset.Key $asset.Name
-                $common=@{Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;LeftFile=$left.Path;RightFile=$right.Path}
+                $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftFile=$left.Path;RightFile=$right.Path}
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
                 else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。参照ファイルを確認してください。'}}
-                if($details.Rows.Count -ge 2000){$reason='シートの詳細表示が2,000行に達したため省略。参照ファイルを確認してください。'}
+                if($details.Rows.Count -ge 2000){$reason='この回の詳細表示が2,000行に達したため省略。参照ファイルを確認してください。'}
                 if($reason -or -not @($edits.Edits|Where-Object{$_.Kind -ne ' '}).Count){
                     if(-not $reason){
                         $reason=if($left.Missing -or $right.Missing){'資材の有無の差分。存在する側の参照ファイルを確認してください。'}
@@ -273,7 +273,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 :detailBlocks foreach($block in $blocks){
                     $count=[Math]::Max($block.Left.Count,$block.Right.Count)
                     for($offset=0;$offset -lt $count;$offset+=3){
-                        if($details.Rows.Count -ge 2000){$row=$common.Clone();$row.Position='シートの詳細表示が2,000行に達したため省略。参照ファイルを確認してください。';$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);break detailBlocks}
+                        if($details.Rows.Count -ge 2000){$row=$common.Clone();$row.Position='この回の詳細表示が2,000行に達したため省略。参照ファイルを確認してください。';$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);break detailBlocks}
                         $l=@($block.Left|Select-Object -Skip $offset -First 3);$r=@($block.Right|Select-Object -Skip $offset -First 3)
                         $leftRange=if($l.Count){([string]$l[0].LeftLine)+'–'+$l[-1].LeftLine}else{'なし'};$rightRange=if($r.Count){([string]$r[0].RightLine)+'–'+$r[-1].RightLine}else{'なし'}
                         $row=$common.Clone();$row.Position='基準行 '+$leftRange+"`n"+'比較先行 '+$rightRange
@@ -289,6 +289,37 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
         if($details.ClassInput){[IO.File]::Delete($details.ClassInput)}
         if($details.CfrJar){[IO.File]::Delete($details.CfrJar)}
     }
+}
+
+function Write-DifferencePages($Details) {
+    $links=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach($group in ($Details.Rows | Group-Object -Property { $_.Key+'|'+$_.TargetId })){
+        $pair=$group.Group[0]
+        $folder=Join-Path $Details.Root $pair.TargetId
+        Assert-DifferenceDirectory $folder
+        [void][IO.Directory]::CreateDirectory($folder)
+        $name=Get-DifferenceFileName $pair.Key $pair.Name '.html' $Details.MaxFileNameLength
+        $file=Join-Path $folder $name
+        if(Test-Path -LiteralPath $file){throw 'Unexpected existing difference page.'}
+        $title=[Net.WebUtility]::HtmlEncode($pair.Name)
+        $lines=New-Object 'Collections.Generic.List[string]'
+        $lines.Add('<html lang="ja"><head><meta charset="utf-8"/><title>'+$title+'</title><style>body {font: 16px system-ui; margin: 2rem} table {border-collapse: collapse; width: 100%; table-layout: fixed} th,td {border: 1px solid #d1d9df; padding: .6rem; vertical-align: top} th {background: #edf2f5} pre {white-space: pre-wrap; overflow-wrap: anywhere; margin: 0} p {overflow-wrap: anywhere}</style></head><body><h1>'+$title+'</h1>')
+        $lines.Add('<p>'+[Net.WebUtility]::HtmlEncode($pair.Category)+'　'+[Net.WebUtility]::HtmlEncode($pair.Basis)+' → '+[Net.WebUtility]::HtmlEncode($pair.Target)+'</p>')
+        foreach($side in @(@('比較基準',$pair.BasisId,$pair.LeftFile),@('比較先',$pair.TargetId,$pair.RightFile))){
+            if(-not $side[2]){continue}
+            $relative='../'+(@($side[2].Split('/') | Select-Object -Skip 1 | ForEach-Object{[Uri]::EscapeDataString($_)}) -join '/')
+            $lines.Add('<p><a href="'+$relative+'" data-environment="'+$side[1]+'">'+$side[0]+'の参照ファイルを開く</a></p>')
+        }
+        $lines.Add('<table><thead><tr><th>行・案内</th><th>比較基準</th><th>比較先</th></tr></thead><tbody>')
+        foreach($block in $group.Group){
+            $cells=@($block.Position,$block.Left,$block.Right)|ForEach-Object{'<td><pre>'+[Net.WebUtility]::HtmlEncode($_)+'</pre></td>'}
+            $lines.Add('<tr>'+($cells -join '')+'</tr>')
+        }
+        $lines.Add('</tbody></table></body></html>')
+        Write-Utf8 $file $lines.ToArray()
+        $links.Add($group.Name,'diff/'+$pair.TargetId+'/'+$name)
+    }
+    return ,$links
 }
 . (Join-Path $PSScriptRoot 'AssetPolicies.ps1')
 . (Join-Path $PSScriptRoot 'JavaClassDetails.ps1')
