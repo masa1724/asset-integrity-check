@@ -2,5 +2,6 @@
 7_開発・検証/scripts/2_開発ツール/node_modules/
 1_設定/*.psd1
 !1_設定/*.example.psd1
+/1_設定/ddl-targets.json
 *.partial
 *.inspect.ndjson

@@ -19,11 +19,11 @@ function Get-ArchiveFileSpecs($Config) {
     $keys=[string[]]@($specs.Keys);[Array]::Sort($keys,[StringComparer]::Ordinal)
     return @(foreach($key in $keys){$specs[$key]})
 }
-function Get-InspectionPlan($Config,[string]$ConfigDirectory) {
+function Get-InspectionPlan($Config,[string]$ConfigDirectory,[string]$ExpectedDdlCommit) {
     $plan=@{Schemas=@($Config.Schemas);DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config.Schemas);FileSetIds=@($Config.FileSets|ForEach-Object{$_.Id});S3SetIds=@($Config.S3Sets|ForEach-Object{$_.Id})}
     if(Test-DdlTableSelectionEnabled $Config){
         if(-not $ConfigDirectory){throw 'ConfigDirectory is required to read DDL targets derived from LocalDb_SqlFiles.DDL.'}
-        $plan.DdlTables=@(Read-DdlTableSelection $ConfigDirectory $Config)
+        $plan.DdlTables=@(Read-DdlTableSelection $ConfigDirectory $Config -ExpectedCommit $ExpectedDdlCommit)
     }
     $archives=@(Get-ArchiveFileSpecs $Config)
     # Keep the original plan identity unchanged when archive comparison is unused.

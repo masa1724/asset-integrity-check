@@ -67,16 +67,16 @@ function Test-DdlTableSelectionEnabled($Config) {
     if($Config.UpdateScripts -isnot [Collections.IDictionary]){throw 'LocalDb_SqlFiles must contain DDL/DML arrays.'}
     return ($Config.UpdateScripts.Contains('DDL') -and @($Config.UpdateScripts.DDL).Count -gt 0)
 }
-function Get-DdlTableSelectionPath([string]$ConfigDirectory) { return Join-Path $ConfigDirectory 'outputs/ddl-targets.json' }
+function Get-DdlTableSelectionPath([string]$ConfigDirectory) { return Join-Path $ConfigDirectory 'ddl-targets.json' }
 function Get-DdlTableSelectionSignature($Config) {
     # Keep this tag stable so existing ddl-targets.json signatures stay valid.
     Get-CollectionPlanId @{Source='LocalDb_UpdateScripts.DDL';GitRoot=$Config.GitRoot;Scripts=@($Config.UpdateScripts.DDL);Schemas=@($Config.Schemas)}
 }
-function Read-DdlTableSelection([string]$ConfigDirectory,$Config) {
+function Read-DdlTableSelection([string]$ConfigDirectory,$Config,[string]$ExpectedCommit) {
     $path=Get-DdlTableSelectionPath $ConfigDirectory
-    if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw 'DDL table selection is missing. Run Git retrieval, local DB update or comparison on the comparison PC, then copy the config folder including outputs/ddl-targets.json.'}
+    if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw 'DDL table selection is missing. Run Git retrieval on the comparison PC and distribute the config folder with ddl-targets.json next to LOCAL.psd1.'}
     $data=Read-LocalMetadata $path
-    if($data.Version -ne 2 -or $data.Signature -cne (Get-DdlTableSelectionSignature $Config)){throw 'DDL selection settings changed. Regenerate ddl-targets.json on the comparison PC and copy it with config.'}
+    if($data.Version -ne 2 -or $data.Signature -cne (Get-DdlTableSelectionSignature $Config)){throw 'DDL selection settings changed. Run Git retrieval on the comparison PC to regenerate ddl-targets.json and distribute it with config.'}
     $tables=@();$seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach($item in $data.Tables){
         $schema=[string]$item.Schema;$name=[string]$item.Table
@@ -87,15 +87,15 @@ function Read-DdlTableSelection([string]$ConfigDirectory,$Config) {
     if(-not $tables.Count -or $data.Commit -cnotmatch '^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$'){throw 'Invalid DDL selection source.'}
     $payload=@{Signature=[string]$data.Signature;Commit=[string]$data.Commit;Files=[string[]]@($data.Files);Tables=$tables}
     if($data.ContentSHA256 -cne (Get-CollectionPlanId $payload)){throw 'DDL table selection checksum mismatch.'}
+    if($ExpectedCommit -and $data.Commit -cne $ExpectedCommit){
+        throw 'The DDL table selection commit does not match the LOCAL DB update. Run Git retrieval to refresh ddl-targets.json.'
+    }
     return $tables
 }
-function Update-DdlTableSelection([string]$ConfigDirectory,$Config,[switch]$RequireGit) {
+function Update-DdlTableSelection([string]$ConfigDirectory,$Config) {
     if(-not (Test-DdlTableSelectionEnabled $Config)){return}
     $root=Resolve-ConfigPath $ConfigDirectory $Config.GitRoot
-    if(-not (Test-Path -LiteralPath $root -PathType Container)){
-        if($RequireGit){throw 'The DDL source Git repository is missing.'}
-        [void](Read-DdlTableSelection $ConfigDirectory $Config);return
-    }
+    if(-not (Test-Path -LiteralPath $root -PathType Container)){throw 'The DDL source Git repository is missing.'}
     $git=Get-GitContext $root -AllowWorkingTreeChanges
     $scripts=@(Resolve-LocalDbUpdateScripts $git.Root $git.Commit @{DDL=@($Config.UpdateScripts.DDL);DML=@()})
     $tables=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)

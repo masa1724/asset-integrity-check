@@ -36,8 +36,11 @@ if(-not $legacyFile.CollectFILE){throw 'The legacy file-scope key was not normal
 Write-Host 'PASS: prefixed config, ambiguous/unknown key rejection and legacy config compatibility'
 $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
+$local.GitSources=@()
 $local.FileSets=@(@{Id='app';SourcePath=(Join-Path $repo 'deploy/linux')});$local.S3Sets=@(@{Id='assets';SourcePath=(Join-Path $repo 'deploy/s3');Markers=@('empty/')})
 Write-TestConfig $local
+& (Join-Path $scripts '2_Git資材の取得/scripts/Sync-GitSources.ps1') -ConfigDirectory $configs *> (Join-Path $testRoot 'ddl-selection.log')
+if($LASTEXITCODE){throw 'Could not prepare the DDL selection through Git retrieval.'}
 foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.SshHost='test-linux'};Write-TestConfig $cfg}
 $tableAssetName='table:[dbo].[CodeMaster]';$sequenceAssetName='sequence:[dbo].[CodeSequence]'
 $tableDefinition='{"columns":[{"name":"Code","definition":"'+('x'*12000)+'"}],"foreign_keys":[{"name":"FK_CodeMaster_Parent","referenced_schema":"dbo","referenced_table":"ParentMaster","delete_referential_action_desc":"NO_ACTION","update_referential_action_desc":"NO_ACTION","is_disabled":false,"is_not_trusted":false,"is_not_for_replication":false,"columns":[{"parent_column":"Code","referenced_column":"Code"}]}]}'

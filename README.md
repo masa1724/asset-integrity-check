@@ -16,21 +16,33 @@ DBはGitのDDL・DMLを適用したローカルの比較専用DBを用意し、�
 
 機能フォルダを最上位に置いています。機能の実行は、各機能フォルダ配下の `実行.cmd` をダブルクリックして行います。PS1・SH・TTL・SQLの各ファイルは、`実行.cmd` から呼び出される処理で使用します。`6_共通処理` は各機能の共通ライブラリで、直接実行する入口や出力はありません。
 
-プログラムは `scripts`、生成物は同じ機能の `outputs` に置きます。`outputs` は実行時に自動作成し、Git管理から除外します。
+Git資材の取得、ローカルDB最新化、環境情報の収集、比較レポート作成が、ツール内の別フォルダから参照するスクリプトは `6_共通処理` 配下のものだけです。
+
+プログラムは `scripts`、生成物は原則として作成した機能の `outputs` に置きます。`outputs` は実行時に自動作成し、Git管理から除外します。
+
+**作成元とは別の機能フォルダの直下に出力するのは、`ddl-targets.json` だけです。** `2_Git資材の取得` が作成し、収集先へ設定とまとめてコピーできるよう `1_設定` の直下に保存します。このファイルもGit管理から除外します。
 
 ### 利用の流れ
 
-Git資材を取得し、DBを比較する場合は比較専用DBを最新化します。各環境で収集したアーカイブを比較実行Windowsに配置し、比較レポートを作成します。既存のGitリポジトリを使用する場合は2を省略でき、収集済み環境同士だけで比較する場合は2・3の実行は不要です。
+Git資材を取得し、ローカルDBを比較する場合は比較専用DBを最新化します。各環境で収集したアーカイブを比較実行Windowsに配置し、比較レポートを作成します。収集済み環境同士だけで比較する場合は、収集結果と、DDLのSQLを指定している場合は対応する生成済み一覧を使用します。
+
+図に出てくる出力物の保存場所と使い道は、表の同じ名前の行で確認できます。[出力一覧（生成物）](#generated-outputs)
 
 ```mermaid
 flowchart LR
     subgraph LOCAL["比較実行Windows"]
         GIT["2_Git資材の取得"]
         SOURCE["📁 Git資材のフォルダ"]
+        GIT_RECORD["📄 Git取得記録"]
+        subgraph SETTINGS["📁 1_設定"]
+            CONFIG_FILES["📄 LOCAL.psd1・環境別の設定ファイル"]
+            DDL_TARGETS["📄 DDL比較対象テーブル一覧<br/>ddl-targets.json"]
+        end
         UPDATE["3_ローカルDB最新化"]
-        DB[("SQL Server内の<br/>比較専用DB")]
+        DB[("比較専用DB<br/>SQL Server")]
+        DB_RECORD["📄 DB最新化記録"]
         COMPARE["5_比較レポート作成"]
-        REPORT["📁 5_比較レポート作成/outputs/実行日時/<br/>📄 comparison.xlsx<br/>📁 snapshots・diff"]
+        REPORT["📄 比較レポート<br/>📄 比較に使用した各環境の収集データ<br/>📄 ローカル資材の収集データ（ローカル収集時）<br/>📄 差分詳細の参照ファイル（差分がある場合）"]
     end
     subgraph TARGET["各環境の踏み台Windows"]
         COLLECT["4_環境情報の収集"]
@@ -60,7 +72,12 @@ flowchart LR
     COMPARE -->|比較結果を出力| REPORT
     LINUX_COLLECT -->|設定時にオブジェクトを取得| S3
     LINUX_COLLECT -->|DB定義・登録済みデータを取得| RDS
-    linkStyle 11 stroke:#d97706,stroke-width:3px
+    GIT -->|取得記録を保存| GIT_RECORD
+    UPDATE -->|最新化記録を保存| DB_RECORD
+    GIT -.->|DDLのSQL指定時に作成| DDL_TARGETS
+    SETTINGS ==>|収集前にフォルダごとコピー| COLLECT
+    SETTINGS -.->|設定とDDL比較対象を確認| COMPARE
+    linkStyle 11,18 stroke:#d97706,stroke-width:3px
 ```
 
 <a id="outputs"></a>
@@ -69,12 +86,15 @@ flowchart LR
 
 ツール配下の出力場所は、最上位フォルダからの相対パスで記載しています。ツール外の出力場所は、OSの一時フォルダの場所やSQL Serverの接続先・DB名で示しています。
 
+<a id="generated-outputs"></a>
+
 #### 生成物
 
 | 作成元（実行場所） | 出力物 | 出力場所 | 参照元・用途 |
 |---|---|---|---|
 | 2_Git資材の取得<br>（比較実行Windows） | Git資材のフォルダ | `2_Git資材の取得/outputs/<Folder>/` | 指定したリポジトリのブランチ・コミットを展開した作業フォルダです。2が再取得時に同期し、3が「比較専用DB」に適用するSQLを読み取ります。設定に応じて5が「比較レポート」を作る際のFILE・S3比較元に使います。 |
 | 2_Git資材の取得<br>（比較実行Windows） | Git取得記録 | `2_Git資材の取得/outputs/git-sync.json` | Git資材の取得日時・ブランチ・コミット等を記録したJSONファイルです。5が「比較レポート」に取得情報を載せます。 |
+| 2_Git資材の取得<br>（比較実行Windows） | DDL比較対象テーブル一覧 | `1_設定/ddl-targets.json` | `LocalDb_SqlFiles.DDL` で指定したSQLから抽出したテーブル名の一覧です。4が「環境の収集結果ファイル」を作る際と、5が比較する際にDDLの対象を決めるために使います。収集先へは `1_設定` ごとコピーします。 |
 | 3_ローカルDB最新化<br>（比較実行Windows） | 比較専用DB | LOCALの `Common_DBServer` で指定したSQL Server内の、`Common_DBName` で指定したDB | GitのDDL・DMLを適用した比較元のDBです。5がDDLと登録済みデータを取得し、「ローカル資材の収集データ」に記録します。 |
 | 3_ローカルDB最新化<br>（比較実行Windows） | DB最新化記録 | `3_ローカルDB最新化/outputs/db-update.json` | 「比較専用DB」の最新化状態・適用コミット・設定を記録したJSONファイルです。5がローカルDBを比較に使えるか確認します。 |
 | 4_環境情報の収集<br>（踏み台Windows） | 環境の収集結果ファイル | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows収集時）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux収集時） | 対象環境で収集した明細を格納したZIP／tar.gzです。今回使う1つを比較実行Windowsの同じ相対パスへコピーします。5が中の `snapshot.txt` を読み取り、「比較に使用した各環境の収集データ」として保存します。 |
@@ -84,7 +104,6 @@ flowchart LR
 | 5_比較レポート作成<br>（比較実行Windows） | 差分詳細の参照ファイル | `5_比較レポート作成/outputs/<実行日時>/diff/<環境ID>/` | 差分があった資材の内容や確認先を環境別に記録したファイルです。「比較レポート」の「差分詳細」シートから開けます。 |
 | 7_開発・検証<br>（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | テストで使用した入力データと、実行結果のレポート・ログです。7のテストやExcelの検証で使用します。 |
 | 7のbuild-report-template.mjs<br>（開発用Windows） | Excelひな形 | `5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx` | 「比較レポート」のシート構成と書式を定義したExcelファイルです。5が「比較レポート」の作成時に読み込みます。開発時にひな形を再生成すると更新されます。 |
-| 2・3、およびローカル資材を収集する5<br>（比較実行Windows） | DDL比較対象テーブル一覧 | `1_設定/outputs/ddl-targets.json` | `LocalDb_SqlFiles.DDL` で指定したSQLから抽出したテーブル名の一覧です。4が「環境の収集結果ファイル」を作る際と、5が比較する際にDDLの対象を決めるために使います。収集先へは `1_設定` と一緒にコピーします。 |
 
 `4_環境情報の収集/outputs/<環境ID>/` は、踏み台Windowsでは収集結果の出力先、比較実行Windowsでは5の入力置き場です。
 
@@ -111,7 +130,7 @@ flowchart LR
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
 | 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQLと実行結果を一時保存するファイルです。各SQL実行処理の終了時に削除します。 |
-| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/outputs/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
+| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 比較の成果物を書き出す作業フォルダです。配下に「比較レポート」を作成し、比較内容に応じて「ローカル資材の収集データ」「比較に使用した各環境の収集データ」「差分詳細の参照ファイル」も格納します。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
 | 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/diff/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「差分詳細の参照ファイル」の逆コンパイル結果を作る際に使用します。クラスは処理ごとに、CFRは差分詳細の作成後に削除します。 |
 
@@ -121,7 +140,7 @@ flowchart LR
 |---|---|---|
 | Git資材のフォルダ | 取得済みなら同期し、ローカル変更・未追跡・Git無視ファイルを破棄 | 3・5で参照する場合は再取得が必要。以前の内容が必要ならコミットを指定して取得 |
 | Git取得記録 | Git取得成功時に上書き。失敗時は前回の記録が残る場合がある | 取得記録・取得日時をレポートへ載せられなくなる。2の再実行で新しい記録を作成 |
-| DDL比較対象テーブル一覧 | `LocalDb_SqlFiles.DDL` の確定コミットから再抽出し、上書き。指定変更後の古い一覧は使用できない | DDLのSQLを指定している収集・比較には再生成が必要。対象環境にも更新した一覧をコピー |
+| DDL比較対象テーブル一覧 | 2の再実行で、現在のGitコミットの `LocalDb_SqlFiles.DDL` から再抽出して上書き | DDLのSQLを指定した収集・比較の前に、2で再生成して対象環境にもコピー |
 | 比較専用DB | 既存DBを削除・再作成し、DDL→DMLの順で適用 | ローカルDBの比較には3で再作成が必要 |
 | DB最新化記録 | DB再作成前に処理中を記録し、成功時に成功記録へ更新。処理中に失敗した場合は成功記録にならない | DB本体が残っていても、5ではローカルDBを未収集として扱う。ローカルDBも比較する場合は3の再実行が必要 |
 | 環境の収集結果ファイル | 日時付きの別ファイルを追加 | その時点の収集結果を使用できなくなる。比較実行Windowsには今回使用するものを1環境につき1つだけ配置し、過去分は別の場所に保管 |
@@ -158,7 +177,7 @@ flowchart LR
 
 | 設定項目 | 記載先（※1） | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- | --- |
-| `Git_Sources` | LOCAL | 不可 | — | 取得するリポジトリの配列。1件以上指定。管理先のローカル変更・未追跡・Git無視ファイルは同期時に破棄。 | 下表の項目を持つ連想配列を `@(...)` に列挙 |
+| `Git_Sources` | LOCAL | 条件付き可 | `@()` | 取得するリポジトリの配列。同期には1件以上指定し、既存のGitリポジトリからDDL比較対象テーブル一覧だけ作る場合は省略可。管理先のローカル変更・未追跡・Git無視ファイルは同期時に破棄。 | 下表の項目を持つ連想配列を `@(...)` に列挙 |
 
 | Git_Sources内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -177,7 +196,7 @@ flowchart LR
 | `LocalDb_Collation` | LOCAL | 可 | `''`（自動） | DBの照合順序。空文字は既存DBの設定を維持し、初回はSQL Server既定値を使用。 | `''`、`'Japanese_CI_AS'` |
 | `LocalDb_SqlFiles` | LOCAL | 不可 | — | DB再作成後に適用するSQLファイルのパス・パターン。DDL→DMLの順に適用し、合計1件以上のSQLを指定。 | 下表の `DDL`・`DML` を持つ連想配列 |
 
-| LocalDb_UpdateScripts内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
+| LocalDb_SqlFiles内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
 | `DDL` | 条件付き可 | `@()` | Gitルート起点の相対パス。ファイル名に `*`・`?` を指定可能。配列の定義順に展開し、1指定内ではファイル名の文字コード順に適用。このSQLの `CREATE TABLE` からDDL比較対象も抽出。DMLにSQLを指定する場合は省略可。 | `@('database/ddl/00_*.sql', 'database/ddl/10_*.sql')` |
 | `DML` | 条件付き可 | `@()` | 指定方法・適用順はDDLと同じ。DDLにSQLを指定する場合は省略可。DDL・DMLの両方が空の設定は不可。 | `@('database/dml/*.sql')`、`@()` |
@@ -271,7 +290,7 @@ Collect_S3Roots = @{}
 
 ※3 **ローカルパスの起点**：`LocalDb_SqlGitRoot` と `Compare_FileSets / Compare_S3Sets` のパスはconfigのあるフォルダを起点とする相対パス、または絶対パスで指定します。SQLファイルのパスは `LocalDb_SqlGitRoot` 起点です。比較元はリポジトリごとに別のフォルダを指定できます。
 
-※4 **共通収集範囲**：各環境の収集では、同じ `1_設定` 配下にある `LOCAL.psd1` の `Collect_Schemas`・`LocalDb_SqlFiles.DDL` から生成したテーブル一覧・`Collect_DmlTables`・比較ID・`Compare_ArchiveFiles` を参照します。収集用の3フォルダには、LOCALと対象環境のconfigの両方を含めてください。DDLのSQLを指定している場合は `1_設定/outputs/ddl-targets.json` も含めます。
+※4 **共通収集範囲**：各環境の収集では、同じ `1_設定` 配下にある `LOCAL.psd1` の `Collect_Schemas`・`LocalDb_SqlFiles.DDL` から生成したテーブル一覧・`Collect_DmlTables`・比較ID・`Compare_ArchiveFiles` を参照します。収集用の3フォルダには、LOCALと対象環境のconfigの両方を含めてください。DDLのSQLを指定している場合は `1_設定/ddl-targets.json` も含めます。
 
 ※5 **収集範囲**：DDL・DMLは常に収集します。FILE・S3は各起点が設定されていれば収集し、空の `@{}` または省略した区分はExcelで点検対象外（グレー）にします。Windows収集はDBのみのため、両方空にします。空でない起点に誤ったパスを指定した場合は収集エラーにします。
 
@@ -287,7 +306,9 @@ Collect_S3Roots = @{}
 
 同期時は、検証済み管理先のローカル変更・未追跡・Git無視ファイルを破棄します。異なるorigin・非Gitフォルダ・リンク・外部worktree・範囲外パスは拒否します。Folderは英数字始まりの英数字・`.`・`_`・`-`による一階層の名前です。取得記録名 `git-sync.json` は使用できません。
 
-取得記録は `2_Git資材の取得/outputs/git-sync.json` に保存します。DB最新化・収集・比較はそれぞれの機能で実行します。既存フォルダを直接比較元に指定する場合、Git取得は省略できます。シェル・Python・SQLでリポジトリが別でも指定できます。
+取得記録は `2_Git資材の取得/outputs/git-sync.json` に保存します。DB最新化・収集・比較はそれぞれの機能で実行します。シェル・Python・SQLでリポジトリが別でも指定できます。
+
+`LocalDb_SqlFiles.DDL` を指定した場合は、現在のGitコミットのSQLから「DDL比較対象テーブル一覧」を作ります。既存のGitリポジトリから一覧だけ作る場合は、そのフォルダを `LocalDb_SqlGitRoot` に指定し、`Git_Sources` を省略するか空配列にして実行します。
 
 ### 実行手順
 
@@ -296,8 +317,8 @@ Collect_S3Roots = @{}
    | 「1_設定」の参照先 | 設定する項目 |
    |---|---|
    | [共通設定（Common_）](#config-common) | `Common_EnvironmentId='LOCAL'`、`Common_Platform='Windows'` |
-   | [Git資材の取得（Git_）](#config-git) | `Git_Sources` 内の `Folder`・`Url`・`Branch`・`Commit` |
-   | [ローカルDB最新化（LocalDb_）](#config-localdb) | `LocalDb_SqlGitRoot`、`LocalDb_SqlFiles.DDL`（取得後にDDL比較対象一覧を生成するSQL） |
+   | [Git資材の取得（Git_）](#config-git) | 取得する場合は `Git_Sources` 内の `Folder`・`Url`・`Branch`・`Commit` |
+   | [ローカルDB最新化（LocalDb_）](#config-localdb) | DDL比較対象テーブル一覧を作る場合は `LocalDb_SqlGitRoot` と `LocalDb_SqlFiles.DDL` |
 
 2. `2_Git資材の取得/実行.cmd` をダブルクリックします。
 
@@ -309,7 +330,7 @@ Collect_S3Roots = @{}
 | `2_Git資材の取得/scripts/GitSync.ps1` | 取得先を検証し、clone・fetch・pull・指定コミットへの切り替えを実行 |
 | `6_共通処理/scripts/Common.ps1` | configの読み込みと共通入出力 |
 | `6_共通処理/scripts/Paths.ps1` | 出力先の解決とGit取得記録の保存 |
-| `6_共通処理/scripts/DdlTableSelection.ps1` | 取得後に `LocalDb_SqlFiles.DDL` のSQLからDDL比較対象の一覧を生成。DB接続は行わない |
+| `6_共通処理/scripts/DdlTableSelection.ps1` | `LocalDb_SqlFiles.DDL` のSQLからDDL比較対象テーブル一覧を生成 |
 
 <a id="localdb"></a>
 
@@ -348,7 +369,6 @@ SQLはGitの確定コミットから読み、全SQLが読めることを確認�
 | `3_ローカルDB最新化/実行.cmd` → `3_ローカルDB最新化/scripts/Update-LocalDb.ps1` | ローカル接続先を検証し、比較専用DBの再作成・DDL/DML適用・最新化記録の保存を実行 |
 | `3_ローカルDB最新化/scripts/New-RebuildSql.ps1` | DB名・照合順序を検証し、DB再作成用SQLを生成 |
 | `6_共通処理/scripts/SqlFiles.ps1` | Gitの確定コミットのファイル一覧からワイルドカードを展開し、SQLの適用順を確定 |
-| `6_共通処理/scripts/DdlTableSelection.ps1` | DB再作成前に、適用対象のDDLから比較対象テーブルの一覧を生成 |
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行 |
 | `6_共通処理/scripts/Paths.ps1` | DB最新化記録の保存先の解決と記録の保存 |
 | `6_共通処理/scripts/Git.ps1` | Gitの確定コミットから適用対象のSQLを読み込み |
@@ -375,7 +395,7 @@ SQLはGitの確定コミットから読み、全SQLが読めることを確認�
 
 DDLのテーブル比較対象は、`LocalDb_SqlFiles.DDL` に指定したSQLの `CREATE TABLE` から自動抽出します。DB最新化と同じ指定を使うため、比較対象のSQLを別途指定する必要はありません。選んだテーブルのインデックス・外部キー制約も含みます。スキーマ名とシーケンスは引き続き `Collect_Schemas` の範囲を収集し、DMLは `Collect_DmlTables` の指定を使用します。DDLのSQLを省略・空配列にした設定では、従来どおり指定スキーマの全テーブルを収集します。
 
-対象一覧は、2のGit取得・3のDB最新化・5でローカル資材を収集する処理で、Gitの確定コミットから抽出して `1_設定/outputs/ddl-targets.json` に保存します。JSONにはテーブルのスキーマ名・名前、抽出元SQLファイルとコミット、設定・内容の整合性確認用ハッシュを記録します。各環境ではこの一覧だけを読み、GitやSQL原本へは接続・アクセスしません。設定または対象テーブルの一覧を変更したら、更新した `1_設定` をコピーして再収集します。収集結果の対象一覧が比較時と異なる場合はエラーにします。ローカル収集を無効にした環境間比較では生成済み一覧を使用し、Git・ローカルDBには接続しません。
+DDL比較対象テーブル一覧は `2_Git資材の取得/実行.cmd` でGitの確定コミットから抽出し、`1_設定/ddl-targets.json` に保存します。JSONにはテーブルのスキーマ名・名前、抽出元SQLファイルとコミット、設定・内容の整合性確認用ハッシュを記録します。各環境はコピー済みの一覧を使って対象テーブルを決めます。設定や対象テーブルの一覧を変更したら、2で更新し、`1_設定` をコピーして再収集します。収集結果の対象一覧と比較時の対象一覧が異なる場合はエラーにします。
 
 抽出は直接記載した `CREATE TABLE` に対応し、コメント・文字列中の記述と一時テーブルを除外します。スキーマ省略時は `dbo` とし、`Collect_Schemas` にないスキーマはエラーにします。角括弧・二重引用符付きの名前も扱います。動的SQLやストアドプロシージャ内のテーブル作成には対応しません。ファイル一致0件、重複指定、抽出テーブル0件はエラーにします。
 
@@ -445,17 +465,16 @@ S3の起点は末尾/を付けます。0byte・末尾/の実在オブジェク�
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SshUser`・`Collect_SshPassword`（SSH認証）。`Collect_SshPort`・`Collect_SshPrompt` は既定値を変える場合だけ指定 |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SecondSshHost`・`Collect_SecondSshUser`・`Collect_SecondSshPassword`（二段階SSHの場合）。ポート・プロンプトは既定値を変える場合だけ指定 |
 
-2. 比較実行Windowsで2のGit取得または3のDB最新化の `実行.cmd` を実行し、`LocalDb_SqlFiles.DDL` から `1_設定/outputs/ddl-targets.json` を生成します。対象一覧の作成だけなら2を使用でき、DB最新化は不要です。
+2. `LocalDb_SqlFiles.DDL` を指定している場合は、比較実行Windowsで `2_Git資材の取得/実行.cmd` を実行し、`1_設定/ddl-targets.json` を作成します。
 
-3. 対象環境の踏み台WindowsへRDPで入り、次の3フォルダを同じ親フォルダ配下にコピーします。Linux用も置き先は踏み台Windowsです。`1_設定` にはLOCALと対象環境のconfig、指定時は `outputs/ddl-targets.json` を含め、各 `scripts` 配下をすべてコピーします。LOCALに記載したDB接続先・認証情報・Git URLもそのまま配置されますが、環境収集でLOCALから参照するのはスキーマ・DDL/DML対象・比較IDで、LOCALのDB・Gitには接続しません。`4_環境情報の収集/outputs` にある過去の収集結果はコピー対象外です。
+3. 対象環境の踏み台WindowsへRDPで入り、次の3フォルダを同じ親フォルダ配下にコピーします。Linux用も置き先は踏み台Windowsです。`1_設定` にはLOCALと対象環境のconfig、DDLのSQLを指定した場合は `ddl-targets.json` を含め、各 `scripts` 配下をすべてコピーします。LOCALに記載したDB接続先・認証情報・Git URLもそのまま配置されますが、環境収集でLOCALから参照するのはスキーマ・DDL/DML対象・比較IDで、LOCALのDB・Gitには接続しません。`4_環境情報の収集/outputs` にある過去の収集結果はコピー対象外です。
 
    ```text
    配置先の任意フォルダ/
    ├─ 1_設定/
    │  ├─ LOCAL.psd1
    │  ├─ <環境ID>.psd1
-   │  └─ outputs/（DDLのSQL指定時）
-   │     └─ ddl-targets.json
+   │  └─ ddl-targets.json（DDLのSQL指定時）
    ├─ 4_環境情報の収集/
    │  ├─ 実行.cmd
    │  └─ scripts/
@@ -503,6 +522,8 @@ S3の起点は末尾/を付けます。0byte・末尾/の実在オブジェク�
 ローカル資材を比較に含める場合、`5_比較レポート作成/実行.cmd` の実行時に、照合に先立ってローカル資材を収集し、`LOCAL_snapshot.txt` にまとめます。各環境の `snapshot.txt` と同じく、先頭にJSONフロントマターを置き、その後に資材の明細を記録します。ローカル側は `Environment` を `LOCAL` とし、DB最新化日時・適用SQL一覧・Git取得記録も、取得できたものを同じJSONに保存します。書き込みが完了してから比較処理が読み取ります。
 
 収集結果のZIP／tar.gzは、比較実行Windows上の `4_環境情報の収集/outputs` から読みます。DB収集SQLの生成は6の共通処理を使用します。
+
+DDLの対象をSQLファイルで指定した場合は、2で生成済みの「DDL比較対象テーブル一覧」を使用します。ローカルDBも比較する場合は、一覧の抽出元コミットとDBの最新化コミットを照合します。一致しない場合は、`2_Git資材の取得/実行.cmd` で一覧を更新してください。
 
 ローカル収集を有効にした場合、FILE・S3の比較元は `Compare_FileSets / Compare_S3Sets` で指定したフォルダ の実ファイルです。`2_Git資材の取得/outputs` 配下を指定すれば、そのGit資材を読みます。DB比較元は3で最新化したローカルDBです。2の取得記録と3の最新化記録も読み、Excelへ反映します。これらは入力データの参照で、2・3の実行スクリプトは呼び出しません。
 
@@ -618,7 +639,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行、ハッシュ計算 |
 | `6_共通処理/scripts/Paths.ps1` | 収集結果・出力先の解決、環境一覧とGit取得・DB最新化記録の読み込み |
 | `6_共通処理/scripts/Git.ps1` | Gitのコミット情報取得とDB最新化記録との整合性確認に使用 |
-| `6_共通処理/scripts/DdlTableSelection.ps1` | `LocalDb_SqlFiles.DDL` から生成した対象一覧を更新・確認し、環境収集と同じDDL範囲で比較 |
+| `6_共通処理/scripts/DdlTableSelection.ps1` | Git資材の取得で作成した対象一覧を読み、設定やローカルDBの最新化コミットと照合 |
 | `6_共通処理/scripts/DB/DbSnapshot.ps1` | ローカルDBのDDL・DML収集SQLを生成 |
 
 <a id="common"></a>
@@ -653,7 +674,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 | `7_開発・検証/scripts/1_テスト/run.ps1` | 模擬SQL・AWSとローカルGitを使用してDB最新化・Windows/Linux収集・比較・Excel出力を検証 |
 | `7_開発・検証/scripts/1_テスト/git-sync.ps1` | ローカルの模擬Gitリポジトリで取得・更新・コミット指定・管理先の範囲制限を検証 |
 | `7_開発・検証/scripts/1_テスト/localdb-wildcards.ps1` | SQLワイルドカードの定義順・一致順・確定コミットの適用・再実行と、DB再作成前のエラー検知を検証 |
-| `7_開発・検証/scripts/1_テスト/ddl-selection.ps1` | 指定DDLからの対象抽出、コメント・引用符・一時テーブル、Gitなし収集、DMLとの独立性、Windows/Linux共通SQL、Excel出力と古い一覧の拒否を検証 |
+| `7_開発・検証/scripts/1_テスト/ddl-selection.ps1` | Git資材の取得での対象一覧の生成、生成済み一覧の収集・比較での利用、DMLとの独立性、古い一覧の拒否を検証 |
 | `7_開発・検証/scripts/1_テスト/config-simplification.ps1` | 簡易書式と既存書式の比較条件・SQLの一致、役割・DML・SSHの省略値、起点による収集判定、再帰設定・マーカー、誤記・認証・環境名の検査を検証 |
 | `7_開発・検証/scripts/1_テスト/difference-details.ps1` | 差分計算・変更資材の選別・表示上限・参照リンク・数値精度・出力の後片付けを検証 |
 | `7_開発・検証/scripts/1_テスト/linux-cleanup.sh` | テスト出力先に隔離してLinuxの正常終了・収集失敗・転送失敗・切断・強制終了・削除失敗時の後片付けを検証。run.ps1でも実際の収集処理との接続に使用 |
@@ -740,86 +761,11 @@ DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 
 関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3 GetObject](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
 
-<a id="dependencies"></a>
-
-## scriptsの依存関係
-
-機能フォルダを跨ぐscriptsの参照先を示します。outputsの参照先は[出力一覧](#outputs)に記載しています。
-
-| フォルダ | scriptsの依存先 |
-|---|---|
-| 1_設定 | scriptsなし |
-| 2_Git資材の取得 | 6_共通処理のscripts |
-| 3_ローカルDB最新化 | 6_共通処理のscripts |
-| 4_環境情報の収集 | 6_共通処理のscripts |
-| 5_比較レポート作成 | 6_共通処理のscripts |
-| 6_共通処理 | 同じフォルダ内の共通処理 |
-| 7_開発・検証 | 2〜6のscripts |
-
-開発時のExcelひな形再生成では、7から5の `scripts/2_Excelひな形/ReportTemplate.xlsx` を更新します。
-
 <a id="dependency-diagrams"></a>
 
 ## 詳細な依存関係図
 
 矢印のラベルは「呼び出す」「読み込む」「生成する」等の関係を表します。サブグラフに機能フォルダ名がある場合、その中の `scripts`・`outputs` はその機能フォルダを起点とします。それ以外はツール最上位からの相対パスです。設定の実ファイル、outputs内のファイル、一時資材は作業時に作成されます。外部コマンド・DB・Git・S3は、ツールに含むファイルとは区別しています。
-
-### 全体の処理・データの流れ
-
-収集結果は、踏み台Windowsの `4_環境情報の収集/outputs/<環境ID>/` に出力されます。比較実行Windowsの同じ相対パスへZIP／tar.gzをコピーします。
-
-```mermaid
-flowchart TB
-    CFG["1_設定/<br/>LOCAL.psd1・各環境.psd1"]
-    LIB["6_共通処理/scripts/<br/>Common.ps1・Paths.ps1・Git.ps1"]
-    subgraph LOCAL["比較実行Windows"]
-        GIT["2_Git資材の取得/<br/>実行.cmd → scripts/Sync-GitSources.ps1"]
-        REPO["2_Git資材の取得/outputs/<br/>Git資材・git-sync.json"]
-        UPDATE["3_ローカルDB最新化/<br/>実行.cmd → scripts/Update-LocalDb.ps1"]
-        LDB[("LOCAL SQL Server<br/>比較専用DB")]
-        STATE["3_ローカルDB最新化/outputs/<br/>db-update.json"]
-        RETURNED["4_環境情報の収集/outputs/環境ID/<br/>収集結果のZIP・tar.gz"]
-        COMPARE["5_比較レポート作成/<br/>実行.cmd → scripts/Run-Comparison.ps1"]
-        CAPTURE["scripts/Collect-LocalInputs.ps1<br/>今回のローカル資材を収集"]
-        ENGINE["scripts/Compare-Results.ps1<br/>収集済みデータを比較"]
-        BASE["5_比較レポート作成/outputs/実行日時/snapshots/<br/>LOCAL_snapshot.txt"]
-        XLSX["5_比較レポート作成/outputs/実行日時/<br/>comparison.xlsx・snapshots・diff"]
-        OTHER["設定した既存フォルダ・別リポジトリ<br/>LocalDb_SqlGitRoot / 比較IDごとのPath"]
-    end
-    REMOTE_GIT[("Gitリモート")]
-    subgraph TARGET["各環境の踏み台Windows・SSH先Linux"]
-        COLLECT["4_環境情報の収集/<br/>実行.cmd → scripts/Collect.ps1"]
-        RESOURCES["各環境のSQL Server<br/>LinuxのFILE・S3"]
-        RESULT["4_環境情報の収集/outputs/環境ID/<br/>Windows: ZIP / Linux: tar.gz"]
-    end
-    CFG -->|設定| GIT
-    CFG -->|設定| UPDATE
-    CFG -->|設定| COLLECT
-    CFG -->|設定| COMPARE
-    LIB -.->|共通処理| GIT
-    LIB -.->|共通処理| UPDATE
-    LIB -.->|共通処理| COLLECT
-    LIB -.->|共通処理| COMPARE
-    REMOTE_GIT -->|clone・pull| GIT
-    GIT -->|保存| REPO
-    REPO -->|確定コミットのSQL| UPDATE
-    OTHER -->|指定したGitのSQL| UPDATE
-    UPDATE -->|DB再作成・DDL/DML適用| LDB
-    UPDATE -->|結果記録| STATE
-    RESOURCES -->|読み取り| COLLECT
-    COLLECT -->|収集・圧縮| RESULT
-    RESULT -->|比較先へ手動コピー| RETURNED
-    ENGINE -->|出力先ロック取得後に呼出| CAPTURE
-    COMPARE -->|呼出| ENGINE
-    RETURNED -->|比較入力| ENGINE
-    LDB -->|DDL・DML収集| CAPTURE
-    REPO -->|実ファイル・Git取得記録| CAPTURE
-    OTHER -->|実ファイル| CAPTURE
-    STATE -->|最新化の整合性確認| CAPTURE
-    CAPTURE -->|今回のローカル収集結果| BASE
-    BASE -->|比較入力| ENGINE
-    ENGINE -->|実行日時ごとに保存| XLSX
-```
 
 ### Git資材の取得・ローカルDB最新化のファイル依存
 

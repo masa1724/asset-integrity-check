@@ -33,7 +33,6 @@ try {
         if ($text -match '(?im)^\s*(?::|!!|USE\b)') { throw "SQLCMD directives and USE are unsupported in local updates: $path" }
         $prepared += [pscustomobject]@{ Path=$path; Bytes=$bytes }
     }
-    Update-DdlTableSelection $ConfigDirectory $cfg -RequireGit
     Set-LocalMetadata $ConfigDirectory 'DbUpdate' @{Status='Updating';GitCommit=$git.Commit;ResolvedScripts=@($prepared|ForEach-Object{$_.Path})}
     $temp = [IO.Path]::GetTempFileName()
     Write-Host "Recreating LOCAL reference database: $($cfg.Database)"

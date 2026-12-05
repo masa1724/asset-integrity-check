@@ -11,10 +11,19 @@ try {
     if ($Environment -cne 'LOCAL') { throw 'Git source synchronization runs only on LOCAL.' }
     $config=Read-EnvironmentConfig $ConfigDirectory $Environment
     if ($config.Role -ne 'Reference' -or $config.Platform -ne 'Windows') { throw 'LOCAL must be a Windows reference config.' }
-    $results=@(Sync-ManagedGitSources $config $workspace)
-    Set-LocalMetadata $ConfigDirectory 'GitSync' $results
-    Update-DdlTableSelection $ConfigDirectory $config -RequireGit
-    Write-Host 'SUCCESS: Git sources synchronized. Run UpdateLocal if DB SQL changed, then run comparison.'
+    $syncGit = $null -ne $config['GitSources'] -and @($config['GitSources']).Count -gt 0
+    if ($syncGit) {
+        $results=@(Sync-ManagedGitSources $config $workspace)
+        Set-LocalMetadata $ConfigDirectory 'GitSync' $results
+    } elseif (-not (Test-DdlTableSelectionEnabled $config)) {
+        throw 'Configure Git_Sources, or set LocalDb_SqlGitRoot and LocalDb_SqlFiles.DDL to prepare the DDL table selection from an existing repository.'
+    }
+    Update-DdlTableSelection $ConfigDirectory $config
+    if ($syncGit) {
+        Write-Host 'SUCCESS: Git sources synchronized. Run UpdateLocal if DB SQL changed, then run comparison.'
+    } else {
+        Write-Host 'SUCCESS: ddl-targets.json generated from the existing Git repository.'
+    }
     exit 0
 } catch { Write-Error $_ -ErrorAction Continue; exit 2 }
 finally { [Console]::OutputEncoding=$previousEncoding }

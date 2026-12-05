@@ -31,12 +31,18 @@ Write-Utf8 (Join-Path $repo 'ddl/not-selected.sql') 'CREATE TABLE dbo.CodeMaster
 & git -C $repo -c user.name=SelfTest -c user.email=selftest@example.invalid commit --quiet -m ddl-fixture
 if($LASTEXITCODE){throw 'DDL Git fixture failed.'}
 $cfg=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
+$cfg.Remove('GitSources')
 $cfg.GitRoot=$repo;$cfg.UpdateScripts=@{DDL=@('ddl/0*.sql');DML=@()}
 $cfg.FileSets=@();$cfg.S3Sets=@();$cfg.ArchiveFiles=@()
 function Write-Config($Config,[string]$Directory=$configs){[IO.File]::WriteAllText((Join-Path $Directory ($Config.Name+'.psd1')),(ConvertTo-EnvironmentConfigText $Config),(New-Object Text.UTF8Encoding $true))}
 Write-Config $cfg
 $target=Import-EnvironmentConfigData (Join-Path $root '1_設定/CICD.example.psd1');Write-Config $target
-Update-DdlTableSelection $configs $cfg -RequireGit
+$gitEntry=Join-Path $root '2_Git資材の取得/scripts/Sync-GitSources.ps1'
+& $gitEntry -ConfigDirectory $configs *> (Join-Path $output 'ddl-git-retrieval.log')
+if($LASTEXITCODE){throw 'Git retrieval did not generate the DDL selection from the existing repository.'}
+$selectionPath=Get-DdlTableSelectionPath $configs
+$initialSelectionHash=Get-Sha $selectionPath
+if(Test-Path -LiteralPath (Get-LocalMetadataPath $configs 'GitSync')){throw 'Preparing a DDL list without Git_Sources wrote a Git synchronization record.'}
 $tables=@(Read-DdlTableSelection $configs $cfg)
 $names=@($tables|ForEach-Object{$_.Table})
 if($tables.Count -ne 4 -or 'OtherMaster' -cnotin $names -or 'Quote]Name' -cnotin $names -or '日本語' -cnotin $names -or 'DefaultSchema' -cnotin $names){throw 'DDL extraction included comments/strings/temporary/nested/unselected tables, or missed quoted names.'}
@@ -46,11 +52,16 @@ $dmlChange=$cfg.Clone();$dmlChange.UpdateScripts=@{DDL=@($cfg.UpdateScripts.DDL)
 if(@(Read-DdlTableSelection $configs $dmlChange).Count -ne 4){throw 'Changing update DML invalidated the independent DDL selection.'}
 $legacyRejected=$false;try{[void](ConvertFrom-EnvironmentConfig @{Collect_DdlScripts=@('ddl/*.sql')})}catch{$legacyRejected=$true}
 if(-not $legacyRejected){throw 'The removed DDL selection config key was accepted.'}
-$withoutList=Join-Path $output 'without-list';[void][IO.Directory]::CreateDirectory($withoutList)
+$withoutList=Join-Path $output 'without-list/1_設定';[void][IO.Directory]::CreateDirectory($withoutList)
 foreach($name in @('LOCAL','CICD')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $withoutList}
 $missingRejected=$false
 try{[void](Get-CollectionContext CICD $withoutList (Join-Path $output 'unused'))}catch{$missingRejected=$true}
 if(-not $missingRejected){throw 'Collection accepted config without the prepared DDL list.'}
+$missingComparison=''
+try{[void](Collect-LocalInputs $withoutList (Join-Path $output 'missing-selection-reference'))}catch{$missingComparison=$_.Exception.Message}
+if(-not $missingComparison.Contains('Run Git retrieval') -or (Test-Path -LiteralPath (Get-DdlTableSelectionPath $withoutList))){
+    throw 'Comparison regenerated a missing DDL list or did not direct the operator to Git retrieval.'
+}
 # A working-tree edit must not change the committed selection.
 Write-Utf8 (Join-Path $repo 'ddl/01_tables.sql') 'CREATE TABLE dbo.WorkingOnly (id int);'
 Update-DdlTableSelection $configs $cfg
@@ -96,15 +107,25 @@ $runtime=New-LinuxPayload @{Config=$linux;Plan=$firstPlan;PlanId=(Get-Collection
 if([IO.File]::ReadAllText((Join-Path $runtime.Payload 'scripts/common/ddl.sql')) -cne $sql.ddl){throw 'Linux SQL differs from the Windows selection.'}
 Write-Host 'PASS: copied config/collection/common work without Git; Windows and Linux receive identical filtered DDL SQL'
 
-& (Join-Path $root '3_ローカルDB最新化/scripts/Update-LocalDb.ps1') -ConfigDirectory $configs *> (Join-Path $output 'db-update.log')
-if($LASTEXITCODE){throw 'DB updater did not prepare the DDL selection.'}
+$update=Join-Path $root '3_ローカルDB最新化/scripts/Update-LocalDb.ps1'
+& $update -ConfigDirectory $withoutList *> (Join-Path $output 'db-update-without-selection.log')
+if($LASTEXITCODE -or (Test-Path -LiteralPath (Get-DdlTableSelectionPath $withoutList))){
+    throw 'DB update failed without a DDL list or unexpectedly created one.'
+}
+[IO.File]::SetLastWriteTimeUtc($selectionPath,[DateTime]::UtcNow.AddDays(-1))
+$selectionWriteTime=[IO.File]::GetLastWriteTimeUtc($selectionPath)
+& $update -ConfigDirectory $configs *> (Join-Path $output 'db-update.log')
+if($LASTEXITCODE){throw 'DB updater failed.'}
 $reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $reference)
+if((Get-Sha $selectionPath) -cne $initialSelectionHash -or [IO.File]::GetLastWriteTimeUtc($selectionPath) -ne $selectionWriteTime){
+    throw 'DB update or local comparison rewrote the DDL selection.'
+}
 $report=Join-Path $output 'report'
 & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') -ConfigDirectory $configs -Environment CICD -Results @($archive) -ReferenceDirectory $reference -ReportDirectory $report *> (Join-Path $output 'comparison.log')
 if($LASTEXITCODE){throw 'Filtered DDL comparison failed.'}
 $rows=@(Get-ReportRows (Get-TestComparisonReport $report))
 if(-not @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[OtherMaster]'}).Count -or @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[CodeMaster]'}).Count -or -not @($rows|Where-Object{$_.A -eq 'DB(DML)' -and $_.B.StartsWith('[dbo].[CodeMaster]')}).Count){throw 'DDL/DML separation was not retained in the Excel report.'}
-Write-Host 'PASS: local DB update, local/target comparison and Excel keep selected DDL and existing DML targets separate'
+Write-Host 'PASS: local DB update and comparison preserve the prepared DDL selection and separate DDL/DML targets'
 
 $second=$target.Clone();$second.Name='CICD2';Write-Config $second
 $secondArchive=Invoke-EnvironmentCollection CICD2 $configs (Join-Path $output 'second')
@@ -134,4 +155,29 @@ Update-DdlTableSelection $configs $cfg
 $data=Read-LocalMetadata (Get-DdlTableSelectionPath $configs);$data.Tables[0].Table='Tampered';Write-LocalMetadata (Get-DdlTableSelectionPath $configs) $data
 $rejected=$false;try{[void](Read-DdlTableSelection $configs $cfg)}catch{$rejected=$true};if(-not $rejected){throw 'A tampered selection passed checksum validation.'}
 Write-Host 'PASS: ambiguous SQL, stale config, changed collection identity and tampered selection are rejected'
+
+$cfg.CollectLocal=$true;Write-Config $cfg
+& $gitEntry -ConfigDirectory $configs *> (Join-Path $output 'restore-selection.log')
+if($LASTEXITCODE){throw 'Git retrieval failed to restore the DDL selection.'}
+Write-Utf8 (Join-Path $repo 'ddl/04_new.sql') 'CREATE TABLE dbo.NewMaster (id int);'
+& git -C $repo add -- 'ddl/04_new.sql'
+if($LASTEXITCODE){throw 'Staging the changed DDL fixture failed.'}
+& git -C $repo -c user.name=SelfTest -c user.email=selftest@example.invalid commit --quiet -m changed-ddl
+if($LASTEXITCODE){throw 'Committing the changed DDL fixture failed.'}
+& $update -ConfigDirectory $configs *> (Join-Path $output 'db-update-new-commit.log')
+if($LASTEXITCODE){throw 'DB update failed after a DDL commit change.'}
+$oldListHash=Get-Sha $selectionPath
+$sqlCalls=$global:ddlSelectionSql.Count
+$staleComparison=''
+try{[void](Collect-LocalInputs $configs $reference)}catch{$staleComparison=$_.Exception.Message}
+if(-not $staleComparison.Contains('selection commit does not match') -or (Get-Sha $selectionPath) -cne $oldListHash -or $global:ddlSelectionSql.Count -ne $sqlCalls){
+    throw 'Local comparison accepted or rewrote a DDL selection from a different commit.'
+}
+& $gitEntry -ConfigDirectory $configs *> (Join-Path $output 'refresh-selection.log')
+if($LASTEXITCODE){throw 'Git retrieval failed to refresh the DDL selection.'}
+[void](Collect-LocalInputs $configs $reference)
+if((Get-Sha $selectionPath) -ceq $oldListHash -or $global:ddlSelectionSql.Count -le $sqlCalls){
+    throw 'The regenerated DDL selection was not used for comparison.'
+}
+Write-Host 'PASS: a changed LOCAL DB commit requires refreshing the selection through Git retrieval'
 Write-Host "All DDL selection checks passed. Fixtures: $output"

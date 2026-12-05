@@ -17,6 +17,7 @@
 
     # ===== 2_Git資材の取得（Git_） =====
     # URLから取得する場合だけ設定。取得の実行.cmdでclone/pullします。
+    # 既存のGitリポジトリからDDL比較対象テーブル一覧だけ作る場合は、省略するか @() のままにします。
     # 取得先：2_Git資材の取得/outputs/<Folder>。各outputsはGit管理対象外です。
     # Branchは必須。Commit未指定・空・HEADならpull後のブランチ最新HEAD。
     # ハッシュ指定なら、そのブランチに含まれる指定コミットへ切り替えます。
@@ -41,7 +42,7 @@
     # 空DBから構築できるSQL一式を指定。毎回再作成するので通常のCREATE/INSERTで構いません。
     # 区分を省略するなら空配列@()。両区分空はエラーです。
     # DDLは比較対象テーブルの抽出元としても使用します。CREATE TABLEのテーブルを対象にします。
-    # Git取得・DB最新化・比較時に、1_設定/outputs/ddl-targets.jsonへ対象一覧を生成します。
+    # 2_Git資材の取得/実行.cmd で、1_設定/ddl-targets.json へ対象一覧を生成します。
     # 収集先へは、生成された一覧も含めて1_設定フォルダをコピーしてください。
     LocalDb_SqlFiles = @{
         DDL = @('database/ddl/*.sql')

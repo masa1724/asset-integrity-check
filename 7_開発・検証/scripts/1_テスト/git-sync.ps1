@@ -56,6 +56,9 @@ foreach ($bad in @(@{Folder='../outside';Url=$origin;Branch='main'},@{Folder='sh
 }
 $checkIgnore=@(& git -C $toolRoot check-ignore --no-index -- '2_Git資材の取得/outputs/example/asset.txt')
 if ($LASTEXITCODE -ne 0 -or -not $checkIgnore.Count) { throw 'Managed clones are not excluded by .gitignore.' }
+$ddlOutputPaths=@('1_設定/ddl-targets.json','1_設定/ddl-targets.json.partial')
+$ignoredDdlOutputs=@(& git -C $toolRoot -c core.quotepath=false check-ignore --no-index -- $ddlOutputPaths)
+if($LASTEXITCODE -ne 0 -or (Compare-Object $ddlOutputPaths $ignoredDdlOutputs -CaseSensitive)){throw 'DDL selection output files are not excluded by .gitignore.'}
 $harnessScripts=Join-Path $consumer '2_Git資材の取得/scripts'
 $harnessCommon=Join-Path $consumer '6_共通処理/scripts'
 New-Item -ItemType Directory -Force -Path $harnessScripts,$harnessCommon,(Join-Path $consumer '1_設定') | Out-Null
@@ -78,7 +81,7 @@ $configText=$configText.Substring(0,$configText.LastIndexOf('}'))+"; LocalDb_Sql
 [IO.File]::WriteAllText((Join-Path $consumer '1_設定/LOCAL.psd1'),$configText,(New-Object Text.UTF8Encoding $true))
 & $engine -NoProfile -ExecutionPolicy Bypass -File (Join-Path $harnessScripts 'Sync-GitSources.ps1') *> (Join-Path $fixture 'wrapper-ddl.log')
 if($LASTEXITCODE){throw 'Git sync with DDL target extraction failed.'}
-$selection=Read-LocalMetadata (Join-Path $consumer '1_設定/outputs/ddl-targets.json')
+$selection=Read-LocalMetadata (Join-Path $consumer '1_設定/ddl-targets.json')
 if(@($selection.Tables).Count -ne 1 -or $selection.Tables[0].Table -cne 'FromGitSync'){throw 'Git retrieval did not prepare the offline DDL table selection.'}
 Write-Host 'PASS: Git retrieval prepares DDL targets without connecting to the local database'
 Write-Host "PASS: clone, pull, omitted HEAD, commit pin/repeat, branch switch, authorized discard, managed path/origin guards and gitignore. Fixtures: $fixture"

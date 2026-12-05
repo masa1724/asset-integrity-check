@@ -24,16 +24,18 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if(-not (Test-Path -LiteralPath $path)){return $null}
     $cfg=Read-EnvironmentConfig $ConfigDirectory 'LOCAL'
     if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){return $null}
-    Update-DdlTableSelection $ConfigDirectory $cfg
-    $plan=Get-InspectionPlan $cfg $ConfigDirectory
-    $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
-    $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$updated=''
     $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
     $dbGit=$null
     if($localMetadata.ContainsKey('DbUpdate')){
         $state=$localMetadata.DbUpdate
         $dbGit=Get-GitContext (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot) -AllowWorkingTreeChanges
         if($state.Status -ne 'Success' -or $state.GitCommit -cne $dbGit.Commit -or $state.PlanSHA256 -cne (Get-LocalPlanId $cfg)){throw 'LOCAL DB update is incomplete or stale. Run DB update again.'}
+    }
+    $expectedDdlCommit=if($dbGit){$dbGit.Commit}
+    $plan=Get-InspectionPlan $cfg $ConfigDirectory -ExpectedDdlCommit $expectedDdlCommit
+    $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
+    $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$updated=''
+    if($dbGit){
         $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
         $sql=Get-CollectionSql $plan
         $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password))
