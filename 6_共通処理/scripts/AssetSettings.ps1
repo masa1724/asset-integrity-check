@@ -1,6 +1,6 @@
 function Get-AssetSetRecursive($Set) {
     if($Set -isnot [Collections.IDictionary]){throw 'FILE/S3 comparison sets must be dictionaries.'}
-    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive','Exclude','Rename')){throw "Unknown FILE/S3 set field: $key"}}
+    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive','Exclude','PathMapping')){throw "Unknown FILE/S3 set field: $key"}}
     if(-not $Set.Contains('Recursive')){return $true}
     if($Set.Recursive -isnot [bool]){throw 'Recursive must be $true or $false in the FILE/S3 comparison set.'}
     return $Set.Recursive
@@ -21,17 +21,17 @@ function Assert-AssetReleaseSettings($Set,[string]$Setting) {
             if(-not $seen.Add($path)){throw "Duplicate $Setting.Exclude path: $path"}
         }
     }
-    if(-not $Set.Contains('Rename')){return}
-    if($Set.Rename -isnot [Collections.IDictionary]){throw "$Setting.Rename must be a dictionary keyed by environment ID."}
-    foreach($environment in $Set.Rename.Keys){
-        $paths=$Set.Rename[$environment]
-        if($environment -isnot [string] -or $environment -cnotmatch '\A[A-Za-z][A-Za-z0-9_-]*\z' -or $environment -ieq 'LOCAL' -or $paths -isnot [Collections.IDictionary]){throw "$Setting.Rename requires a target environment ID and a dictionary of source and destination paths."}
+    if(-not $Set.Contains('PathMapping')){return}
+    if($Set.PathMapping -isnot [Collections.IDictionary]){throw "$Setting.PathMapping must be a dictionary keyed by environment ID."}
+    foreach($environment in $Set.PathMapping.Keys){
+        $paths=$Set.PathMapping[$environment]
+        if($environment -isnot [string] -or $environment -cnotmatch '\A[A-Za-z][A-Za-z0-9_-]*\z' -or $environment -ieq 'LOCAL' -or $paths -isnot [Collections.IDictionary]){throw "$Setting.PathMapping requires a target environment ID and a dictionary of source and destination paths."}
         $destinations=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach($source in $paths.Keys){
             $destination=$paths[$source]
-            Assert-AssetRelativeFilePath $source "$Setting.Rename.$environment source"
-            Assert-AssetRelativeFilePath $destination "$Setting.Rename.$environment destination"
-            if(-not $destinations.Add($destination)){throw "Duplicate $Setting.Rename destination for ${environment}: $destination"}
+            Assert-AssetRelativeFilePath $source "$Setting.PathMapping.$environment source"
+            Assert-AssetRelativeFilePath $destination "$Setting.PathMapping.$environment destination"
+            if(-not $destinations.Add($destination)){throw "Duplicate $Setting.PathMapping destination for ${environment}: $destination"}
         }
     }
 }

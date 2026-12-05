@@ -34,16 +34,16 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
     $selected=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($path in $paths){[void]$selected.Add($path)}
     foreach($relative in $ExplicitPaths){
-        Assert-AssetRelativeFilePath $relative 'Rename source'
+        Assert-AssetRelativeFilePath $relative 'PathMapping source'
         $path=$Directory
         foreach($part in $relative.Split('/')){
-            if($part -ieq '.git'){throw "Rename cannot use a Git metadata path: $relative"}
+            if($part -ieq '.git'){throw "PathMapping cannot use a Git metadata path: $relative"}
             $path=Join-Path $path $part
             $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-            if(-not $item -or $item.Name -cne $part){throw "Rename source not found under Path: $relative"}
-            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Rename source uses a symbolic link: $relative"}
+            if(-not $item -or $item.Name -cne $part){throw "PathMapping source not found under Path: $relative"}
+            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "PathMapping source uses a symbolic link: $relative"}
         }
-        if($item.PSIsContainer){throw "Rename source must be a file: $relative"}
+        if($item.PSIsContainer){throw "PathMapping source must be a file: $relative"}
         [void]$selected.Add($item.FullName)
     }
     $sorted=[string[]]@($selected);[Array]::Sort($sorted,[StringComparer]::Ordinal)

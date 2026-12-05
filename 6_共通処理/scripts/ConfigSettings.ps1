@@ -8,7 +8,7 @@ function ConvertTo-LocalAssetSets($Value,[string]$Setting) {
             if($item -is [string]){$set.SourcePath=$item}
             elseif($item -is [Collections.IDictionary]){
                 foreach($key in $item.Keys){
-                    if($key -cnotin @('Path','Recursive','Markers','Exclude','Rename') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "Unknown $Setting field for ${id}: $key"}
+                    if($key -cnotin @('Path','Recursive','Markers','Exclude','PathMapping') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "Unknown $Setting field for ${id}: $key"}
                     if($key -ceq 'Path'){$set.SourcePath=$item[$key]}else{$set[$key]=$item[$key]}
                 }
             }else{throw "$Setting entries must be path strings or dictionaries with Path."}

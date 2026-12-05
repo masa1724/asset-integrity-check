@@ -69,16 +69,17 @@
     # 対象環境は各環境configのCollect_FileRoots / Collect_S3Rootsで別々に指定します。
     # 直下のみの例：@{ python=@{ Path='C:/work/python-repo/src'; Recursive=$false } }
     Compare_FileSets = @{ app='../2_Git資材の取得/outputs/shell/scripts' }
-    # 環境ごとに名前や配置先を変える場合は、上の Compare_FileSets を次の例に置き換えます。
-    # Exclude は共通の配布予定から外す Git 側の相対パス。Rename の元ファイルには使用できます。
-    # Rename の左辺は Path が起点、右辺は各環境の Collect_FileRoots.app が起点。/ 区切りで指定します。
+    # 環境ごとに配布するファイルや配置先を指定する場合は、上の Compare_FileSets を次の例に置き換えます。
+    # Exclude は配布しない Git 側のファイルを指定します。
+    # PathMapping の元ファイルは共通の配布予定から自動で外れ、指定した環境の配置先と照合します。
+    # 左辺は Path、右辺は各環境の Collect_FileRoots.app からの相対パス。/ 区切りで、左右に同じパスも指定できます。
     # Compare_FileSets = @{
     #     app = @{
     #         Path='../2_Git資材の取得/outputs/app/config'
-    #         Exclude=@('it1/settings.conf', 'it2/settings.conf')
-    #         Rename=@{
-    #             IT1=@{ 'it1/settings.conf'='conf/settings.conf' }
-    #             IT2=@{ 'it2/settings.conf'='conf/settings.conf' }
+    #         Exclude=@('draft.txt')
+    #         PathMapping=@{
+    #             IT1=@{ 'settings-it1.conf'='settings.conf' }
+    #             IT2=@{ 'settings-it2.conf'='settings.conf'; 'ops.conf'='ops.conf' }
     #         }
     #     }
     # }
@@ -90,7 +91,7 @@
     # 対象環境のS3は、それぞれのCollect_S3Rootsで再帰検索の有無を設定します。
     # この場合、Markersには''や'logs/'までを指定し、'logs/sub/'のような下位は指定しません。
     # マーカー指定例：@{ assets=@{ Path='C:/source/static'; Markers=@('', 'logs/') } }
-    # Exclude・Rename の書式は FILE と同じ。Rename の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
+    # Exclude・PathMapping の書式は FILE と同じ。PathMapping の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
     Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
 
     # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。

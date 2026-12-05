@@ -55,9 +55,9 @@ try {
     $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
     $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
     foreach($mapping in $releasePlan.Mappings){
-        if($mapping.Environment -in $known -and $mapping.Environment -cnotin $known){throw "Rename environment ID must match the config exactly: $($mapping.Environment)"}
+        if($mapping.Environment -in $known -and $mapping.Environment -cnotin $known){throw "PathMapping environment ID must match the config exactly: $($mapping.Environment)"}
         if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName)){
-            throw "Rename destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
+            throw "PathMapping destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
         }
     }
     $reference=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -72,7 +72,7 @@ try {
         $document=Read-SnapshotDocument ([IO.File]::ReadAllLines($path))
         $refMeta=$document.Metadata
         if($refMeta.Environment -cne 'LOCAL'){throw 'The local snapshot must identify its environment as LOCAL.'}
-        if($refMeta.PSObject.Properties['ReleaseRulesSHA256'] -and $refMeta.ReleaseRulesSHA256 -cne $releasePlan.Signature){throw 'Exclude or Rename settings changed since this LOCAL snapshot. Collect LOCAL again.'}
+        if($refMeta.PSObject.Properties['ReleaseRulesSHA256'] -and $refMeta.ReleaseRulesSHA256 -cne $releasePlan.Signature){throw 'Exclude or PathMapping settings changed since this LOCAL snapshot. Collect LOCAL again.'}
         $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources
         if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'Unexpected Linux directory record in local snapshot.'}
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
@@ -81,17 +81,12 @@ try {
         foreach($key in $rawReference.Keys){
             $asset=$rawReference[$key];$owner=Get-ReleaseAssetOwner $key $asset
             if($releasePlan.Excluded.Contains($owner)){continue}
-            if($releasePlan.Sources.Contains($owner)){
-                $sourceName=if($owner -ceq $key){$asset.Name}else{$asset.SourceName}
-                if(-not (Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName)){continue}
-            }
-            # Entries expanded for a rename do not turn the original path into an archive comparison.
             if($owner -cne $key -and (-not $archiveOwners.ContainsKey($owner) -or -not $archiveOwners[$owner].UseReference)){continue}
             $reference.Add($key,$asset)
         }
         foreach($mapping in $releasePlan.Mappings){
             if($mapping.Environment -cin $Environment -and $mapping.Scope -in $refMeta.Scopes -and -not $rawReference.ContainsKey($mapping.SourceKey)){
-                throw "Rename source is missing from the LOCAL snapshot: $($mapping.Id)/$($mapping.From). Collect LOCAL again."
+                throw "PathMapping source is missing from the LOCAL snapshot: $($mapping.Id)/$($mapping.From). Collect LOCAL again."
             }
         }
         $planId=[string]$refMeta.PlanId
@@ -129,17 +124,18 @@ try {
     if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($key in $reference.Keys){[void]$keys.Add($key)};foreach($map in $assets.Values){foreach($key in $map.Keys){[void]$keys.Add($key)}}
-    $renamedAssets=Get-RenamedComparisonAssets $releasePlan $rawReference $archiveOwners
-    foreach($key in $renamedAssets.Keys){[void]$keys.Add($key)}
+    $mappedAssets=Get-PathMappedComparisonAssets $releasePlan $rawReference $archiveOwners
+    foreach($key in $mappedAssets.Keys){[void]$keys.Add($key)}
     $configuredAssets=@{}
     foreach($owner in $archiveOwners.Keys){
         $spec=$archiveOwners[$owner];$scope=if($spec.Kind -eq 'F'){'files'}else{'s3'}
         $configuredAssets[$owner]=[pscustomobject]@{Category=$spec.Type;Name=$spec.Name;SourceName=$spec.Name;Scope=$scope}
+        if($releasePlan.Sources.Contains($owner)){continue}
         $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetInCollectionScope $_.Policies $scope $spec.Name)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetInCollectionScope $refPolicies $scope $spec.Name))
         if($applicable){[void]$keys.Add($owner)}
     }
     $rows=@();$different=$false;$uncomparedArchives=0
-    foreach($item in (Get-AssetComparisonItems $keys $reference $rawReference $assets $profiles $releasePlan $renamedAssets $configuredAssets)){
+    foreach($item in (Get-AssetComparisonItems $keys $reference $rawReference $assets $profiles $releasePlan $mappedAssets $configuredAssets)){
         $key=$item.TargetKey;$asset=$item.Asset
         $directoryRow=$key.StartsWith('R|',[StringComparison]::Ordinal)
         $useReference=$true;$archiveRow=$false
@@ -200,7 +196,7 @@ try {
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $links=Write-DifferencePages $details
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
-    $reportInputs.RenameRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
+    $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
     })
     $reportEnvironments=$profiles

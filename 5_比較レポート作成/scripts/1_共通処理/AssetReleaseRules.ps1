@@ -21,16 +21,16 @@
                     $key=$kind+'|'+(Get-HexKey ($prefix+$path))
                     [void]$excluded.Add($key);$signatureInputs['exclude|'+$key]=$true
                 }
-                if(-not $set.Contains('Rename')){continue}
-                foreach($environment in $set.Rename.Keys){
-                    $names=$set.Rename[$environment]
+                if(-not $set.Contains('PathMapping')){continue}
+                foreach($environment in $set.PathMapping.Keys){
+                    $names=$set.PathMapping[$environment]
                     foreach($from in $names.Keys){
                         $to=$names[$from]
                         $sourceName=$prefix+$from;$targetName=$prefix+$to
                         $sourceKey=$kind+'|'+(Get-HexKey $sourceName);$targetKey=$kind+'|'+(Get-HexKey $targetName)
-                        [void]$sources.Add($sourceKey);$signatureInputs['rename|'+$environment+'|'+$sourceKey]=$targetKey
+                        [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$sourceKey]=$targetKey
                         $archive=$archives[$targetKey]
-                        if($archive -and -not $archive.UseReference){throw "Rename and Compare_ArchiveFiles UseReference=false cannot both apply to $targetName."}
+                        if($archive -and -not $archive.UseReference){throw "PathMapping and Compare_ArchiveFiles UseReference=false cannot both apply to $targetName."}
                         $readBody=(Test-TextAsset $to) -or [bool]$archive
                         if($readBody){[void]$bodySources.Add($kind+'|'+$sourceName)}
                         if($archive -and -not $referenceArchives.ContainsKey($sourceKey)){
@@ -64,6 +64,7 @@
             }
         }
     }
+    $excluded.UnionWith($sources)
     return @{
         Excluded=$excluded;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
         BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values)
@@ -80,7 +81,7 @@ function Get-ReleaseArchiveEntryKey([string]$Key,[string]$OwnerKey) {
     return 'A|'+$OwnerKey+'|'+$Key.Substring($Key.LastIndexOf('|')+1)
 }
 
-function Get-RenamedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
+function Get-PathMappedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
     $expected=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach($key in $Plan.Targets.Keys){$expected.Add($key,$Plan.Targets[$key])}
     if(-not $Plan.Targets.Count -or -not $RawReference.Count){return ,$expected}
@@ -95,10 +96,10 @@ function Get-RenamedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
     foreach($mapping in $Plan.Mappings){
         if(-not $ArchiveOwners.ContainsKey($mapping.TargetKey)){continue}
         foreach($key in $entriesByOwner[$mapping.SourceKey]){
-            $renamed=Get-ReleaseArchiveEntryKey $key $mapping.TargetKey
-            if($expected.ContainsKey($renamed)){continue}
+            $mappedKey=Get-ReleaseArchiveEntryKey $key $mapping.TargetKey
+            if($expected.ContainsKey($mappedKey)){continue}
             $asset=$RawReference[$key]
-            $expected.Add($renamed,[pscustomobject]@{
+            $expected.Add($mappedKey,[pscustomobject]@{
                 Category=$asset.Category;Name=$mapping.TargetName+$asset.Name.Substring($asset.SourceName.Length);SourceName=$mapping.TargetName
                 Scope=$asset.Scope;ArchiveOwner=$mapping.TargetKey;UseReference=$true
             })
@@ -107,9 +108,9 @@ function Get-RenamedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
     return ,$expected
 }
 
-function Get-AssetComparisonItems($Keys,$Reference,$RawReference,$Assets,[object[]]$Profiles,$ReleasePlan,$RenamedAssets,$ConfiguredAssets) {
+function Get-AssetComparisonItems($Keys,$Reference,$RawReference,$Assets,[object[]]$Profiles,$ReleasePlan,$MappedAssets,$ConfiguredAssets) {
     foreach($key in $Keys){
-        $asset=if($Reference.ContainsKey($key)){$Reference[$key]}elseif($RenamedAssets.ContainsKey($key)){$RenamedAssets[$key]}else{
+        $asset=if($Reference.ContainsKey($key)){$Reference[$key]}elseif($MappedAssets.ContainsKey($key)){$MappedAssets[$key]}else{
             $found=$null
             foreach($map in $Assets.Values){if($map.ContainsKey($key)){$found=$map[$key];break}}
             if($found){$found}else{$ConfiguredAssets[$key]}

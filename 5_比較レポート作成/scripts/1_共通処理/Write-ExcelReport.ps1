@@ -194,9 +194,9 @@
             Add-InputTable $inputRows '各環境の収集データ' @('環境','収集日時（JST）','収集範囲') $Inputs.EnvironmentRows @(1)
             $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
             Add-InputTable $inputRows 'FILE・S3の起点の対応' $Inputs.RootHeaders $Inputs.RootRows @()
-            if($Inputs.Contains('RenameRows') -and $Inputs.RenameRows.Count){
+            if($Inputs.Contains('PathMappingRows') -and $Inputs.PathMappingRows.Count){
                 $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
-                Add-InputTable $inputRows '環境別のファイル名読み替え' @('区分','比較ID','環境','Git側の相対パス','配置後の相対パス') $Inputs.RenameRows @()
+                Add-InputTable $inputRows '環境別の配置パス' @('区分','比較ID','環境','Git側の相対パス','配置後の相対パス') $Inputs.PathMappingRows @()
             }
             Save-Worksheet 2 $inputRows $inputWidths '' ''
         }finally{$zip.Dispose()}
