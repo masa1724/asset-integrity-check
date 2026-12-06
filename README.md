@@ -36,7 +36,7 @@ Git資材の取得、ローカルDB最新化、環境情報の収集、比較レ
 
 Git取得はリポジトリごと、DB最新化はSQLファイルごとに進捗を表示します。収集・比較では、DB定義・データの読み取り、ファイルの確認・ハッシュ計算、JAR・ZIPの内部解析、差分詳細作成、HTML・Excel出力の状況を確認できます。大量の対象の件数表示は間隔を空け、Windows側では先頭・末尾と約10秒間隔に抑えます。
 
-Linux収集では、Tera Termの認証・送信・収集・受信・検証の状況を起動元のWindows画面にも表示します。同じ段階が続く間は30秒ごとに経過秒数を表示し、詳しいSQL・FILE・S3の進捗はTera Termでも確認できます。表示の連携に使う `progress.txt` はWindows側の転送用一時フォルダ内に置き、終了時にフォルダとともに削除します。
+Linux収集では、SSH接続・SFTP送信・収集・SFTP受信・検証の進捗を起動元Windowsの実行画面に表示します。同じ段階が続く間は30秒ごとに経過時間を表示します。
 
 進捗は画面に表示し、収集明細やレポートの内容には含めません。エラー時には直前の進捗表示で、どの処理まで進んだかを確認できます。
 
@@ -139,20 +139,18 @@ flowchart LR
 
 | 作成元（実行場所） | 出力物 | 出力場所 | 参照元・用途 |
 |---|---|---|---|
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/` | 収集先Linuxへの送信資材と、受信・終了確認用のファイルを置く作業フォルダです。配下に `payload/`、「収集用アーカイブ（送信用）」、二段階SSHで使う「送信用Base64ファイル」を置きます。生成マクロ `collect-linux.ttl`、受信結果を確定する `finalize.ps1`、終了状態を記録する `status.txt` も作成します。生成マクロにはSSH認証情報を含む場合があります。終了処理でフォルダごと削除します。 |
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 収集用アーカイブ（送信用） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.tar.gz` | 収集用のSQL・SH・環境設定などをまとめた圧縮ファイルです。SSHが1段の場合はSCPで送り、二段階SSHの場合は「送信用Base64ファイル」に変換して送ります。 |
-| 4のLinuxBridge.ps1<br>（踏み台Windows） | 送信用Base64ファイル | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.b64`（二段階SSHの場合） | 「収集用アーカイブ（送信用）」をBase64に変換したテキストファイルです。Tera TermのSCP先は1段目の中継サーバなので、そこにファイルを残さないよう、マクロが2段目のSSH端末経由で収集先Linuxへ1行ずつ送ります。 |
-| 4のlinux-session.sh<br>（収集先Linux。マクロからメモリ上で起動） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check/` | 収集先Linuxで転送・展開・収集に使う一時資材をまとめるフォルダです。配下に「展開用一時フォルダ（収集先Linux）」と「収集作業用一時フォルダ（収集先Linux）」を作ります。正常・異常終了時にフォルダごと削除し、削除確認後に収集完了を通知します。 |
-| 4のlinux-session.sh<br>（収集先Linux） | Linux収集の実行IDファイル | `/tmp/asset-integrity-check/.session` | 「Linux収集の一時フォルダ」の作成時に、今回の実行IDを1行記録したファイルです。後片付けではIDを照合し、今回の実行で作ったフォルダと確認できた場合だけ、フォルダごと削除します。 |
-| 4のcollect-linux.ttl<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check/payload.tar.gz` | 踏み台Windowsで作成した「収集用アーカイブ（送信用）」の収集先Linux上のコピーです。SSHが1段の場合はSCPで受信し、二段階SSHの場合は「受信したBase64ファイル」から復元します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のlinux-session.sh<br>（収集先Linux） | 受信したBase64ファイル | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHで踏み台Windowsの「送信用Base64ファイル」を受信したテキストファイルです。収集先Linuxで「収集用アーカイブ（受信後）」に戻します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/payload/` | 「収集用アーカイブ（受信後）」から取り出したSQL・SH・環境設定を置く作業フォルダです。収集処理で使い、終了時に「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作り、S3の一括ダウンロードには `s3-download.*` を使います。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめたテキストファイルです。Linux収集時は「収集結果（Windows送信用）」に格納します。Windows収集時は「環境の収集結果ファイル」のZIP内に直接作成します。 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 転送用一時フォルダ（Windows） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/` | 収集用の資材、SSH設定と補助プログラム、SFTPの指示、受信中のアーカイブを置きます。終了時にフォルダごと削除します。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 収集用アーカイブ（送信用） | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/payload.tar.gz` | 収集用のSQL・SH・設定をまとめ、SFTPで収集先Linuxへ送ります。 |
+| 4のlinux-session.sh<br>（収集先Linux） | Linux収集の一時フォルダ | `/tmp/asset-integrity-check-<実行ID>/` | 転送・展開・収集作業に使う一時フォルダです。正常・異常終了時に削除します。 |
+| 4のlinux-session.sh<br>（収集先Linux） | Linux収集の実行IDファイル | `/tmp/asset-integrity-check-<実行ID>/.session` | 「Linux収集の一時フォルダ」の作成時に、今回の実行IDを1行記録したファイルです。後片付けではIDを照合し、今回の実行で作ったフォルダと確認できた場合だけ、フォルダごと削除します。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check-<実行ID>/payload.tar.gz` | SFTPで転送された収集用アーカイブです。 |
+| 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check-<実行ID>/payload/` | 「収集用アーカイブ（受信後）」から取り出したSQL・SH・環境設定を置く作業フォルダです。収集処理で使い、終了時に「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check-<実行ID>/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作り、S3の一括ダウンロードには `s3-download.*` を使います。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check-<実行ID>/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめたテキストファイルです。Linux収集時は「収集結果（Windows送信用）」に格納します。Windows収集時は「環境の収集結果ファイル」のZIP内に直接作成します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check-<実行ID>/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSFTPで受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
 | 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQLと実行結果を一時保存するファイルです。各SQL実行処理の終了時に削除します。 |
-| 4のcollect-linux.ttl<br>（踏み台Windows） | 結果受信用ログ | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz.receive.log.partial` | 認証完了後にTera Termの自動バイナリログで保存する受信データです。Windows側でストリーム復元し、SHA-256・実行ID・環境ID・Linuxの削除完了を確認した後に結果を確定してログを削除します。失敗時は調査用に残します。 |
+| 4のLinuxBridge.ps1<br>（踏み台Windows） | 結果の受信途中ファイル | `4_環境情報の収集/outputs/<環境ID>/linux-transfer-<GUID>/result.tar.gz.partial` | SFTPで受信します。SHA-256とLinux側の削除を確認後、正式名に切り替えます。 |
 | 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 「比較レポート」「統合HTML」と、比較に使用した収集データを書き出す作業フォルダです。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
 | 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「統合HTML」に収録する逆コンパイル結果を作る際に使います。クラスは処理ごとに、CFRは逆コンパイルの完了後に削除します。 |
@@ -235,17 +233,12 @@ flowchart LR
 | `Collect_DmlTables` | LOCAL | 不可 | — | 登録済みデータを収集するテーブルの配列。1件以上指定。※4 | 下表の項目を持つ連想配列を `@(...)` に列挙 |
 | `Collect_FileRoots` | 対象環境 | 可 | `@{}`（対象外） | 各Linux環境でファイルとフォルダを収集する起点。比較IDごとにLinuxの絶対パスを指定。※5・※6 | `@{ app=@{ Path='/opt/app'; Recursive=$false } }` |
 | `Collect_S3Roots` | 対象環境 | 可 | `@{}`（対象外） | 比較IDをキーにしたS3起点。URI末尾に `/` を付ける。※5・※6 | `@{ assets=@{ Path='s3://example-it1/assets/'; Recursive=$false } }` |
-| `Collect_TeraTermPath` | Linux環境 | 可 | 標準インストール先の自動検索 | 踏み台Windows上の `ttermpro.exe` のパス。 | `''`、`'C:/Program Files/teraterm5/ttermpro.exe'` |
 | `Collect_SshHost` | Linux環境 | 不可 | — | 1段目SSH接続先。二段階SSHでは中継Linuxを指定。ホスト名またはIPアドレスで記載。 | `'it1.example.internal'`、`'gateway.example.internal'` |
 | `Collect_SshPort` | Linux環境 | 可 | `22` | 1段目のSSHポート。1～65535。 | `22` |
-| `Collect_SshUser` | Linux環境 | 条件付き可 | `''` | 1段目のSSHユーザー名。パスワードを設定する場合は必須。空文字はTera Termの認証画面で指定。 | `'app_user'`、`''` |
-| `Collect_SshPassword` | Linux環境 | 可 | `''` | 1段目のSSHパスワード。ユーザー名と両方設定すれば自動入力。空文字はTera Termの認証画面で入力・公開鍵等を選択。 | `'REPLACE_WITH_SSH_PASSWORD'`、`''` |
-| `Collect_SshPrompt` | Linux環境 | 可 | `'[#$>] ?$'` | 1段目のログイン後に待つシェルプロンプトの正規表現。 | `'[#$>] ?$'` |
-| `Collect_SecondSshHost` | 二段階SSHのLinux環境 | 条件付き可 | `''`（追加接続なし） | 1段目Linuxから追加でSSHする収集先。二段階SSHを行う場合は必須。ユーザー名・パスワードを設定する場合も接続先を指定。 | `''`、`'it1.example.internal'` |
+| `Collect_SshUser` | Linux環境 | 可 | `''` | 1段目のSSHユーザー名。空文字は実行時に入力。 | `'app_user'`、`''` |
+| `Collect_SecondSshHost` | 二段階SSHのLinux環境 | 可 | `''`（追加接続なし） | 中継を経由して接続する収集先。 | `''`、`'it1.example.internal'` |
 | `Collect_SecondSshPort` | 二段階SSHのLinux環境 | 可 | `22` | 2段目のSSHポート。1～65535。 | `22` |
-| `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 条件付き可 | `''` | 2段目のSSHユーザー名。パスワードを設定する場合は必須。空文字はLinuxのSSHの標準動作を使用。 | `''`、`'app_user'` |
-| `Collect_SecondSshPassword` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHパスワード。設定すればパスワード要求時に自動入力。空文字はLinuxのSSH設定や手入力で認証。 | `''`、`'REPLACE_WITH_SSH_PASSWORD'` |
-| `Collect_SecondSshPrompt` | 二段階SSHのLinux環境 | 可 | `'[#$>] ?$'` | 2段目のログイン後に待つシェルプロンプトの正規表現。 | `'[#$>] ?$'` |
+| `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。空文字は実行時に入力。 | `'app_user'`、`''` |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -475,32 +468,17 @@ DDL比較対象テーブル一覧は `2_Git資材の取得/実行.cmd` でGitの
 
 #### ■ Linuxへの接続と認証
 
-SSH接続・ログインはツール付属のTTLで行います。1段目は `Collect_SshHost`、2段目は `Collect_SecondSshHost` で指定し、2段目が省略・空文字なら1段目で収集します。設定したSSH接続先へのログイン後に収集を開始します。S3の認証・プロファイルは、収集先LinuxのAWS CLI標準設定（環境変数・設定ファイル・IAMロール等）を使用します。
+SSHとSFTPは起動元WindowsのOpenSSHクライアントで実行します。1段目は `Collect_SshHost` で指定します。二段階SSHでは `Collect_SecondSshHost` を収集先に指定し、`ProxyJump` で1段目を経由します。2段目の指定が空なら1段目で収集します。中継サーバには転送ファイルを置きません。
 
-SSHのユーザー名・パスワードは `Collect_SshUser / Collect_SshPassword` と `Collect_SecondSshUser / Collect_SecondSshPassword` を使用します。パスワード未設定時はTera TermやLinuxのSSHで認証します。公開鍵・ワンタイムパスワード等を使う場合もパスワード欄を空にし、必要な認証操作を行ってください。DB認証は `Common_DBUser / Common_DBPassword`、AWS認証は最終接続先Linuxに設定済みのものを使用します。
+Windows側の `known_hosts` に接続するすべてのホストの鍵が必要です。初回は `ssh.exe -J 中継ユーザー@中継ホスト 収集ユーザー@収集ホスト`（直接接続の場合は `ssh.exe 収集ユーザー@収集ホスト`）で、ホスト鍵の指紋を確認して登録します。収集先にはSSHのコマンド実行とSFTP、中継先にはSSHのTCP転送が必要です。
 
-二段階SSHでは、1段目LinuxにOpenSSHクライアントが必要です。2段目のホスト鍵は1段目Linuxのknown_hostsへ登録済みであることが必要です。SSH認証情報はWindowsの生成マクロで使用し、Linuxへの収集用アーカイブやExcelには含めません。
+開始時に各接続先のSSHパスワードを1回ずつ画面で入力します。以降のSSH・SFTPには `SSH_ASKPASS` が接続先に応じたパスワードを自動で渡します。パスワードは実行中のメモリ上で扱います。旧設定の `Collect_SshPassword` と `Collect_SecondSshPassword` は設定ファイルから削除してください。パスワード欄を空にすると、既定の鍵やSSHエージェントによる公開鍵認証を使用します。
 
-#### ■ LinuxからWindowsへの結果受信
+DB認証は `Common_DBUser / Common_DBPassword`、S3認証は収集先LinuxのAWS CLI標準設定を使用します。
 
-1段・二段階SSHとも、結果の受信はTera Termの自動ログ保存を使います。認証とLinuxの起動確認が終わった後、収集資材の送信前にバイナリログを開くため、結果の出力がすぐ始まっても受信できます。認証中の画面や既存のスクロール履歴はログに含めません。
+#### ■ Linuxへの転送・収集・結果受信
 
-結果データはBase64の500文字単位で送り、マクロによる行ごとの切り出し・書き込みを行いません。Windows側の `ResultDecoder.cs` がログを固定サイズのバッファで読み、復元とSHA-256の計算を同時に行います。アーカイブ全体を一括してメモリへ読み込む処理もありません。
-
-アーカイブのハッシュを受け取った時点でTera Termを非同期モードに切り替えます。結果を自動ログに保存している間は、マクロの受信バッファが埋まっても通信が止まりません。踏み台Windowsの実行画面では、この区間を `Receiving collection result from Linux...` と表示します。
-
-ログを閉じた後に、ハッシュ、今回の実行ID・環境ID、Linuxの削除完了と収集完了の通知を照合します。すべて一致した場合だけtar.gzを確定し、受信ログを削除します。途中で切れたログや異常終了のログからは結果を確定しません。1段目の中継Linuxにファイルを置く必要はありません。
-
-#### ■ Linuxへの転送と後片付け
-
-##### ▸ 転送するファイルと送り方
-
-踏み台Windowsで次のファイルを `payload.tar.gz` にまとめ、Tera Termマクロで収集先Linuxの `/tmp/asset-integrity-check/` に送ります。送り方はSSHの段数によって変わります。
-
-- **SSHが1段の場合**は、踏み台Windowsから収集先Linuxに直接接続し、SCPで `payload.tar.gz` を送ります。
-- **二段階SSHの場合**は、中継サーバ上で `ssh` を起動し、収集先Linuxに接続します。Tera TermのSCPの宛先は1段目の中継サーバです。中継サーバにファイルを置かずに転送するため、踏み台Windowsから2段目に接続した端末へBase64の文字列を1行ずつ送ります。収集先Linuxで `payload.b64` として受け取り、`payload.tar.gz` に戻します。
-
-収集先Linuxでは、アーカイブのSHA-256を照合し、同フォルダの `payload/` に展開して実行します。SQL結果・取得ファイル・生成アーカイブは `work/` に置きます。
+Windowsで収集用SQL・SH・設定を `payload.tar.gz` にまとめます。SSHで収集先に一時フォルダを作り、SFTPで圧縮ファイルを送信します。LinuxでSHA-256を照合して展開・収集し、結果の `result.tar.gz` をSFTPで取得します。受信側でもSHA-256を照合します。
 
 | 転送する内容 | アーカイブ内のファイル |
 |---|---|
@@ -512,15 +490,11 @@ SSHのユーザー名・パスワードは `Collect_SshUser / Collect_SshPasswor
 
 ##### ▸ 一時ファイルの削除と確認
 
-マクロは `linux-session.sh` を端末経由で送り、収集先Linuxから1行ずつ受信確認を待ちます。受信したサイズ・SHA-256・シェル構文を検証してからメモリ上で起動し、一時フォルダ作成と監視を開始します。起動処理の受信や検証に失敗した場合は、端末に `MC_LAUNCH_ABORT` または `MC_BOOT_ABORT` と理由を表示します。
+実行ごとに作る `/tmp/asset-integrity-check-<実行ID>/` には、転送した資材、展開後の `payload/`、収集作業用の `work/` を置きます。SSHセッションが転送、収集、後片付けの開始を調整します。起動は非対話SSH経由です。
 
-起動用のスクリプト・実行情報・収集資材の送信データは、非対話の受信処理が読み込むため、Bashのコマンド履歴には入りません。SSH接続・ログイン確認・受信処理を開始するコマンドは、対話シェルの履歴設定に従います。
+正常終了、収集エラー、接続中断では、収集プロセスを停止し、その実行の一時フォルダを削除します。独立した監視プロセスが収集の強制終了や1時間の実行制限を扱います。Linuxの `/proc` と `nohup` を使います。
 
-正常終了・収集エラー・中断時には収集プロセスを停止し、`/tmp/asset-integrity-check/` 自体を削除します。SSH切断や終了処理の強制停止時は監視プロセスが後片付けし、実行時間の上限は1時間です。Linuxの `/proc` と `nohup` を使用します。
-
-Linux側の削除確認を受信するまで、Windows側では収集結果を確定せず、SUCCESSも表示しません。削除失敗・確認できない切断時はエラーにし、`/tmp/asset-integrity-check/` の残存確認を案内します。確認できない場合はLinuxへ再接続し、フォルダが残っていないことを確認してから作業を終えてください。既に同名のフォルダがある場合は、別の実行との競合や誤削除を防ぐため収集を開始しません。
-
-サーバ停止や監視プロセスも含む強制終了では、後片付け処理が実行されないため自動削除を保証できません。この場合も残存確認・削除が必要です。Windowsに確定した収集結果のZIP／tar.gzは比較用に `outputs/<環境ID>/` へ保持します。Windows側の `.partial` は比較に使用しません。
+Windowsでは、ハッシュ照合とLinux側の削除確認が完了した時点で、収集結果のtar.gzを正式名に確定します。削除を確認できなかった場合は、画面に表示された一時フォルダのパスを接続先で確認してください。
 
 #### ■ 比較起点の対応付け
 
@@ -548,9 +522,8 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（内部も比較するJAR・ZIPのType・Id・Path。指定変更後は各環境で再収集） |
    | `<環境ID>.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId`、`Common_Platform`、DB接続先・認証の `Common_DBServer`・`Common_DBName`・`Common_DBUser`・`Common_DBPassword`、必要に応じて `Common_DBTrustServerCertificate` |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_FileRoots`、`Collect_S3Roots` の起点（対象外は `@{}`） |
-   | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SshHost`（Linuxでは必須）。`Collect_TeraTermPath` は標準以外の配置の場合だけ指定 |
-   | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SshUser`・`Collect_SshPassword`（SSH認証）。`Collect_SshPort`・`Collect_SshPrompt` は既定値を変える場合だけ指定 |
-   | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SecondSshHost`・`Collect_SecondSshUser`・`Collect_SecondSshPassword`（二段階SSHの場合）。ポート・プロンプトは既定値を変える場合だけ指定 |
+   | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | Linuxでは `Collect_SshHost`、必要に応じて `Collect_SshUser` と `Collect_SshPort` |
+   | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | 二段階の場合は `Collect_SecondSshHost`、必要に応じて `Collect_SecondSshUser` と `Collect_SecondSshPort` |
 
 2. `LocalDb_SqlFiles.DDL` を指定している場合は、比較実行Windowsで `2_Git資材の取得/実行.cmd` を実行し、`1_設定/ddl-targets.json` を作成します。
 
@@ -569,11 +542,11 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
       └─ scripts/
    ```
 
-4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDの入力を求められた場合は、対象configの `Common_EnvironmentId` の値を入力します。Linuxの場合はTera Termが起動し、設定に従ってログインします。ホスト鍵の確認や未設定の認証情報の入力が求められた場合は、Tera Termで操作してください。接続後の資材転送・収集・結果ファイルの取得・Linux一時フォルダの削除は自動です。
+4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDを求められた場合は、対象configの `Common_EnvironmentId` を入力します。Linux収集では接続先ごとのSSHパスワードを入力すると、送信・収集・取得・一時フォルダ削除が自動で実行されます。
 
-   LinuxのDB収集で `sqlcmd` が失敗した場合は、Tera Termに出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
+   LinuxのDB収集で `sqlcmd` が失敗した場合は、Windowsの実行画面に出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
 
-   Tera Termの `Collecting data table 3/10...` は、`Collect_DmlTables` に記載した順で3番目のテーブルを読み始めたことを示します。全テーブルを読み終えるとSQL結果の書き出し、その後に対象のFILE・S3の収集、圧縮、Windowsへの送信の開始を表示します。
+   `Collecting data table 3/10...` は、設定順で3番目のテーブルを読み始めたことを示します。SQL結果の書き出し後はFILE・S3の収集、圧縮、SFTPによる結果取得の順に進みます。
 
    S3収集では、比較IDごとに一覧の取得、対象件数、一括ダウンロードの開始、処理中のオブジェクト番号とサイズ、収集後の一覧の再確認を表示します。一括ダウンロードには、比較IDごとの対象ファイルの合計サイズに見合うLinuxの一時領域が必要です。取得したファイルは、SHA-256などの収集明細を記録した後に削除します。
 
@@ -595,13 +568,10 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 | `6_共通処理/scripts/DdlTableSelection.ps1` | configと生成済みのDDL対象一覧を照合し、Gitへ接続せずに対象テーブルを決定 |
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行、ハッシュ計算、ZIP出力 |
 | `6_共通処理/scripts/Paths.ps1` | 出力先の解決と共通収集範囲の識別ハッシュ生成 |
-| `4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1` | 収集用SH・SQL・環境設定をpayload.tar.gzにまとめ、Tera Termを起動。Windows側の転送用一時フォルダを削除 |
-| `4_環境情報の収集/scripts/5_共通処理/SshLogin.ps1` | SSH設定を検査し、1段目・必要な場合だけ2段目のログイン処理を生成。ログイン後のシェル応答を確認 |
-| `4_環境情報の収集/scripts/5_共通処理/collect-linux.ttl` | 生成したログイン処理、Linuxの監視・終了処理、SCPまたは端末経由の資材転送を実行。Linux側の削除確認後にWindowsの収集結果を確定 |
-| `4_環境情報の収集/scripts/5_共通処理/linux-bootstrap.sh` | メモリ上で起動し、`linux-session.sh` を受信・検証して実行 |
-| `4_環境情報の収集/scripts/5_共通処理/linux-session.sh` | `/tmp/asset-integrity-check/` 内で転送待ち・展開・収集を管理。終了処理と独立した監視プロセスで収集プロセスを停止し、一時フォルダを削除 |
-| `4_環境情報の収集/scripts/5_共通処理/collect-linux.sh` | Linuxで収集結果を作成し、踏み台Windowsへ送信。作業ファイルは管理された一時フォルダのwork配下に作成 |
-| `4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1`・`ResultDecoder.cs` | 受信ログのストリーム復元・ハッシュと完了通知の検査・結果ファイルの確定。正常終了時に受信用の一時ファイルを削除。旧Base64ファイルの復元にも対応 |
+| `4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1` | 収集用のアーカイブを作成し、SSHで収集を実行。SFTPでの送信・取得と結果検証を管理 |
+| `4_環境情報の収集/scripts/5_共通処理/SshLogin.ps1`・`SshAskPass.cs` | 直接接続とProxyJumpを設定し、実行時に入力した認証情報を接続先ごとに受け渡す |
+| `4_環境情報の収集/scripts/5_共通処理/linux-session.sh` | `/tmp/asset-integrity-check-<実行ID>/` 内で転送待ち・展開・収集を管理。終了処理と独立した監視プロセスで収集プロセスを停止し、一時フォルダを削除 |
+| `4_環境情報の収集/scripts/5_共通処理/collect-linux.sh` | LinuxでDB・FILE・S3を収集して、結果をwork配下のtar.gzに保存 |
 
 <a id="compare"></a>
 
@@ -923,7 +893,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 | `7_開発・検証/scripts/1_テスト/asset-release-rules.ps1` | FILE・S3の `Exclude`・`PathMapping`、FILEのフォルダの有無、環境別の判定と資材日時、JAR・ZIP内部の照合、収集先変更時の案内と環境configの検証 |
 | `7_開発・検証/scripts/1_テスト/difference-details.ps1` | 差分計算・変更資材の選別・表示上限・参照リンク・数値精度・出力の後片付けに加え、Excelの案内・判定件数・凡例とシート間リンクを検証 |
 | `7_開発・検証/scripts/1_テスト/linux-cleanup.sh` | テスト出力先に隔離してLinuxの正常終了・収集失敗・転送失敗・切断・強制終了・削除失敗時の後片付けを検証。run.ps1でも実際の収集処理との接続に使用 |
-| `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 1段・二段階SSHの設定、ログイン処理の生成、認証情報の引用符・転送資材への混入防止を検証 |
+| `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 直接接続・ProxyJumpの有効設定とホスト・ポート・ユーザー名の検証 |
 | `7_開発・検証/scripts/1_テスト/archives.ps1` | GitのZIP・比較元なしJARの内部比較、CFRとExcelの参照リンク、変更・追加・欠落、LinuxのFILE/S3収集、破損・不正パス・比較不可の検出を検証。CFRの検証に使うEclipseは `-EclipseFolder` で指定可 |
 | `7_開発・検証/scripts/1_テスト/recursion.ps1`・`mock-s3-recursion.sh` | 環境・起点ごとの再帰設定、FILE/S3直下収集、S3の一括取得・マーカー・収集中の一覧変更、権限エラー、対象外表示、再収集の必要性を検証 |
 | `7_開発・検証/scripts/1_テスト/asset-selection.ps1` | FILE・S3の照合名、実ファイル名の表示、環境別の除外、照合名の重複、設定だけで指定したS3マーカーの欠落を検証 |
@@ -968,7 +938,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scr
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/result-transfer.ps1'
 ```
 
-正常受信、160・500文字の行と復元バッファの境界、破損・途中切れ・実行ID不一致・削除失敗、既存ファイルの保護、1段・二段階SSHのマクロ生成を検証します。`-BenchmarkMiB 32` を追加すると、32MiBのローカル受信ログを復元して所要時間を測定します。この測定にはTera Term本体やSSH回線の時間は含みません。
+模擬SSH・SFTPで、直接接続と二段階接続のパスワード出し分け、正常な送受信、転送中断・ハッシュ不一致・削除未確認で収集結果が確定しないことを検証します。
 
 #### ■ DBエクスポートの検証
 
@@ -982,7 +952,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scr
 
 #### ■ Linuxで実行するテスト
 
-Linuxの後片付けの検証は、Bashで次を実行します。本番の `/tmp/asset-integrity-check/` には触れず、指定したテスト出力先内に同名のフォルダを作成して検証します。
+Linuxの後片付けの検証は、Bashで次を実行します。本番の `/tmp/asset-integrity-check-<実行ID>/` には触れず、指定したテスト出力先内に同名のフォルダを作成して検証します。
 
 ```bash
 bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の収集/scripts/5_共通処理/linux-session.sh' "7_開発・検証/outputs/linux-cleanup-$(date +%Y%m%d-%H%M%S)"
@@ -1002,7 +972,7 @@ bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の
 | --- | --- |
 | Windows | PowerShell 5.1以上。DBの最新化や収集に `sqlcmd`、Git資材の取得・DB最新化・Git情報の取得にGitを使います。 |
 | 比較レポート・差分の閲覧 | 統合HTMLはブラウザーで開きます。Windows版Excelの「差分を開く」から統合HTMLに移動する場合は、マクロ実行の許可とMicrosoft Edgeが必要です。 |
-| 踏み台WindowsからLinuxへの転送 | `tar.exe` とTera Term 5が必要です。 |
+| 踏み台WindowsからLinuxへの転送 | Windows PowerShell 5.1、OpenSSHクライアント（`ssh.exe`・`sftp.exe`）、`tar.exe` が必要です。 |
 | 収集先Linux | Bash 4以上、GNU coreutils・findutils、`iconv`、`tar`、`gzip`、`base64`、`nohup`、`sqlcmd` が必要です。実行ユーザーは `/proc` から自身のプロセス情報を読み取れる必要があります。 |
 | S3の収集 | 収集先Linuxで `awk` とAWS CLIを使います。AWS CLIは `aws s3api list-objects-v2`、`aws s3 cp`、必要に応じて `aws s3api head-object`・`get-object` を実行します。List/Get権限と、暗号化されている場合は必要な復号権限を用意します。 |
 | SQL Server | SQL Server 2016以上が対象です。収集にはDBの `VIEW DEFINITION` と対象テーブルの `SELECT`、LOCALのDB最新化にはDBの削除・作成とSQL適用の権限も必要です。 |
@@ -1032,9 +1002,9 @@ DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 
 ### 実機での検証範囲
 
-開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Serverのtempdbでも、自動生成PK名の正規化とDDLハッシュの一致、NULL・空白を含むDMLの収集・読み込み・差分表示を確認しています。業務DBの権限・規模、実AWS CLIでの権限や大量ページング、Linux実機、Tera Termでの対話操作やSCPは実機での確認が残っています。
+開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Serverのtempdbでも、自動生成PK名の正規化とDDLハッシュの一致、NULL・空白を含むDMLの収集・読み込み・差分表示を確認しています。業務DBの権限・規模、実AWS CLIでの権限や大量ページング、収集先のLinux実機、SSH・SFTPでの転送時間は実環境での確認が残っています。
 
-関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3の一括コピー](https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
+関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3の一括コピー](https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html)、[OpenSSH](https://man.openbsd.org/ssh)
 
 <a id="dependency-diagrams"></a>
 
@@ -1120,52 +1090,20 @@ flowchart TB
     C_CORE -->|Linuxの場合・SQLと設定を渡す| C_BRIDGE
 ```
 
-### Linux収集・Tera Term転送
-
-この図のshは、ツール内の元ファイルから転送したコピーをLinuxで実行します。Windows側とLinux側でsqlcmdの実行場所が異なりますが、DB接続先はどちらも各環境configで指定します。
+### Linux収集・SSHとSFTPによる転送
 
 ```mermaid
-flowchart TB
-    subgraph W["踏み台Windows / 4_環境情報の収集/"]
-        LB["scripts/5_共通処理/LinuxBridge.ps1"]
-        AUTH["scripts/5_共通処理/SshLogin.ps1<br/>1段・二段階SSHのログイン処理生成"]
-        TTL["scripts/5_共通処理/collect-linux.ttl<br/>マクロのひな形"]
-        SESSION["scripts/5_共通処理/linux-session.sh<br/>監視・終了処理のひな形"]
-        PACK["outputs/環境ID/linux-transfer-GUID/<br/>payload.tar.gz・生成マクロ・finalize.ps1"]
-        TT["Tera Term / ttermpro.exe"]
-        PART["outputs/IT1/<br/>IT1-20261204-153500-123.tar.gz.receive.log.partial<br/>自動ログのファイル名例"]
-        FINAL["scripts/5_共通処理/Finalize-Result.ps1<br/>ResultDecoder.cs"]
-        ARCHIVE["outputs/IT1/<br/>IT1-20261204-153500-123.tar.gz<br/>ファイル名は例"]
-        LB -->|ひな形を読む| TTL
-        LB -->|SSH設定からログイン処理を生成| AUTH
-        LB -->|メモリ実行用に組み込む| SESSION
-        LB -->|SQL・設定・shをまとめる| PACK
-        LB -->|マクロ付きで起動| TT
-        PACK -->|生成マクロ・転送資材| TT
-        TT -->|受信データを自動ログへ保存| PART
-        TT -->|生成finalize.ps1経由で呼出| FINAL
-        PART -->|Base64復元・SHA-256検証| FINAL
-        FINAL -->|正式な結果ファイルを作成| ARCHIVE
-    end
-    subgraph R["SSH先Linux / 一時フォルダ /tmp/asset-integrity-check/"]
-        MANAGER["linux-session.sh<br/>メモリ上で転送・実行・削除を管理"]
-        RUN["collect-linux.sh<br/>転送先: scripts/linux/"]
-        SQL["sqlcmd<br/>転送したddl.sql・data.sqlを実行"]
-        FILE["collect-files.sh<br/>Collect_FileRootsに起点があるとき収集"]
-        S3["collect-s3.sh<br/>Collect_S3Rootsに起点があるとき収集"]
-        SNAP["work/snapshot.txt → work/result.tar.gz"]
-        MANAGER -->|payloadへ展開して実行| RUN
-        RUN -->|DDL・DML収集| SQL
-        RUN -->|読み込み・条件付き収集| FILE
-        RUN -->|読み込み・条件付き収集| S3
-        RUN -->|結果をまとめて圧縮| SNAP
-    end
-    TT -->|監視開始・SCPまたは端末転送| MANAGER
-    MANAGER -->|一時フォルダの削除確認を通知| TT
-    SQL -->|接続| REM_DB[("Linuxから到達できるSQL Server")]
-    FILE -->|読み取り| REM_FILE["Collect_FileRootsのフォルダ"]
-    S3 -->|AWS CLIで一覧取得と一括ダウンロード| REM_S3[("Collect_S3RootsのS3")]
-    SNAP -->|Base64で踏み台Windowsへ転送| TT
+flowchart LR
+    W["起動元Windows<br/>LinuxBridge.ps1"]
+    J["中継サーバ<br/>二段階SSHの場合"]
+    L["収集先Linux<br/>linux-session.sh"]
+    C["collect-linux.sh<br/>DB・FILE・S3を収集"]
+    W -->|"二段階SSHではProxyJumpを使用"| J
+    J -->|"SSHのTCP転送"| L
+    W -->|"SSHで実行、SFTPで送受信"| L
+    L -->|"展開して収集を開始"| C
+    C -->|"work/result.tar.gz"| L
+    L -->|"SFTPで結果を取得し、SSHで削除を確認"| W
 ```
 
 | ツール内の元ファイル・生成元 | 転送資材内の場所 |

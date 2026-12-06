@@ -67,7 +67,7 @@ Assert-Rejected {ConvertFrom-EnvironmentConfig @{LocalDb_DatabaseCollation='';Lo
 if((Get-CollectionPlanId $plan) -cne (Get-CollectionPlanId (Get-InspectionPlan $old)) -or (Get-LocalPlanId $l) -cne (Get-LocalPlanId $old)){throw 'Equivalent old/new config changed collection or DB-update identity.'}
 if((Get-CollectionSql $plan).data -cne (Get-CollectionSql (Get-InspectionPlan $old)).data){throw 'DML default resolution changed the SQL.'}
 $ssh=Get-LinuxSshSettings $t
-if($ssh.First.Port -ne 22 -or $ssh.First.Host -cne $t.SshHost -or $null -ne $ssh.Second -or $ssh.First.Prompt -cne '[#$>] ?$'){throw 'Omitted SSH defaults are incorrect.'}
+if($ssh.First.Port -ne 22 -or $ssh.First.Host -cne $t.SshHost -or $null -ne $ssh.Second){throw 'Omitted SSH defaults are incorrect.'}
 $profiles=@(Get-TargetConfigs $configs)
 if(($profiles.Name -join ',') -cne 'CICD,IT1' -or @($profiles|Where-Object{$_.ReportOrder -ne 0}).Count){throw 'Role discovery, environment names or report defaults changed.'}
 $info=Get-InputMetadata $t $plan @(Get-TargetScopes $t)

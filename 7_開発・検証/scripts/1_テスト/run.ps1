@@ -479,22 +479,11 @@ fi
         $supervisor=Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/linux-session.sh'
         $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh'
         $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
-        $driverAction=if($Payload.Transport -eq 'terminal'){'collect-terminal'}else{'collect'}
-        $lines=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" "$6" "$5"' -- $unixBin $driver.Replace('\','/') $supervisor.Replace('\','/') $fixture.Replace('\','/') $Payload.Archive.Replace('\','/') $driverAction 2> (Join-Path $testRoot $LogName))
+        $script:linuxArchive=Join-Path $fixture 'result.tar.gz'
+        $lines=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5"' -- $unixBin $driver.Replace('\','/') $supervisor.Replace('\','/') $fixture.Replace('\','/') $Payload.Archive.Replace('\','/') 2> (Join-Path $testRoot $LogName))
         $script:linuxExitCode=$LASTEXITCODE;$ErrorActionPreference=$old
         return $lines
     }
-    $generatedMacro=[IO.File]::ReadAllText($payload.Macro)
-    if($generatedMacro -match '__[A-Z_]+__' -or -not $generatedMacro.Contains('MC_CLEANED:'+$payload.RunId) -or -not $generatedMacro.Contains('/tmp/asset-integrity-check/payload.tar.gz')){throw 'Linux macro does not require the session cleanup acknowledgement.'}
-    $macroLines=$generatedMacro -split '\r?\n'
-    $runId=$payload.RunId
-    $supervisorStart=[Array]::IndexOf($macroLines,"waitln 'MC_BOOT_READY:$runId' 'MC_BOOT_ABORT:$runId' 'MC_LAUNCH_ABORT:v1'")
-    $supervisorEnd=[Array]::IndexOf($macroLines,"sendln 'MC_BOOT_END:$runId'")
-    if($supervisorStart -lt 0 -or $supervisorEnd -le $supervisorStart){throw 'The Linux macro does not identify the supervisor transfer.'}
-    $bootstrapChunks=@($macroLines[($supervisorStart+1)..($supervisorEnd-1)] | ForEach-Object {
-        if($_ -cmatch "^sendln '([A-Za-z0-9+/=]{1,160})'$"){$Matches[1]}
-    }) -join ''
-    if([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($bootstrapChunks)) -cne [IO.File]::ReadAllText((Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/linux-session.sh')).Replace("`r`n","`n")){throw 'In-memory Linux bootstrap differs from its source.'}
     $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
     $wire=@(Invoke-TestLinuxSession $payload 'linux.stderr')
     $rc=$script:linuxExitCode;$ErrorActionPreference=$old
@@ -508,7 +497,7 @@ fi
         'S3 [assets]: downloading 1 file(s) in one operation...',
         'S3 [assets]: processing object 1/2 (0 bytes)...','S3 [assets]: processing object 2/2 (4 bytes)...',
         'S3 [assets]: checking the object list again...','S3 [assets]: collection complete (2 objects).',
-        'Packaging collection result...','Sending collection result to Windows...'
+        'Packaging collection result...'
     )
     $lastStep=-1
     foreach($step in $steps){
@@ -516,10 +505,8 @@ fi
         if($stepIndex -le $lastStep){throw "Linux collection did not report the expected progress: $step"}
         $lastStep=$stepIndex
     }
-    $encoded=Join-Path $testRoot 'linux.receive.log.partial';[IO.File]::WriteAllText($encoded,($wire -join "`r`n"))
-    $archive=Join-Path $testRoot 'IT1.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -TranscriptPath $encoded -OutputPath $archive -ExpectedSHA256 $hash -ExpectedRunId '1234567890abcdef1234567890abcdef' -ExpectedEnvironment IT1
-    if($LASTEXITCODE){throw 'Tera Term archive decoding failed.'}
+    $archive=Join-Path $testRoot 'IT1.tar.gz'
+    [IO.File]::Move($script:linuxArchive, $archive)
     $linuxBytes=$null
     $captured=Read-SnapshotDocument (Read-ArchiveSnapshot $archive -SnapshotBytes ([ref]$linuxBytes))
     $collectedSnapshot=Read-SnapshotRecords $captured.RecordLines
@@ -570,21 +557,6 @@ fi
         }elseif($cell.InnerText -cne $check.Expected){throw "Incorrect timestamp status for $($check.Name) / $($check.Column)."}
     }
     Write-Host "PASS: per-environment DB creation, FILE modified and S3 LastModified dates in Excel. Report: $report"
-    $twoHopContext=$context.Clone();$twoHopContext.Config=$context.Config.Clone();$twoHopContext.Config.SecondSshHost='final-linux.example.internal'
-    $twoHopPayload=New-LinuxPayload $twoHopContext (Get-CollectionSql $context.Plan -ShowDataProgress) $scopes $info
-    $twoHopMacro=[IO.File]::ReadAllText($twoHopPayload.Macro)
-    if($twoHopPayload.Transport -ne 'terminal' -or $twoHopMacro -match '(?m)^scpsend ' -or -not $twoHopMacro.Contains('MC_UPLOAD_END:'+$twoHopPayload.RunId)){throw 'Two-hop collection must send its payload to the final terminal instead of SCP hop one.'}
-    $cfgFile=Join-Path $twoHopPayload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $twoHopPayload.Payload)
-    $twoHopWire=@(Invoke-TestLinuxSession $twoHopPayload 'linux-two-hop.stderr')
-    if($script:linuxExitCode -ne 0 -or $twoHopWire[-1] -cne 'MC_DONE: IT1'){throw "Two-hop terminal collection failed. See $testRoot/linux-two-hop.stderr"}
-    $twoHopBody=Join-Path $testRoot 'linux-two-hop.receive.log.partial';[IO.File]::WriteAllText($twoHopBody,($twoHopWire -join "`r`n"))
-    $twoHopArchive=Join-Path $testRoot 'IT1-two-hop.tar.gz';$twoHopHash=@($twoHopWire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -TranscriptPath $twoHopBody -OutputPath $twoHopArchive -ExpectedSHA256 $twoHopHash -ExpectedRunId '1234567890abcdef1234567890abcdef' -ExpectedEnvironment IT1
-    if($LASTEXITCODE){throw 'Two-hop collection archive decoding failed.'}
-    $twoHopDocument=Read-SnapshotDocument (Read-ArchiveSnapshot $twoHopArchive)
-    $twoHopAssets=Get-SnapshotAssets (Read-SnapshotRecords $twoHopDocument.RecordLines)
-    foreach($key in $assetMaps.Keys){if(-not $twoHopAssets.ContainsKey($key) -or $twoHopAssets[$key].Hash -cne $assetMaps[$key].Hash){throw 'Two-hop upload changed the DB/FILE/S3 snapshot contents.'}}
-    Write-Host 'PASS: two-hop terminal transfer reaches the final session; DB/FILE/S3 hashes and archive validation remain identical'
     foreach($combination in @(@{File=$true;S3=$false;Expected='ddl,data,files'},@{File=$false;S3=$true;Expected='ddl,data,s3'})){
         $cfg=$context.Config.Clone();$cfg.CollectFILE=$combination.File;$cfg.CollectS3=$combination.S3
         if((@(Get-TargetScopes $cfg) -join ',') -cne $combination.Expected){throw 'Independent FILE/S3 collection settings were not applied.'}
@@ -606,13 +578,13 @@ fi
         $failureWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db-error.stderr')
         if($script:linuxExitCode -ne 17 -or 'Msg 51000, Level 16: mock SQL error' -cnotin $failureWire -or
             'MC_ERROR: sqlcmd failed while collecting data (exit 17)' -cnotin $failureWire -or
-            -not ($failureWire -cmatch '^MC_CLEANED:') -or ($failureWire -cmatch '^MC_HASH:|PARTIAL_DB_RESULT')){
+            -not ($failureWire -cmatch '^MC_CLEANED:') -or ($failureWire -cmatch '^MC_RESULT:|PARTIAL_DB_RESULT')){
             throw 'Linux SQL failure did not preserve the diagnostic and stop collection safely.'
         }
     }finally{$env:TEST_SQLCMD_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null}
     Write-Host 'PASS: Linux reports DML and transfer progress, trims padded SQL records, and preserves SQL diagnostics on failure'
     Test-Compare 0 -Files @($results[0],$archive,$results[2])
-    Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar/base64 return'
+    Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar.gz return'
 }
 Test-Compare 0
 $stg=Import-EnvironmentConfigData (Join-Path $root '1_設定/IT1.example.psd1')

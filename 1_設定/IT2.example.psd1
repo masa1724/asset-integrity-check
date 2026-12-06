@@ -14,10 +14,8 @@
     Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
-    # DB認証とは別のSSH認証。両方設定すれば自動ログインします。
-    # パスワードを空にすれば、Tera Termの認証画面で入力・公開鍵等を選択します。
+    # SSHのパスワードは実行時に入力し、SSHとSFTPに自動で渡します。
     Collect_SshUser = 'app_user'
-    Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
     # SSH接続先。二段階SSHでは1段目の中継Linuxを指定します。
     Collect_SshHost = 'it2.example.internal'
     # キーは比較ID。照合する起点には環境間で同じIDを使います。
@@ -48,8 +46,6 @@
     # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
     # Collect_SecondSshHost = 'it2.example.internal'
     # Collect_SecondSshUser = 'app_user'
-    # Collect_SecondSshPassword = 'REPLACE_WITH_SECOND_SSH_PASSWORD'
-    # SSHポートは省略時22。Tera Termは標準インストール先を検索します。
+    # SSHポートは省略時22。
     # Collect_SshPort = 2222
-    # Collect_TeraTermPath = 'C:/Program Files/teraterm5/ttermpro.exe'
 }

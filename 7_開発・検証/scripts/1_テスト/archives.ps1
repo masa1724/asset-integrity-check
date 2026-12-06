@@ -257,10 +257,8 @@ if(Test-Path -LiteralPath $Bash){
         $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') 2> (Join-Path $output 'linux.stderr'))
         $rc=$LASTEXITCODE;$ErrorActionPreference=$old
         if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux archive collection failed. See $output/linux.stderr"}
-        $encoded=Join-Path $output 'linux.b64.partial';[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
-        $archive=Join-Path $output 'IT1-linux.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-        & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
-        if($LASTEXITCODE){throw 'Linux archive decoding failed.'}
+        $archive=Join-Path $output 'IT1-linux.tar.gz'
+        [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
         $snapshot=Read-SnapshotRecords $document.RecordLines
         $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs)

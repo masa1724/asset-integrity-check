@@ -58,7 +58,7 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure,[switch]$ListingC
         $code=$LASTEXITCODE;$ErrorActionPreference=$old
         if($HeadFailure){if($code -eq 0 -or @($wire|Where-Object{$_.StartsWith('MC_DONE:')}).Count){throw 'An S3 HEAD permission error was ignored.'};if(Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check')){throw 'A failed collection left temporary files.'};return}
         if($ListingChanged){
-            if($code -eq 0 -or ($wire -cmatch '^MC_(HASH|DONE):') -or
+            if($code -eq 0 -or ($wire -cmatch '^MC_(RESULT|DONE):') -or
                 'MC_ERROR: S3 [assets] object list changed or could not be compared' -cnotin $wire -or
                 (Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check'))){throw 'An S3 change during bulk collection was not rejected and cleaned up.'}
             return
@@ -69,10 +69,8 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure,[switch]$ListingC
         }
         $markerProgress='S3 [assets]: checking immediate folder markers...'
         if(($markerProgress -cin $wire) -ne ($Name -ceq 'IT1')){throw 'S3 folder marker progress did not match recursion settings.'}
-        $encoded=Join-Path $output ($Name+'.b64.partial');[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
-        $archive=Join-Path $output ($Name+'.tar.gz');$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-        & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
-        if($LASTEXITCODE){throw 'Archive decoding failed.'}
+        $archive=Join-Path $output ($Name+'.tar.gz')
+        [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
         $snapshots[$Name]=Read-SnapshotRecords $document.RecordLines
         return $archive

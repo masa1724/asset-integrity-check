@@ -1,80 +1,113 @@
-function Get-LinuxSshSettings($Config) {
-    $hops=@()
-    foreach($prefix in @('Ssh','SecondSsh')){
-        $hostKey=$prefix+'Host'
-        $hostName=if($Config.ContainsKey($hostKey)){[string]$Config[$hostKey]}else{''}
-        if($prefix -eq 'Ssh' -and -not $hostName){throw 'Collect_SshHost is required for Linux collection.'}
-        $user=if($Config.ContainsKey($prefix+'User')){[string]$Config[$prefix+'User']}else{''}
-        $password=if($Config.ContainsKey($prefix+'Password')){[string]$Config[$prefix+'Password']}else{''}
-        if($prefix -eq 'SecondSsh' -and -not $hostName){
-            if($user -or $password){throw 'Collect_SecondSshHost is required when second-hop credentials are set.'}
-            continue
+﻿function Get-LinuxSshSettings($Config) {
+    $hops = @()
+    foreach ($prefix in @('Ssh', 'SecondSsh')) {
+        $hostName = [string]$Config[$prefix + 'Host']
+        $user = [string]$Config[$prefix + 'User']
+        $portValue = $Config[$prefix + 'Port']
+        if (-not $hostName) {
+            if ($prefix -eq 'SecondSsh' -and -not $user) { continue }
+            throw "Collect_$($prefix)Host is required for this SSH connection."
         }
-        $address=$null
-        if($hostName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -and -not [Net.IPAddress]::TryParse($hostName,[ref]$address)){throw "Collect_$hostKey must be a host name or IP address. Specify the port separately."}
-        $portText=if($Config.ContainsKey($prefix+'Port')){[string]$Config[$prefix+'Port']}else{'22'}
-        $port=0
-        if($portText -notmatch '^[0-9]+$' -or -not [int]::TryParse($portText,[ref]$port) -or $port -lt 1 -or $port -gt 65535){throw "Collect_$($prefix)Port must be between 1 and 65535."}
-        $prompt=if($Config.ContainsKey($prefix+'Prompt')){[string]$Config[$prefix+'Prompt']}else{'[#$>] ?$'}
-        if(-not $prompt){throw "Collect_$($prefix)Prompt must contain the shell prompt regular expression."}
-        if($password -and -not $user){throw "Collect_$($prefix)User is required when its SSH password is set."}
-        foreach($value in @($user,$password,$prompt)){[void](ConvertTo-TtlLiteral $value)}
-        $hops+=@{Host=$hostName;Port=$port;User=$user;Password=$password;Prompt=$prompt}
-    }
-    return @{First=$hops[0];Second=$(if($hops.Count -eq 2){$hops[1]}else{$null})}
-}
-function Quote-TeraTermOption([string]$Value) { '"'+$Value.Replace('"','""')+'"' }
-function Get-SshShellProbe([string]$ProbeId,[int]$Hop,[string]$Prompt) {
-    $token='LOGIN'+$Hop+':'+$ProbeId
-    return @(
-        ('sendln '+(ConvertTo-TtlLiteral ("printf 'MC_%s\n' "+(Quote-Sh $token)))),
-        'timeout = 30',
-        ("waitln 'MC_"+$token+"'"),
-        'if result <> 1 goto loginfailed',
-        ('waitregex '+(ConvertTo-TtlLiteral $Prompt)),
-        'if result <> 1 goto loginfailed'
-    )
-}
-function New-SshLoginMacro($Settings,[string]$ProbeId) {
-    $first=$Settings.First
-    $target=if($first.Host.Contains(':')){'['+$first.Host+']'}else{$first.Host}
-    $connection=$target+':'+$first.Port+' /ssh /2 /timeout=30'
-    if($first.User){$connection+=' /user='+(Quote-TeraTermOption $first.User)}
-    if($first.Password){$connection+=' /auth=password /passwd='+(Quote-TeraTermOption $first.Password)}
-    else{$connection+=' /ask4passwd'}
-    $lines=@(
-        '; Tera Term is already linked by /M; credentials stay out of process arguments.',
-        'timeout = 120',
-        ('connect '+(ConvertTo-TtlLiteral $connection)),
-        'if result <> 2 goto loginfailed',
-        ('waitregex '+(ConvertTo-TtlLiteral $first.Prompt)),
-        'if result <> 1 goto loginfailed'
-    )
-    $lines+=@(Get-SshShellProbe $ProbeId 1 $first.Prompt)
-    if($Settings.Second){
-        $second=$Settings.Second
-        $command='ssh -tt -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=30'
-        if($second.Password){$command+=' -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1'}
-        $command+=' -p '+$second.Port
-        if($second.User){$command+=' -l '+(Quote-Sh $second.User)}
-        $command+=' -- '+(Quote-Sh $second.Host)
-        $errors='(?i)(permission denied|connection (refused|closed|timed out)|host key verification failed|could not resolve hostname|no route to host)'
-        $lines+=@('flushrecv',('sendln '+(ConvertTo-TtlLiteral $command)),'timeout = 120')
-        if($second.Password){
-            $lines+=@(
-                ('waitregex '+(ConvertTo-TtlLiteral '(?i)password[^:\r\n]*:[ \t]*$')+' '+(ConvertTo-TtlLiteral $second.Prompt)+' '+(ConvertTo-TtlLiteral $errors)),
-                'if result = 0 goto loginfailed',
-                'if result = 3 goto loginfailed',
-                'if result = 1 then',
-                ('    sendln '+(ConvertTo-TtlLiteral $second.Password)),
-                ('    waitregex '+(ConvertTo-TtlLiteral $second.Prompt)+' '+(ConvertTo-TtlLiteral $errors)),
-                '    if result <> 1 goto loginfailed',
-                'endif'
-            )
-        }else{
-            $lines+=@(('waitregex '+(ConvertTo-TtlLiteral $second.Prompt)+' '+(ConvertTo-TtlLiteral $errors)),'if result <> 1 goto loginfailed')
+        $address = $null
+        if ($hostName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -and
+            ($hostName -cnotmatch '\A[0-9A-Fa-f:.]+\z' -or -not [Net.IPAddress]::TryParse($hostName, [ref]$address))) {
+            throw "Collect_$($prefix)Host must be a host name or IP address. Specify the port separately."
         }
-        $lines+=@(Get-SshShellProbe $ProbeId 2 $second.Prompt)
+        if ($address) { $hostName = $address.ToString() }
+        $port = 22
+        if ($null -ne $portValue -and ([string]$portValue -notmatch '\A[0-9]+\z' -or
+            -not [int]::TryParse([string]$portValue, [ref]$port) -or $port -lt 1 -or $port -gt 65535)) {
+            throw "Collect_$($prefix)Port must be between 1 and 65535."
+        }
+        if ($user -and $user -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z') {
+            throw "Invalid SSH user name for Collect_$($prefix)User."
+        }
+        $hops += @{Host=$hostName.ToLowerInvariant(); Port=$port; User=$user; Password=$null}
     }
-    return $lines -join "`n"
+    return @{First=$hops[0]; Second=$(if ($hops.Count -eq 2) { $hops[1] } else { $null })}
+}
+
+function Read-LinuxSshCredentials($Settings) {
+    foreach ($hop in @($Settings.First, $Settings.Second)) {
+        if ($null -eq $hop) { continue }
+        $endpoint = "$($hop.Host):$($hop.Port)"
+        if (-not $hop.User) {
+            $hop.User = Read-Host "SSH ユーザー名 ($endpoint)"
+            if ($hop.User -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z') {
+                throw "Invalid SSH user name for $endpoint."
+            }
+        }
+        $hop.Password = Read-Host "SSH パスワード ($($hop.User)@$endpoint、公開鍵を使う場合は空欄)" -AsSecureString
+    }
+    if ($Settings.Second -and $Settings.First.Password.Length -and $Settings.Second.Password.Length -and
+        $Settings.First.User -ceq $Settings.Second.User -and $Settings.First.Host -ceq $Settings.Second.Host) {
+        throw '同じユーザー名とホスト名のパスワード要求を区別できません。'
+    }
+}
+
+function Write-LinuxSshConfig($Settings, [string]$Path) {
+    $target = if ($Settings.Second) { $Settings.Second } else { $Settings.First }
+    $lines = @()
+    foreach ($entry in @(@{Alias='aic-target'; Hop=$target}, @{Alias='aic-relay'; Hop=$Settings.First})) {
+        if ($entry.Alias -eq 'aic-relay' -and -not $Settings.Second) { continue }
+        $hop = $entry.Hop
+        $lines += @('Host ' + $entry.Alias; '    HostName ' + $hop.Host; '    User ' + $hop.User; '    Port ' + $hop.Port)
+        if ($hop.Password.Length) { $lines += '    PreferredAuthentications password' }
+        else { $lines += '    PreferredAuthentications publickey' }
+        if ($entry.Alias -eq 'aic-target' -and $Settings.Second) { $lines += '    ProxyJump aic-relay' }
+    }
+    $lines += @(
+        'Host aic-target aic-relay', '    StrictHostKeyChecking yes', '    UpdateHostKeys no',
+        '    ConnectTimeout 30', '    NumberOfPasswordPrompts 1',
+        '    ServerAliveInterval 15', '    ServerAliveCountMax 3'
+    )
+    Write-Utf8 $Path $lines
+}
+
+function ConvertTo-OpenSshArgument([string]$Value) {
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    '"' + ($escaped -replace '(\\+)$', '$1$1') + '"'
+}
+
+function New-LinuxAskPass([string]$Path) {
+    $source = Join-Path $collectionRoot '5_共通処理/SshAskPass.cs'
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        Add-Type -Path $source -OutputType ConsoleApplication -OutputAssembly $Path
+        return
+    }
+    # PowerShell 7 can compile libraries, while Windows PowerShell can emit the executable.
+    $command = '& { Add-Type -Path ''' + $source.Replace("'", "''") +
+        ''' -OutputType ConsoleApplication -OutputAssembly ''' + $Path.Replace("'", "''") + ''' -ErrorAction Stop }'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $desktopPowerShell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    & $desktopPowerShell -NoProfile -EncodedCommand $encoded
+    if ($LASTEXITCODE -ne 0) { throw 'SSH_ASKPASS の補助プログラムを作成できませんでした。' }
+}
+
+function Start-LinuxSshProcess($Connection, [string]$Executable, [string[]]$Arguments, [switch]$ControlChannel) {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $Executable
+    $start.Arguments = ($Arguments | ForEach-Object { ConvertTo-OpenSshArgument $_ }) -join ' '
+    $start.WorkingDirectory = $Connection.Directory
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $ControlChannel
+    $start.RedirectStandardOutput = $ControlChannel
+    $environment = $start.EnvironmentVariables
+    $environment['SSH_ASKPASS'] = $Connection.AskPass
+    $environment['SSH_ASKPASS_REQUIRE'] = 'force'
+    $environment.Remove('SSH_ASKPASS_PROMPT')
+    try {
+        foreach ($slot in @('First', 'Second')) {
+            $hop = $Connection.Settings[$slot]
+            $environment.Remove('ASSET_CHECK_' + $slot + '_LOGIN')
+            $environment.Remove('ASSET_CHECK_' + $slot + '_PASSWORD')
+            if ($null -eq $hop -or -not $hop.Password.Length) { continue }
+            $environment['ASSET_CHECK_' + $slot + '_LOGIN'] = "$($hop.User)@$($hop.Host)"
+            $environment['ASSET_CHECK_' + $slot + '_PASSWORD'] = [Net.NetworkCredential]::new('', $hop.Password).Password
+        }
+        [Diagnostics.Process]::Start($start)
+    } finally {
+        $environment.Remove('ASSET_CHECK_First_PASSWORD')
+        $environment.Remove('ASSET_CHECK_Second_PASSWORD')
+    }
 }

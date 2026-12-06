@@ -123,12 +123,8 @@ function Collect-TestArchive([string]$Name,[string]$Case) {
             $code=$LASTEXITCODE
         }finally{$ErrorActionPreference=$old}
         if($code -ne 0 -or $wire[-1] -cne ('MC_DONE: '+$Name)){throw "Linux collection failed: $Case. See $output."}
-        $encoded=Join-Path $output ($Case+'.b64.partial')
-        [IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join [char]10))
         $archive=Join-Path $output ($Case+'.tar.gz')
-        $hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-        & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
-        if($LASTEXITCODE){throw 'Archive decoding failed.'}
+        [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
         $captured[$Case]=Read-SnapshotRecords $document.RecordLines -AssetPolicies (Get-EnvironmentAssetPolicies $context.Config)
         return $archive

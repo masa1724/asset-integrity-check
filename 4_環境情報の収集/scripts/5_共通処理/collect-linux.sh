@@ -6,7 +6,7 @@ export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
-for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date cp mv tar gzip base64; do
+for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date cp mv tar gzip; do
     command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
 done
 sha256sum --status -c checksums.txt
@@ -145,8 +145,3 @@ IFS=, read -r -a scope_names <<< "$scopes"
     cat "$work/records"
 } > "$work/snapshot.txt"
 tar --format=ustar -czf "$work/result.tar.gz" -C "$work" snapshot.txt
-# The macro decodes one archive and validates its SHA-256 before finalizing it.
-printf 'Sending collection result to Windows...\n' >&2
-printf 'MC_HASH:%s\n' "$(hashfile "$work/result.tar.gz")"
-base64 -w500 "$work/result.tar.gz" | sed 's/^/MC_PART:/'
-# linux-session.sh acknowledges completion only after removing the whole session.
