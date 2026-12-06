@@ -36,9 +36,10 @@ function Get-SourceGitInfo([string]$Folder,$Config) {
 }
 function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirectory) {
     $path=Join-Path $ConfigDirectory 'LOCAL.psd1'
-    if(-not (Test-Path -LiteralPath $path)){return $null}
+    if(-not (Test-Path -LiteralPath $path)){Write-TaskProgress 'ローカル資材収集' 'LOCAL設定がないため省略します';return $null}
     $cfg=Read-EnvironmentConfig $ConfigDirectory 'LOCAL'
-    if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){return $null}
+    if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){Write-TaskProgress 'ローカル資材収集' '設定により省略します';return $null}
+    Write-TaskProgress 'ローカル資材収集' 'GitコミットとDB最新化記録を確認しています'
     $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
     $dbGit=$null
     if($localMetadata.ContainsKey('DbUpdate')){
@@ -54,7 +55,9 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if($dbGit){
         $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
         $sql=Get-CollectionSql $plan
+        Write-TaskProgress 'ローカル資材収集' 'DB定義を読み取っています'
         $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate))
+        Write-TaskProgress 'ローカル資材収集' 'DB登録済みデータを読み取っています'
         $records.AddRange([string[]]@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate))
         $scopes+=@('ddl','data')
         $dbInfo=[ordered]@{Type='Environment';Name='LOCAL';Server=$cfg.Server;Database=$cfg.Database;Schemas=@($cfg.Schemas);FileRoots=@{};S3Roots=@{};Scopes=@('ddl','data')}
@@ -69,7 +72,10 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         $sets=@($cfg[$scope.Key] | Where-Object{$_ -and ($_.Contains('SourcePath') -or $_.Contains('GitPath'))})
         if(-not $sets.Count){continue}
         $scopes+=$scope.Scope;$ids=@{}
+        $setNumber=0
         foreach($set in $sets){
+            $setNumber++
+            Write-TaskProgress 'ローカル資材収集' ("{0}: {1} を収集しています" -f $scope.Scope,$set.Id) $setNumber $sets.Count
             if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
             $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
             $git=Get-SourceGitInfo $folder $cfg
@@ -95,7 +101,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         }
     }
     if($dbGit -and (Get-GitContext $dbGit.Root -AllowWorkingTreeChanges).Commit -cne $dbGit.Commit){throw 'DB source HEAD changed during collection.'}
-    if(-not $scopes.Count){return $null}
+    if(-not $scopes.Count){Write-TaskProgress 'ローカル資材収集' '収集対象がないため省略します';return $null}
     $metadata = [ordered]@{
         Environment = $cfg.Name
         PlanId = Get-CollectionPlanId $plan
@@ -107,6 +113,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if($releasePlan.Signature){$metadata.ReleaseRulesSHA256=$releasePlan.Signature}
     New-Item -ItemType Directory -Force -Path $ReferenceDirectory|Out-Null
     $snapshotPath=Join-Path $ReferenceDirectory 'LOCAL_snapshot.txt'
+    Write-TaskProgress 'ローカル資材収集' '収集結果を保存しています'
     Write-Utf8 ($snapshotPath+'.partial') ((New-SnapshotHeader $metadata) + $records.ToArray())
     Move-Item -LiteralPath ($snapshotPath+'.partial') -Destination $snapshotPath -Force
     foreach($obsoleteName in @('baseline.json','baseline.sha256','sources.json')){
@@ -115,5 +122,6 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             Remove-Item -LiteralPath $obsoletePath -Force -ErrorAction Stop
         }
     }
+    Write-TaskProgress 'ローカル資材収集' '完了しました'
     return $metadata
 }

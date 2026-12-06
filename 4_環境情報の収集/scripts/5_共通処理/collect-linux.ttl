@@ -1,10 +1,13 @@
 ; Started through Tera Term /M. Login uses this tool's own generated macro.
 archive = __ARCHIVE__
 statusfile = __STATUS__
+progressfile = __PROGRESS__
 finalfile = __OUTPUT__
 cleaned = 0
 handleopen = 0
 uploadopen = 0
+progressmessage = 'SSH connection and authentication...'
+call writeprogress
 __LOGIN__
 sprintf2 partialfile '%s.b64.partial' finalfile
 archiveHash = ''
@@ -13,6 +16,8 @@ if handle = -1 goto failed
 handleopen = 1
 flushrecv
 ; Start cleanup supervisor in memory BEFORE any files are transferred.
+progressmessage = 'Preparing Linux collection session...'
+call writeprogress
 __BOOTSTRAP__
 timeout = 60
 waitln 'MC_READY:__RUN_ID__' 'MC_ABORT:' 'MC_CLEANUP_FAILED:' 'MC_BOOT_ABORT:__RUN_ID__'
@@ -21,11 +26,21 @@ if result <> 1 goto receivefailed
 ; The result can start arriving as soon as the upload completes.
 ; Pause terminal reception while the macro buffer is full.
 setsync 1
+progressmessage = 'Uploading collection files to Linux...'
+call writeprogress
 __UPLOAD__
+progressmessage = 'Collecting on Linux...'
+call writeprogress
 timeout = 3600
 :receive
-waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_CLEANED:' 'MC_ABORT:' 'MC_CLEANUP_FAILED:'
+waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_CLEANED:' 'MC_ABORT:' 'MC_CLEANUP_FAILED:' 'Collecting ' 'collection result' 'S3 [' 'FILE ['
 if result = 0 goto receivefailed
+if result >= 7 then
+    strtrim inputstr #13#10
+    progressmessage = inputstr
+    call writeprogress
+    goto receive
+endif
 if result = 6 goto cleanupfailed
 if result = 5 goto receivefailed
 if result = 4 then
@@ -56,6 +71,8 @@ handleopen = 0
 if cleaned <> 1 goto failed
 strlen archiveHash
 if result <> 64 goto failed
+progressmessage = 'Validating and saving the received archive...'
+call writeprogress
 sprintf2 command __FINALIZE_COMMAND__ archiveHash
 exec command 'hide' 1
 if result <> 0 goto failed
@@ -64,6 +81,14 @@ filewriteln statehandle 'OK'
 fileclose statehandle
 messagebox finalfile 'SUCCESS - Linux temporary directory removed'
 end
+:writeprogress
+; fileopen with flag 0 seeks to the start but does not truncate old content.
+filetruncate progressfile 0
+fileopen progresshandle progressfile 0
+if progresshandle = -1 return
+filewriteln progresshandle progressmessage
+fileclose progresshandle
+return
 :bootstrapfailed
 if handleopen = 1 fileclose handle
 handleopen = 0

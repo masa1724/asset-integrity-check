@@ -9,6 +9,7 @@ list_file_entries() {
 }
 directory_hash=$(hashfile /dev/null)
 for id in "${FILE_IDS[@]}"; do
+    printf 'FILE [%s]: listing files...\n' "$id" >&2
     var="FILE_$id"; root=${!var}
     recursive_var="FILE_RECURSIVE_$id"; recursive=${!recursive_var-1}
     [[ $recursive == 0 || $recursive == 1 ]]
@@ -27,7 +28,16 @@ for id in "${FILE_IDS[@]}"; do
     done
     [[ -d $root && ! -L $root ]]
     list_file_entries > "$work/entries.before"
+    entry_count=0
+    while IFS= read -r -d '' entry; do entry_count=$((entry_count + 1)); done < "$work/entries.before"
+    entry_number=0
+    next_file_progress=$SECONDS
     while IFS= read -r -d '' entry; do
+        entry_number=$((entry_number + 1))
+        if (( SECONDS >= next_file_progress || entry_number == entry_count )); then
+            printf 'FILE [%s]: processing entry %s/%s...\n' "$id" "$entry_number" "$entry_count" >&2
+            next_file_progress=$((SECONDS + 10))
+        fi
         kind=${entry:0:1}
         file=${entry:1}
         relative=${file#"${root%/}/"}
@@ -52,7 +62,9 @@ for id in "${FILE_IDS[@]}"; do
         printf 'F|%s|%s\n' "$keyhex" "$hash" >> "$work/records"
         printf 'U|F|%s|%s\n' "$keyhex" "${before%%:*}" >> "$work/records"
     done < "$work/entries.before"
+    printf 'FILE [%s]: checking the file list again...\n' "$id" >&2
     list_file_entries > "$work/entries.after"
     cmp "$work/entries.before" "$work/entries.after"
+    printf 'FILE [%s]: collection complete (%s entries).\n' "$id" "$entry_count" >&2
 done
 

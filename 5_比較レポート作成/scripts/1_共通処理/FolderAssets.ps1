@@ -29,6 +29,7 @@ function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
     return $sorted
 }
 function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{}) {
+    Write-TaskProgress 'ファイル収集' ("ファイル一覧を取得しています: {0}" -f $Directory)
     $paths=@(Get-FolderAssetPaths $Directory $Recursive)
     $prefix=$Directory.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
     $selected=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -47,7 +48,10 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
         [void]$selected.Add($item.FullName)
     }
     $sorted=[string[]]@($selected);[Array]::Sort($sorted,[StringComparer]::Ordinal)
+    $fileNumber=0;$fileProgress=@{}
     foreach ($path in $sorted) {
+        $fileNumber++
+        Write-TaskProgress 'ファイル収集' ("ファイルを確認しています: {0}" -f $path.Substring($prefix.Length)) $fileNumber $sorted.Count -Throttle $fileProgress
         $within=$path.Substring($prefix.Length).Replace('\','/')
         if($within -cin $Exclude){continue}
         $logical=Get-AliasedAssetPath $PathAliases $within
@@ -69,7 +73,9 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
         if ($after.Length -ne $length -or $after.LastWriteTimeUtc.Ticks -ne $modified) { throw "Source file changed during collection: $path" }
         [pscustomobject]@{Path=$path;Within=$within;SHA256=$hash;Body=$body}
     }
+    Write-TaskProgress 'ファイル収集' '収集中にファイル一覧が変わっていないか確認しています'
     $afterPaths=@(Get-FolderAssetPaths $Directory $Recursive)
     if ($paths.Count -ne $afterPaths.Count) { throw 'Source folder changed during collection.' }
     for ($i=0; $i -lt $paths.Count; $i++) { if ($paths[$i] -cne $afterPaths[$i]) { throw 'Source folder changed during collection.' } }
+    Write-TaskProgress 'ファイル収集' '完了しました'
 }

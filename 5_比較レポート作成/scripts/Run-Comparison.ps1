@@ -3,6 +3,7 @@ param([string[]]$Environment,[string]$ConfigDirectory,[string[]]$Results,[string
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
 try{
+    Write-TaskProgress '比較レポート作成' '設定と収集結果ファイルを確認しています'
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
     if(-not $Results){
@@ -15,6 +16,7 @@ try{
         };$Results=$files
     }
     if(-not $Results.Count){throw 'Place returned archives in the environment folders under 4_環境情報の収集/outputs.'}
+    Write-TaskProgress '比較レポート作成' ("収集結果 {0} ファイルを使って比較を開始します" -f @($Results).Count)
     & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $Environment -Results $Results -ReportDirectory $ReportDirectory -CollectReference
     exit $LASTEXITCODE
 }catch{Write-Error $_ -ErrorAction Continue;exit 2}

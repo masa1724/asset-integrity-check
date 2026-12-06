@@ -15,7 +15,10 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$L
     $Writer.WriteLine('</tr></thead><tbody>')
     $display=@{'（点検対象外）'='対象外';'（なし）'='なし';'（あり）'='あり';'（比較元なし）'='比較元なし'}
     $verdictClasses=@{'一致'='match';'不一致'='different';'比較不可'='unavailable'}
+    $rowNumber=0;$rowProgress=@{}
     foreach($row in $Rows){
+        $rowNumber++
+        Write-TaskProgress 'HTML出力' '比較結果の行を書き出しています' $rowNumber $Rows.Count -Throttle $rowProgress
         $category=Get-HtmlReportText $row.Category
         $name=Get-HtmlReportText $row.Name
         $verdict=Get-HtmlReportText $row.Status
@@ -127,7 +130,10 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $writer.WriteLine('</ul></details></li>')
         }
         $writer.Write($sections[5])
+        $entryNumber=0;$entryProgress=@{}
         foreach($entry in $entries){
+            $entryNumber++
+            Write-TaskProgress 'HTML出力' '差分詳細を書き出しています' $entryNumber $entries.Count -Throttle $entryProgress
             $pair=$entry.Pair
             $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
             $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'" tabindex="-1">')
@@ -179,7 +185,10 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             Write-HtmlInputTable $writer '照合名に読み替えたファイル' @('区分','比較ID','環境','実際の相対パス','照合に使う相対パス') $Inputs.AliasRows
         }
         $writer.Write($sections[7])
+        $attachmentNumber=0;$attachmentProgress=@{}
         foreach($attachment in $Details.Cache.Values){
+            $attachmentNumber++
+            Write-TaskProgress 'HTML出力' '参照ファイルを埋め込んでいます' $attachmentNumber $Details.Cache.Count -Throttle $attachmentProgress
             $name=[Net.WebUtility]::HtmlEncode($attachment.File)
             $writer.Write('<script type="application/octet-stream" id="'+$attachment.Id+'" data-filename="'+$name+'">')
             [byte[]]$bytes=if($null -ne $attachment.Raw){,$attachment.Raw}else{,([Text.Encoding]::UTF8.GetBytes($attachment.Text))}

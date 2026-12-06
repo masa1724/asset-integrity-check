@@ -608,6 +608,17 @@ if($dynamic.SelectSingleNode("//*[local-name()='c' and @r='J7']").InnerText -cne
 $workflowLog=Join-Path $testRoot 'workflow-report.log'
 & (Join-Path $scripts '5_比較レポート作成/scripts/Run-Comparison.ps1') -ConfigDirectory $configs -Results ($results+@($stgResult)) -ReportDirectory (Join-Path $testRoot 'workflow-report') *> $workflowLog
 if($LASTEXITCODE -ne 0){throw "The full comparison entry point failed. See $workflowLog"}
+$workflowProgress=[IO.File]::ReadAllText($workflowLog);$previousStage=-1
+foreach($stageNumber in 1..8){
+    $stagePattern='(?m)^\[[0-9]{2}:[0-9]{2}:[0-9]{2}\] \[比較レポート作成\] .+ \('+$stageNumber+'/8\)\r?$'
+    $stageMatch=[regex]::Match($workflowProgress,$stagePattern)
+    if(-not $stageMatch.Success -or $stageMatch.Index -le $previousStage){throw "Missing or out-of-order comparison progress stage: $stageNumber"}
+    $previousStage=$stageMatch.Index
+}
+if($workflowProgress -notmatch '\[資材比較\] .+ \([0-9]+/[0-9]+\)' -or $workflowProgress -notmatch '\[Excel出力\]'){
+    throw 'The full comparison entry point did not report item counts and Excel output progress.'
+}
+Write-Host 'PASS: ordered comparison stages and item counts are visible without affecting generated snapshots and reports'
 $workflowRun=Split-Path (Get-TestComparisonReport (Join-Path $testRoot 'workflow-report')) -Parent
 if(-not (Test-Path -LiteralPath (Join-Path $workflowRun 'snapshots/LOCAL_snapshot.txt')) -or -not (Test-Path -LiteralPath (Join-Path $workflowRun 'snapshots/STG_snapshot.txt'))){throw 'The full comparison entry point did not save the inputs alongside the report.'}
 Write-Host 'PASS: config-only additional environment, Common_EnvironmentId/order/scope and full comparison entry point'

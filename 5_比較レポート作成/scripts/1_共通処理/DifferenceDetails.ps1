@@ -304,7 +304,10 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
         ClassArchives=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
     }
     try {
+        $assetNumber=0;$detailProgress=@{}
         foreach($asset in $Rows){
+            $assetNumber++
+            Write-TaskProgress '差分詳細' ("変更箇所を確認しています: {0}" -f $asset.Name) $assetNumber $Rows.Count -Throttle $detailProgress
             $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
             $assetName=if($asset.PSObject.Properties['AssetName']){$asset.AssetName}else{$asset.Name}
             if($asset.PSObject.Properties['Participants']){

@@ -1,6 +1,19 @@
 ﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+function Write-TaskProgress([string]$Activity,[string]$Status,[int]$Current=0,[int]$Total=0,[hashtable]$Throttle) {
+    $now=Get-Date
+    if($null -ne $Throttle){
+        if($Current -gt 1 -and $Current -lt $Total -and $Throttle.ContainsKey('Next') -and $now -lt $Throttle.Next){return}
+        $Throttle.Next=$now.AddSeconds(10)
+    }
+    $count=if($Total -gt 0){' ({0}/{1})' -f $Current,$Total}else{''}
+    # Keep progress off the success stream used for snapshots and function results.
+    Write-Host ('[{0:HH:mm:ss}] [{1}] {2}{3}' -f $now,$Activity,$Status,$count)
+}
+
 function Write-Utf8([string]$Path, [string[]]$Lines) {
     [IO.File]::WriteAllText($Path, (($Lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
 }

@@ -1,4 +1,4 @@
-function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSource=$false) {
+﻿function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSource=$false) {
     if(-not $Specs.Count){return $Snapshot}
     Add-Type -AssemblyName System.IO.Compression
     $records=New-Object 'Collections.Generic.List[object]'
@@ -10,6 +10,7 @@ function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSour
         $owners=@($Snapshot.Records|Where-Object{$_.Kind -ceq $spec.Kind -and $_.Name -ceq $spec.Name})
         if(-not $owners.Count){continue}
         $owner=$owners[0]
+        Write-TaskProgress 'JAR・ZIP解析' ("内部ファイルを確認しています: {0}" -f $spec.Name)
         $physicalName=if($owner.PSObject.Properties['PhysicalName']){$owner.PhysicalName}else{$owner.Name}
         if($null -eq $owner.Body){throw "Archive body is missing: $($spec.Name). Recollect with the same Compare_ArchiveFiles settings."}
         $memory=[IO.MemoryStream]::new([byte[]]$owner.Body,$false)
@@ -18,8 +19,10 @@ function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSour
             $archive=[IO.Compression.ZipArchive]::new($memory,[IO.Compression.ZipArchiveMode]::Read,$false)
             if($archive.Entries.Count -gt 50000){throw 'An archive exceeds 50,000 entries.'}
             $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-            $total=0L
+            $total=0L;$entryNumber=0;$entryProgress=@{}
             foreach($entry in $archive.Entries){
+                $entryNumber++
+                Write-TaskProgress 'JAR・ZIP解析' ($spec.Name+'!/'+$entry.FullName) $entryNumber $archive.Entries.Count -Throttle $entryProgress
                 $name=[string]$entry.FullName;$plain=$name.TrimEnd('/')
                 if($spec.Name.Length+2+$name.Length -gt 32767){throw 'Archive entry path is too long for the Excel report.'}
                 if(-not $plain -or $name.StartsWith('/') -or $name -match '[\\:\x00-\x1f\x7f]' -or @($plain.Split('/')|Where-Object{$_ -in @('','.','..')}).Count){throw 'Archive contains an invalid entry path.'}

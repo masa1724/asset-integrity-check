@@ -40,14 +40,18 @@ function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
     return $info
 }
 function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirectory,[string]$OutputDirectory) {
+    Write-TaskProgress '環境情報の収集' '設定と収集対象を確認しています'
     $context=Get-CollectionContext $Environment $ConfigDirectory $OutputDirectory
     $cfg=$context.Config;$scopes=@(Get-TargetScopes $cfg)
     $info=Get-InputMetadata $cfg $context.Plan $scopes
+    Write-TaskProgress ('環境収集: '+$cfg.Name) 'DDL・DML収集用のSQLを準備しています'
     # Linux uses sqlcmd stderr for progress; Windows writes sqlcmd output directly to a file.
     $sql=Get-CollectionSql $context.Plan -ShowDataProgress:($cfg.Platform -eq 'Linux')
     if($cfg.Platform -eq 'Linux'){return Invoke-LinuxCollection $context $sql $scopes $info}
     $records=@(
+        Write-TaskProgress ('環境収集: '+$cfg.Name) 'DB定義を収集しています' 1 3
         Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
+        Write-TaskProgress ('環境収集: '+$cfg.Name) 'DB登録済みデータを収集しています' 2 3
         Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
     )
     $records+=@(New-InfoRecords ('input:'+$cfg.Name) $info)
@@ -59,8 +63,10 @@ function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirect
         Scopes = $scopes
         CollectedUTC = [DateTime]::UtcNow.ToString('o')
     }))
+    Write-TaskProgress ('環境収集: '+$cfg.Name) '収集結果をZIPに保存しています' 3 3
     Write-SnapshotZip ($output+'.partial') ($header+$records)
     Move-Item -LiteralPath ($output+'.partial') -Destination $output
+    Write-TaskProgress ('環境収集: '+$cfg.Name) '完了しました' 3 3
     Write-Host "SUCCESS: Return $output"
     return $output
 }

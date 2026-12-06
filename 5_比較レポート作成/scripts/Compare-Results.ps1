@@ -18,6 +18,7 @@ param(
 . (Join-Path $PSScriptRoot '1_共通処理/Write-HtmlReport.ps1')
 $stagingDirectory=$null;$reportLock=$null
 try {
+    Write-TaskProgress '比較レポート作成' '設定・比較条件・出力先を確認しています' 1 8
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
     $ReportDirectory=[IO.Path]::GetFullPath($ReportDirectory)
@@ -61,6 +62,7 @@ try {
     $snapshotDirectory=Join-Path $stagingDirectory 'snapshots'
     [void][IO.Directory]::CreateDirectory($snapshotDirectory)
     $localSnapshotName='LOCAL_snapshot.txt'
+    Write-TaskProgress '比較レポート作成' 'ローカルの比較元を準備しています' 2 8
     if($CollectReference){
         if($ReferenceDirectory){throw 'Choose either local collection or an existing reference directory.'}
         . (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
@@ -109,8 +111,12 @@ try {
         $rawReference=Get-SnapshotAssets $refSnapshot
         foreach($key in $rawReference.Keys){$reference.Add($key,$rawReference[$key])}
     }
+    Write-TaskProgress '比較レポート作成' '各環境の収集結果を読み込んでいます' 3 8
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
+    $resultNumber=0
     foreach($path in $Results){
+        $resultNumber++
+        Write-TaskProgress '収集結果の読込' ([IO.Path]::GetFileName($path)) $resultNumber $Results.Count
         $archiveBytes=$null
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $path -SnapshotBytes ([ref]$archiveBytes))
         $name=$document.Metadata.Environment
@@ -136,6 +142,7 @@ try {
         }
         Convert-SnapshotAssetAliases $snapshot $configuredPolicies $name
         $modifiedTimes=$snapshot.ModifiedTimes
+        Write-TaskProgress '収集結果の読込' ("{0}: JAR・ZIPの内部ファイルを確認しています" -f $name) $resultNumber $Results.Count
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
         $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$configuredPolicies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputs+=@(Get-InputInformation $snapshot $profile.Name)
@@ -151,6 +158,7 @@ try {
         }
         if(-not $canCheckMarker){throw 'At least two collected sources are required, or one collected environment in scope of a configured S3 marker.'}
     }
+    Write-TaskProgress '比較レポート作成' '資材ごとの一致・不一致を判定しています' 4 8
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($key in $reference.Keys){[void]$keys.Add($key)};foreach($map in $assets.Values){foreach($key in $map.Keys){[void]$keys.Add($key)}}
     $mappedAssets=Get-PathMappedComparisonAssets $releasePlan $rawReference $archiveOwners
@@ -175,7 +183,10 @@ try {
         Get-DirectoryComparisonItems ($keys.Where({$_.StartsWith('R|',[StringComparison]::Ordinal)})) $assets $directoryPlan $releasePlan $refPolicies
     )
     $rows=@();$different=$false;$uncomparedArchives=0
+    $itemNumber=0;$comparisonProgress=@{}
     foreach($item in $items){
+        $itemNumber++
+        Write-TaskProgress '資材比較' $item.Asset.Name $itemNumber $items.Count -Throttle $comparisonProgress
         $key=$item.TargetKey;$asset=$item.Asset
         $directoryRow=$key.StartsWith('R|',[StringComparison]::Ordinal)
         $useReference=$true;$archiveRow=$false
@@ -251,6 +262,7 @@ try {
         $detailSources+=New-DifferenceSource $profile.Name $profile.Name $captured.Snapshot $assets[$profile.Name] $captured.Scopes -FileDirectoriesCollected $captured.FileDirectoriesCollected
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
+    Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 8
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
@@ -261,10 +273,14 @@ try {
     if($refMeta -or $expectedMarkers.Count){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
     $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
     $createdJst=[DateTime]::UtcNow.AddHours(9)
+    Write-TaskProgress '比較レポート作成' 'HTMLレポートを書き出しています' 6 8
     $links=Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst
+    Write-TaskProgress '比較レポート作成' 'Excelレポートを書き出しています' 7 8
     Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps $createdJst
+    Write-TaskProgress '比較レポート作成' '出力ファイルを確定しています' 8 8
     [IO.Directory]::Move($stagingDirectory,$runDirectory)
     $stagingDirectory=$null
+    Write-TaskProgress '比較レポート作成' ("完了しました: {0} 件" -f $rows.Count) 8 8
     Write-Host "HTML report: $(Join-Path $runDirectory 'diff.html')"
     Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsm')"
     if($different){Write-Host 'DIFFERENT';exit 1};if($uncomparedArchives){Write-Host 'UNCOMPARABLE: archive comparison requires two applicable sources and an existing archive.';exit 2};Write-Host 'MATCH';exit 0

@@ -54,6 +54,7 @@
     if($LASTEXITCODE){throw 'Payload tar creation failed.'}
     $output=Join-Path ([IO.Path]::GetFullPath($Context.OutputDirectory)) ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.tar.gz')
     $status=Join-Path ([IO.Path]::GetFullPath($runtime)) 'status.txt'
+    $progress=Join-Path ([IO.Path]::GetFullPath($runtime)) 'progress.txt'
     $finalizer=Join-Path ([IO.Path]::GetFullPath($runtime)) 'finalize.ps1'
     $quote={param([string]$value) "'"+$value.Replace("'","''")+"'"}
     $finalizeCode='param([string]$ExpectedSHA256)'+"`n"+'& '+(& $quote ([IO.Path]::GetFullPath((Join-Path $collectionRoot '5_共通処理/Finalize-Result.ps1'))))+' -EncodedPath '+(& $quote ($output+'.b64.partial'))+' -OutputPath '+(& $quote $output)+' -ExpectedSHA256 $ExpectedSHA256'+"`n"+'exit $LASTEXITCODE'
@@ -73,12 +74,12 @@
     }
     $finalizeCommand='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "'+$finalizer+'" -ExpectedSHA256 "%s"'
     $probeId=[Guid]::NewGuid().ToString('N')
-    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=$bootstrap;'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $probeId)}
+    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__PROGRESS__'=(ConvertTo-TtlLiteral $progress);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=$bootstrap;'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $probeId)}
     # Replace once so a literal value cannot introduce another template expansion.
     $macro=[regex]::Replace($macro,'__[A-Z_]+__',{param($match) if(-not $replacements.ContainsKey($match.Value)){throw 'Unknown Linux macro placeholder.'};$replacements[$match.Value]})
     $macroPath=Join-Path $runtime 'collect-linux.ttl'
     Write-Utf8 $macroPath $macro
-    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
+    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;Progress=$progress;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
     } catch {Remove-LinuxRuntime $runtime $Context.OutputDirectory;throw}
 }
 function Get-LinuxBootstrapMacro([string]$RunId,[string]$Environment,[string]$ArchiveHash,[bool]$TwoHop) {
@@ -189,18 +190,38 @@ function Invoke-LinuxCollection($Context,$Sql,[string[]]$Scopes,$Info) {
     $exe=if($cfg.ContainsKey('TeraTermPath') -and $cfg.TeraTermPath){[string]$cfg.TeraTermPath}else{''}
     if(-not $exe){foreach($candidate in @((Join-Path $env:ProgramFiles 'teraterm5/ttermpro.exe'),(Join-Path ${env:ProgramFiles(x86)} 'teraterm5/ttermpro.exe'))){if(Test-Path -LiteralPath $candidate){$exe=$candidate;break}}}
     if(-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Set TeraTermPath to ttermpro.exe in the environment config.'}
+    Write-TaskProgress ('環境収集: '+$cfg.Name) 'Linuxへ送る収集用ファイルを準備しています'
     $runtime=New-LinuxPayload $Context $Sql $Scopes $Info
     $process=$null
     $macroFinished=$false
     try {
+    Write-TaskProgress ('環境収集: '+$cfg.Name) 'Tera Termを起動し、SSH接続・認証を開始します'
     # The linked macro connects after startup; never pass SSH passwords here.
     $process=Start-Process -FilePath $exe -ArgumentList @('/DS','/E','/NOLOG',('/M="'+$runtime.Macro+'"')) -PassThru
     Write-Host 'SSH login and collection are controlled by the bundled Tera Term macro. If SSH credentials are empty, complete authentication in Tera Term.'
-    $deadline=[DateTime]::UtcNow.AddHours(1)
+    $started=[DateTime]::UtcNow
+    $deadline=$started.AddHours(1)
+    $nextHeartbeat=$started.AddSeconds(30);$lastProgress='SSH接続・認証待ち'
     while([DateTime]::UtcNow -lt $deadline){
+        $progressMessage=''
+        if(Test-Path -LiteralPath $runtime.Progress){
+            try{
+                $progressLines=[IO.File]::ReadAllLines($runtime.Progress)
+                if($progressLines.Length){$progressMessage=$progressLines[0].Trim()}
+            }catch [IO.IOException]{}
+        }
+        if($progressMessage -and $progressMessage -cne $lastProgress){
+            $lastProgress=$progressMessage
+            Write-TaskProgress ('環境収集: '+$cfg.Name) $progressMessage
+            $nextHeartbeat=[DateTime]::UtcNow.AddSeconds(30)
+        }elseif([DateTime]::UtcNow -ge $nextHeartbeat){
+            $elapsed=[int]([DateTime]::UtcNow-$started).TotalSeconds
+            Write-TaskProgress ('環境収集: '+$cfg.Name) ("実行中（経過 {0} 秒）: {1}" -f $elapsed,$lastProgress)
+            $nextHeartbeat=[DateTime]::UtcNow.AddSeconds(30)
+        }
         if(Test-Path -LiteralPath $runtime.Status){
             $state=[IO.File]::ReadAllText($runtime.Status).Trim()
-            if($state -eq 'OK'){$macroFinished=$true;if(-not (Test-Path -LiteralPath $runtime.Output)){throw 'The macro reported success without an archive.'};Write-Host "SUCCESS: $($runtime.Output) (Linux temporary directory removed)";return $runtime.Output}
+            if($state -eq 'OK'){$macroFinished=$true;if(-not (Test-Path -LiteralPath $runtime.Output)){throw 'The macro reported success without an archive.'};Write-TaskProgress ('環境収集: '+$cfg.Name) '受信・検証とLinuxの一時ファイル削除が完了しました';Write-Host "SUCCESS: $($runtime.Output) (Linux temporary directory removed)";return $runtime.Output}
             if($state -eq 'FAILED'){$macroFinished=$true;throw 'Tera Term collection failed. Check its terminal output.'}
             if($state -eq 'CLEANUP_UNCONFIRMED'){$macroFinished=$true;throw 'Linux cleanup could not be confirmed. Reconnect and verify /tmp/asset-integrity-check is absent before finishing the work.'}
         }

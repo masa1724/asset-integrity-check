@@ -204,7 +204,10 @@
             $linkNodes=New-Object 'Collections.Generic.List[string]'
             $display=@{'（点検対象外）'='対象外';'（なし）'='なし';'（あり）'='あり';'（比較元なし）'='比較元なし'}
             $decisionStyles=@{'一致'=$styles.Match;'不一致'=$styles.Mismatch;'比較不可'=$styles.Unavailable}
+            $rowNumber=0;$rowProgress=@{}
             foreach($row in $Rows){
+                $rowNumber++
+                Write-TaskProgress 'Excel出力' '比較結果の行を書き出しています' $rowNumber $Rows.Count -Throttle $rowProgress
                 $index=$reportRows.Count+1
                 $cells=New-Object 'Collections.Generic.List[string]'
                 $fullHashes=New-Object 'Collections.Generic.List[string]'

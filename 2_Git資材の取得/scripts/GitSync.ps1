@@ -51,17 +51,20 @@ function Sync-ManagedGitSources($Config,[string]$WorkspaceRoot) {
         }
         $plans+=$plan
     }
-    $results=@()
+    $results=@();$repositoryNumber=0
     foreach ($plan in $plans) {
+        $repositoryNumber++
+        Write-TaskProgress 'Git同期' ("{0}: 同期を開始します" -f $plan.Folder) $repositoryNumber $plans.Count
         Assert-ManagedGitFolder $WorkspaceRoot $plan.Path
         $fresh=-not (Test-Path -LiteralPath (Join-Path $plan.Path '.git'))
         if ($fresh) {
             New-Item -ItemType Directory -Force -Path (Split-Path $plan.Path -Parent) | Out-Null
-            Write-Host "Cloning 2_Git資材の取得/outputs/$($plan.Folder)..."
+            Write-TaskProgress 'Git同期' ("{0}: cloneしています" -f $plan.Folder) $repositoryNumber $plans.Count
             [void](Invoke-SourceGit @('clone','--no-checkout','--origin','origin','--',$plan.Url,$plan.Path))
         }
         Assert-ManagedRepository $plan $WorkspaceRoot
         $remote='refs/remotes/origin/'+$plan.Branch
+        Write-TaskProgress 'Git同期' ("{0}: fetchしています" -f $plan.Folder) $repositoryNumber $plans.Count
         [void](Invoke-SourceGit @('-C',$plan.Path,'fetch','--prune','origin',('+refs/heads/'+$plan.Branch+':'+$remote)))
         $selected=$null
         if ($plan.Commit -cne 'HEAD') {
@@ -74,13 +77,14 @@ function Sync-ManagedGitSources($Config,[string]$WorkspaceRoot) {
         [void](Invoke-SourceGit @('-C',$plan.Path,'clean','-fdx'))
         [void](Invoke-SourceGit @('-C',$plan.Path,'checkout','--force','-B',$plan.Branch,$remote))
         [void](Invoke-SourceGit @('-C',$plan.Path,'branch',('--set-upstream-to=origin/'+$plan.Branch),$plan.Branch))
-        Write-Host "Pulling 2_Git資材の取得/outputs/$($plan.Folder) ($($plan.Branch))..."
+        Write-TaskProgress 'Git同期' ("{0}: pullしています ({1})" -f $plan.Folder,$plan.Branch) $repositoryNumber $plans.Count
         [void](Invoke-SourceGit @('-C',$plan.Path,'pull','--ff-only','origin',$plan.Branch))
         if ($selected) { [void](Invoke-SourceGit @('-C',$plan.Path,'checkout','--force','--detach',$selected)) }
         [void](Invoke-SourceGit @('-C',$plan.Path,'clean','-fdx'))
         $head=@(Invoke-SourceGit @('-C',$plan.Path,'rev-parse','HEAD'))[-1]
         $results+=[pscustomobject]@{Folder=$plan.Folder;Path=$plan.Path;Branch=$plan.Branch;RequestedCommit=$plan.Commit;ActualCommit=$head;UpdatedUTC=[DateTime]::UtcNow.ToString('o')}
         Write-Host "SUCCESS: $($plan.Folder) $head"
+        Write-TaskProgress 'Git同期' ("{0}: 同期が完了しました" -f $plan.Folder) $repositoryNumber $plans.Count
     }
     return $results
 }
