@@ -147,7 +147,7 @@ flowchart LR
 | 4のcollect-linux.ttl<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check/payload.tar.gz` | 踏み台Windowsで作成した「収集用アーカイブ（送信用）」の収集先Linux上のコピーです。SSHが1段の場合はSCPで受信し、二段階SSHの場合は「受信したBase64ファイル」から復元します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のlinux-session.sh<br>（収集先Linux） | 受信したBase64ファイル | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHで踏み台Windowsの「送信用Base64ファイル」を受信したテキストファイルです。収集先Linuxで「収集用アーカイブ（受信後）」に戻します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/payload/` | 「収集用アーカイブ（受信後）」から取り出したSQL・SH・環境設定を置く作業フォルダです。収集処理で使い、終了時に「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作ります。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作り、S3の一括ダウンロードには `s3-download.*` を使います。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめたテキストファイルです。Linux収集時は「収集結果（Windows送信用）」に格納します。Windows収集時は「環境の収集結果ファイル」のZIP内に直接作成します。 |
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
@@ -533,7 +533,7 @@ S3の `release/static` がGitに存在する必要はありません。起点配
 
 各環境では、その環境の `Collect_FileRoots`・`Collect_S3Roots` に設定した起点を収集します。たとえば `logs` というFILEの比較IDをIT1とIT2だけに設定すれば、その2環境で照合します。IT1にだけ設定すれば、IT1の収集内容がExcelに載り、起点を設定していない環境の欄は `（点検対象外）` になります。両方の環境で同じ比較IDを収集し、片方にだけファイルがある場合は `（なし）` として不一致になります。
 
-S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に実在する0byte・末尾 `/` のオブジェクトも取得します。比較時に存在を期待するマーカーは、LOCALの `Compare_S3Sets.<比較ID>.Markers` で指定します。
+S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byte・末尾 `/` のオブジェクトは、一覧と必要に応じた `head-object` で存在を確認し、マーカーとして記録します。比較時に存在を期待するマーカーは、LOCALの `Compare_S3Sets.<比較ID>.Markers` で指定します。
 
 ### 実行手順
 
@@ -572,6 +572,8 @@ S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に�
    LinuxのDB収集で `sqlcmd` が失敗した場合は、Tera Termに出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
 
    Tera Termの `Collecting data table 3/10...` は、`Collect_DmlTables` に記載した順で3番目のテーブルを読み始めたことを示します。全テーブルを読み終えるとSQL結果の書き出し、その後に対象のFILE・S3の収集、圧縮、Windowsへの送信の開始を表示します。
+
+   S3収集では、比較IDごとに一覧の取得、対象件数、一括ダウンロードの開始、処理中のオブジェクト番号とサイズ、収集後の一覧の再確認を表示します。一括ダウンロードには、比較IDごとの対象ファイルの合計サイズに見合うLinuxの一時領域が必要です。取得したファイルは、SHA-256などの収集明細を記録した後に削除します。
 
    DDL・DMLの収集SQLは、XMLの参照などに必要な `QUOTED_IDENTIFIER` を収集時の接続内で有効にします。
 
@@ -758,7 +760,11 @@ Compare_S3Sets = @{ assets=@{ Markers=@('', 'logs/') } }
 
 各環境configの `Collect_FileRoots / Collect_S3Roots` の値に `Path` と `Recursive` を指定します。同じIDでも、IT1はfalse・IT2はtrueのように別々に設定できます。省略時と、`app='/opt/app'` のような文字列形式は再帰検索します。LOCALの比較元は `Compare_FileSets / Compare_S3Sets` 内の `Recursive` で独立して指定します。
 
-FILEで `Recursive=$false` を指定すると、Linuxでは起点直下のファイルとフォルダを、ローカル側では起点直下のファイルを収集します。S3のfalseは `/` 区切りで直下を列挙し、起点自身と直下の末尾 `/` オブジェクトも確認します。下位フォルダ内のオブジェクトは取得しません。実在しない仮想フォルダを除くため、直下のプレフィックス自体をHeadObjectで確認し、権限エラー等は収集エラーにします。
+FILEで `Recursive=$false` を指定すると、Linuxでは起点直下のファイルとフォルダを、ローカル側では起点直下のファイルを収集します。
+
+S3の通常ファイルは `aws s3 cp --recursive` で比較IDごとに一括ダウンロードします。`Recursive=$false` の場合は `--exclude '*/*'` を付けます。AWS CLIは配下全体を列挙し、ダウンロードは直下のファイルに絞ります。`ExcludeObjects` と `ExcludePrefixes` は引き続き適用します。S3キーがLinux上でファイルとフォルダの両方に当たるなど、一括取得で安全に展開できない起点は `get-object --if-match` で個別取得します。
+
+収集前後の照合用一覧は、`Recursive=$false` の場合に `--delimiter /` を付けて直下に絞ります。起点自身のマーカーは一覧から、直下の末尾 `/` オブジェクトは `head-object` で確認します。権限エラーは収集エラーになります。一括取得ではダウンロードしたファイルの有無とサイズを照合し、前後の一覧でキー・ETag・サイズ・更新日時が変わった場合は収集をエラーにします。
 
 `Recursive=false` の起点には、「比較に使ったデータ」の起点の対応表で「直下のみ」と表示します。対象環境の `Recursive` を変更した場合は、その環境だけ再収集してください。LOCALだけの変更は次回比較時のローカル収集に反映します。
 
@@ -917,7 +923,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 | `7_開発・検証/scripts/1_テスト/linux-cleanup.sh` | テスト出力先に隔離してLinuxの正常終了・収集失敗・転送失敗・切断・強制終了・削除失敗時の後片付けを検証。run.ps1でも実際の収集処理との接続に使用 |
 | `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 1段・二段階SSHの設定、ログイン処理の生成、認証情報の引用符・転送資材への混入防止を検証 |
 | `7_開発・検証/scripts/1_テスト/archives.ps1` | GitのZIP・比較元なしJARの内部比較、CFRとExcelの参照リンク、変更・追加・欠落、LinuxのFILE/S3収集、破損・不正パス・比較不可の検出を検証。CFRの検証に使うEclipseは `-EclipseFolder` で指定可 |
-| `7_開発・検証/scripts/1_テスト/recursion.ps1`・`mock-s3-recursion.sh` | 環境・起点ごとの再帰設定、FILE/S3直下収集、マーカー、権限エラー、対象外表示、再収集の必要性を検証 |
+| `7_開発・検証/scripts/1_テスト/recursion.ps1`・`mock-s3-recursion.sh` | 環境・起点ごとの再帰設定、FILE/S3直下収集、S3の一括取得・マーカー・収集中の一覧変更、権限エラー、対象外表示、再収集の必要性を検証 |
 | `7_開発・検証/scripts/1_テスト/asset-selection.ps1` | FILE・S3の照合名、実ファイル名の表示、環境別の除外、照合名の重複、設定だけで指定したS3マーカーの欠落を検証 |
 | `7_開発・検証/scripts/1_テスト/fixtures.ps1` | 模擬DBデータ・テストconfigの生成と、検証用のExcel読み込み補助 |
 | `7_開発・検証/scripts/2_開発ツール/build-report-template.mjs` | Excelひな形の生成と、比較レポートの検証・プレビュー画像出力 |
@@ -996,7 +1002,7 @@ bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の
 | 比較レポート・差分の閲覧 | 統合HTMLはブラウザーで開きます。Windows版Excelの「差分を開く」から統合HTMLに移動する場合は、マクロ実行の許可とMicrosoft Edgeが必要です。 |
 | 踏み台WindowsからLinuxへの転送 | `tar.exe` とTera Term 5が必要です。 |
 | 収集先Linux | Bash 4以上、GNU coreutils・findutils、`iconv`、`tar`、`gzip`、`base64`、`nohup`、`sqlcmd` が必要です。実行ユーザーは `/proc` から自身のプロセス情報を読み取れる必要があります。 |
-| S3の収集 | 収集先LinuxでAWS CLIの `aws s3api list-objects-v2` と `aws s3api get-object` を使います。List/Get権限と、暗号化されている場合は必要な復号権限を用意します。 |
+| S3の収集 | 収集先Linuxで `awk` とAWS CLIを使います。AWS CLIは `aws s3api list-objects-v2`、`aws s3 cp`、必要に応じて `aws s3api head-object`・`get-object` を実行します。List/Get権限と、暗号化されている場合は必要な復号権限を用意します。 |
 | SQL Server | SQL Server 2016以上が対象です。収集にはDBの `VIEW DEFINITION` と対象テーブルの `SELECT`、LOCALのDB最新化にはDBの削除・作成とSQL適用の権限も必要です。 |
 
 ### 点検対象と収集時点
@@ -1026,7 +1032,7 @@ DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 
 開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Serverのtempdbでも、自動生成PK名の正規化とDDLハッシュの一致、NULL・空白を含むDMLの収集・読み込み・差分表示を確認しています。業務DBの権限・規模、実AWS CLIでの権限や大量ページング、Linux実機、Tera Termでの対話操作やSCPは実機での確認が残っています。
 
-関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3 GetObject](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
+関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3の一括コピー](https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
 
 <a id="dependency-diagrams"></a>
 
@@ -1156,7 +1162,7 @@ flowchart TB
     MANAGER -->|一時フォルダの削除確認を通知| TT
     SQL -->|接続| REM_DB[("Linuxから到達できるSQL Server")]
     FILE -->|読み取り| REM_FILE["Collect_FileRootsのフォルダ"]
-    S3 -->|aws s3apiで読み取り| REM_S3[("Collect_S3RootsのS3")]
+    S3 -->|AWS CLIで一覧取得と一括ダウンロード| REM_S3[("Collect_S3RootsのS3")]
     SNAP -->|Base64で踏み台Windowsへ転送| TT
 ```
 

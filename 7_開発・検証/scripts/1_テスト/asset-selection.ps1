@@ -61,6 +61,29 @@ Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','exit 0')
 Write-Utf8 (Join-Path $bin 'aws') @'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $1 == s3 ]]; then
+    [[ $2 == cp && $5 == --recursive ]]
+    source=${3#s3://}; bucket=${source%%/*}; prefix=${source#*/}; output=$4
+    shift 5
+    excludes=()
+    while (($#)); do
+        case $1 in
+            --only-show-errors) shift ;;
+            --exclude) excludes+=("$2"); shift 2 ;;
+            --exclude=*) excludes+=("${1#*=}"); shift ;;
+            *) exit 2 ;;
+        esac
+    done
+    root=$TEST_OBJECT_ROOT/$bucket
+    while IFS= read -r -d '' file; do
+        relative=${file#"$root"/}
+        for pattern in "${excludes[@]}"; do [[ $relative != $pattern ]] || continue 2; done
+        mkdir -p -- "$(dirname -- "$output/$relative")"
+        cp -- "$file" "$output/$relative"
+        printf '%s/%s%s\n' "$bucket" "$prefix" "$relative" >> "$TEST_AWS_TRACE"
+    done < <(find "$root" -type f -print0)
+    exit
+fi
 [[ $1 == s3api ]]; operation=$2; shift 2
 bucket=''; prefix=''; key=''; query=''; output=''
 while (($#)); do
@@ -80,9 +103,7 @@ if [[ $operation == list-objects-v2 ]]; then
         printf '%s%s\t"etag"\t%s\t2026-12-01T07:00:00Z\n' "$prefix" "${file#"$root"/}" "$(stat -c %s "$file")"
     done < <(find "$root" -type f -print0)
 else
-    [[ $operation == get-object ]]
-    printf '%s/%s\n' "$bucket" "$key" >> "$TEST_AWS_TRACE"
-    cp -- "$root/${key#release/}" "$output"
+    exit 2
 fi
 '@
 $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh'
@@ -148,6 +169,8 @@ try{
         Write-Asset $base 'ignore1/child.txt' 'collected'
         Write-Asset (Join-Path $objects $bucket) ('packages/remote-'+$name+'.zip') ("edge=$name") -Archive
         Write-Asset (Join-Path $objects $bucket) 'skip.txt' 'excluded object'
+        Write-Asset (Join-Path $objects $bucket) 'skip[1].txt' 'excluded literal key'
+        Write-Asset (Join-Path $objects $bucket) 'skip1.txt' 'included similar key'
         Write-Asset (Join-Path $objects $bucket) 'tmp/sub/note.txt' 'excluded subtree'
         $cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'))
         $cfg.SshHost='selection-fixture'
@@ -157,7 +180,7 @@ try{
             jobs=(Get-UnixPath (Join-Path $base $jobs))
         }
         $cfg.S3Roots=@{assets=@{Path=('s3://'+$bucket+'/release/');PathAliases=@{'packages/remote-*.zip'='packages/edge.zip'}}}
-        if($name -ceq 'IT1'){$cfg.S3Roots.assets.ExcludeObjects=@('skip.txt');$cfg.S3Roots.assets.ExcludePrefixes=@('tmp')}
+        if($name -ceq 'IT1'){$cfg.S3Roots.assets.ExcludeObjects=@('skip.txt','skip[1].txt');$cfg.S3Roots.assets.ExcludePrefixes=@('tmp')}
         Save-Config $cfg
         Collect-TestArchive $name $name
     })
@@ -170,6 +193,7 @@ try{
     }
     $trace=[IO.File]::ReadAllText($tracePath)
     if($trace.Contains('fixture-it1/release/skip.txt') -or $trace.Contains('fixture-it1/release/tmp/') -or
+        $trace.Contains('fixture-it1/release/skip[1].txt') -or -not $trace.Contains('fixture-it1/release/skip1.txt') -or
         -not $trace.Contains('fixture-it2/release/skip.txt') -or -not $trace.Contains('fixture-it2/release/tmp/sub/note.txt')){
         throw 'S3 exclusions did not suppress downloads only in the configured environment.'
     }

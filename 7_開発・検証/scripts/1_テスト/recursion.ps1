@@ -41,12 +41,14 @@ $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim()
 $unixFiles=(& $Bash -c 'cygpath -u "$1"' -- $files).Trim()
 $env:TEST_S3_ROOT=(& $Bash -c 'cygpath -u "$1"' -- $s3).Trim()
 $results=@();$snapshots=@{}
-function Collect-TestResult([string]$Name,[switch]$HeadFailure){
+function Collect-TestResult([string]$Name,[switch]$HeadFailure,[switch]$ListingChanged){
     $context=Get-CollectionContext $Name $configs (Join-Path $output ('payload-'+$Name))
     $info=Get-InputMetadata $context.Config $context.Plan @('ddl','data','files','s3')
     $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan) @('ddl','data','files','s3') $info
     $env:TEST_HEAD_ERROR=if($HeadFailure){'403'}else{$null}
+    $env:TEST_S3_LIST_CHANGED=if($ListingChanged){'1'}else{$null}
     $env:TEST_AWS_TRACE=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $output ($Name+'-aws.trace'))).Trim()
+    [IO.File]::WriteAllText((Join-Path $output ($Name+'-aws.trace')),'')
     $env:TEST_FIND_TRACE=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $output ($Name+'-find.trace'))).Trim()
     try{
         $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh';$session=Join-Path $root '4_環境情報の収集/scripts/5_共通処理/linux-session.sh'
@@ -55,7 +57,18 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure){
         $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5" "$6"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') $Name 2> (Join-Path $output ($Name+'-linux.stderr')))
         $code=$LASTEXITCODE;$ErrorActionPreference=$old
         if($HeadFailure){if($code -eq 0 -or @($wire|Where-Object{$_.StartsWith('MC_DONE:')}).Count){throw 'An S3 HEAD permission error was ignored.'};if(Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check')){throw 'A failed collection left temporary files.'};return}
+        if($ListingChanged){
+            if($code -eq 0 -or ($wire -cmatch '^MC_(HASH|DONE):') -or
+                'MC_ERROR: S3 [assets] object list changed or could not be compared' -cnotin $wire -or
+                (Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check'))){throw 'An S3 change during bulk collection was not rejected and cleaned up.'}
+            return
+        }
         if($code -ne 0 -or $wire[-1] -cne ('MC_DONE: '+$Name)){throw "Collection failed: $Name. See $output"}
+        if('S3 [empty_s3]: 0 object(s) to collect.' -cnotin $wire -or 'S3 [empty_s3]: collection complete (0 objects).' -cnotin $wire){
+            throw 'A blank S3 listing was counted as an object.'
+        }
+        $markerProgress='S3 [assets]: checking immediate folder markers...'
+        if(($markerProgress -cin $wire) -ne ($Name -ceq 'IT1')){throw 'S3 folder marker progress did not match recursion settings.'}
         $encoded=Join-Path $output ($Name+'.b64.partial');[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
         $archive=Join-Path $output ($Name+'.tar.gz');$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
         & (Join-Path $root '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
@@ -63,12 +76,12 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure){
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
         $snapshots[$Name]=Read-SnapshotRecords $document.RecordLines
         return $archive
-    }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_HEAD_ERROR=$null}
+    }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_HEAD_ERROR=$null;$env:TEST_S3_LIST_CHANGED=$null}
 }
 foreach($name in @('IT1','IT2')){
     $cfg=Read-EnvironmentConfig $configs $name;$cfg.SshHost='recursion-linux'
     $cfg.FileRoots=@{app=@{Path=$unixFiles;Recursive=($name -eq 'IT2')};deep=$unixFiles;both_files=$unixFiles}
-    $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/';both_s3='s3://test-bucket/deep/'}
+    $cfg.S3Roots=@{assets=@{Path='s3://test-bucket/release/static/';Recursive=($name -eq 'IT2')};deep_assets='s3://test-bucket/deep/';both_s3='s3://test-bucket/deep/';empty_s3='s3://test-bucket/empty/'}
     $folderRoot=Join-Path $output ('folders-'+$name)
     [void][IO.Directory]::CreateDirectory((Join-Path $folderRoot 'shared'))
     $cfg.FileRoots.folders=(& $Bash -c 'cygpath -u "$1"' -- $folderRoot).Trim()
@@ -76,16 +89,24 @@ foreach($name in @('IT1','IT2')){
         [void][IO.Directory]::CreateDirectory((Join-Path $folderRoot 'cache'))
         $cfg.FileRoots.only_it1_files=@{Path=$unixFiles;Recursive=$false}
         $cfg.S3Roots.only_it1_s3=@{Path='s3://test-bucket/deep/';Recursive=$false}
+        $cfg.S3Roots.special_s3='s3://test-bucket/special/'
     }
     Save-Config $cfg;$results+=Collect-TestResult $name
 }
 $names=@($snapshots.IT1.Records|Where-Object{$_.Kind -in @('F','S','Z')}|ForEach-Object{$_.Name})
 $directories=@($snapshots.IT1.Records|Where-Object{$_.Kind -ceq 'R'}|ForEach-Object{$_.Name})
 if('folders/cache/' -cnotin $directories -or 'app/dir/' -cnotin $directories -or 'app/dir/nested/' -cin $directories -or 'app/' -cin $directories){throw 'Directory collection did not include the empty or immediate child directories in scope.'}
-foreach($expected in @('app/root.txt','app/.hidden.env','deep/dir/deep.txt','assets/','assets/dir/','deep_assets/dir/nested/')){if($expected -cnotin $names){throw "Missing in-scope asset: $expected"}}
+foreach($expected in @('app/root.txt','app/.hidden.env','deep/dir/deep.txt','assets/','assets/dir/','deep_assets/dir/nested/','special_s3/same','special_s3/same/child.txt')){if($expected -cnotin $names){throw "Missing in-scope asset: $expected"}}
 foreach($excluded in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/','assets/virtual/')){if($excluded -cin $names){throw "Excluded/virtual asset collected: $excluded"}}
 $trace=[IO.File]::ReadAllText((Join-Path $output 'IT1-aws.trace'))
-if(-not $trace.Contains('list-objects-v2|release/static/|/|') -or $trace.Contains('get-object|||release/static/dir/deep.txt') -or $trace.Contains('list-objects-v2|release/static/dir/')){throw 'Shallow S3 collection listed or fetched descendants.'}
+$recursiveTrace=[IO.File]::ReadAllText((Join-Path $output 'IT2-aws.trace'))
+if(-not $trace.Contains('list-objects-v2|release/static/|/|') -or
+    ([regex]::Matches($trace,'(?m)^cp\|release/static/\|shallow\|$').Count -ne 1) -or
+    $trace.Contains('downloaded|release/static/|shallow|dir/') -or $trace.Contains('list-objects-v2|release/static/dir/') -or
+    ([regex]::Matches($recursiveTrace,'(?m)^cp\|release/static/\|recursive\|$').Count -ne 1) -or
+    -not $recursiveTrace.Contains('downloaded|release/static/|recursive|dir/deep.txt')){throw 'S3 bulk copy did not honor recursion settings.'}
+if($trace.Contains('cp|special/') -or -not $trace.Contains('get-object|||special/same/child.txt') -or
+    $trace.Contains('get-object|||release/static/dir/')){throw 'S3 file conflicts or zero-byte marks were downloaded with the wrong method.'}
 $compare=Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1'
 function Test-Report([string]$Case,[int]$Code){
     $report=Join-Path $output ('reports/'+$Case);[void][IO.Directory]::CreateDirectory($report)
@@ -145,6 +166,7 @@ $cfg.FileRoots.added=$unixFiles;Save-Config $cfg
 [void](Test-Report 'added-root-config' 2)
 $cfg.FileRoots.Remove('added');Save-Config $cfg
 Collect-TestResult IT1 -HeadFailure
+Collect-TestResult IT1 -ListingChanged
 $local.FileSets[0].Recursive=$false;Save-Config $local;[void](Collect-LocalInputs $configs $reference)
 $localReport=Test-Report 'local-independent' 1
 $row=@(Get-ReportRows $localReport|Where-Object{$_.B -ceq 'app/dir/deep.txt'})[0]

@@ -453,7 +453,20 @@ esac
 while IFS= read -r record; do printf '%-8000s\n' "$record"; done < "$fixture"
 '@
     Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
-    Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23','args="$*"','if [[ $args == *length* ]]; then printf "0\n"; elif [[ $args == *list-objects-v2* ]]; then printf "assets/image.txt\t\"etag\"\t4\t2026-12-03T04:05:06Z\nassets/empty/\t\"marker\"\t0\t2026-12-03T07:08:09+00:00\n"; elif [[ $args == *assets/empty/* ]]; then : > "${!#}"; else printf blob > "${!#}"; fi')
+    Write-Utf8 (Join-Path $bin 'aws') @'
+#!/usr/bin/env bash
+set -e
+[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23
+if [[ $1 == s3 && $2 == cp && $5 == --recursive ]]; then
+    printf blob > "$4/image.txt"
+elif [[ $* == *length* ]]; then
+    printf '0\n'
+elif [[ $2 == list-objects-v2 ]]; then
+    printf 'assets/image.txt\t"etag"\t4\t2026-12-03T04:05:06Z\nassets/empty/\t"marker"\t0\t2026-12-03T07:08:09Z\n'
+else
+    exit 24
+fi
+'@
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim();$unixRepo=(& $Bash -c 'cygpath -u "$1"' -- $repo).Trim()
     $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $payload.Payload)
     $env:TEST_DDL=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'ddl.records')).Trim();$env:TEST_DATA=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'data.records')).Trim()
@@ -489,7 +502,14 @@ while IFS= read -r record; do printf '%-8000s\n' "$record"; done < "$fixture"
     $steps=@('Collecting data...')
     $tableCount=@($context.Plan.DmlTables).Count
     $steps+=@(1..$tableCount | ForEach-Object {"Collecting data table $_/$tableCount..."})
-    $steps+=@('Data tables read; writing SQL result...','DML collection complete.','Collecting FILE...','Collecting S3...','Packaging collection result...','Sending collection result to Windows...')
+    $steps+=@(
+        'Data tables read; writing SQL result...','DML collection complete.','Collecting FILE...','Collecting S3...',
+        'S3 [assets]: listing objects...','S3 [assets]: 2 object(s) to collect.',
+        'S3 [assets]: downloading 1 file(s) in one operation...',
+        'S3 [assets]: processing object 1/2 (0 bytes)...','S3 [assets]: processing object 2/2 (4 bytes)...',
+        'S3 [assets]: checking the object list again...','S3 [assets]: collection complete (2 objects).',
+        'Packaging collection result...','Sending collection result to Windows...'
+    )
     $lastStep=-1
     foreach($step in $steps){
         $stepIndex=[Array]::IndexOf($wire,$step)

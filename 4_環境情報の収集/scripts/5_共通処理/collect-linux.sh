@@ -18,7 +18,11 @@ source "./config/$environment.env"
 [[ $ENV_NAME == "$environment" ]]
 scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
 case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
-if [[ ,$scopes, == *,s3,* ]]; then command -v aws >/dev/null; fi
+if [[ ,$scopes, == *,s3,* ]]; then
+    for tool in aws awk rm wc; do
+        command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
+    done
+fi
 [[ ${ASSET_CHECK_RUN_ID:-} =~ ^[a-f0-9]{32}$ && -n ${ASSET_CHECK_RUN_ROOT:-} ]]
 [[ -d $ASSET_CHECK_RUN_ROOT && ! -L $ASSET_CHECK_RUN_ROOT ]]
 [[ $(cat "$ASSET_CHECK_RUN_ROOT/.session") == "$ASSET_CHECK_RUN_ID" ]]

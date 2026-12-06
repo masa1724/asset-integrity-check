@@ -243,7 +243,7 @@ if(Test-Path -LiteralPath $Bash){
     $bin=Join-Path $output 'bin';[void][IO.Directory]::CreateDirectory($bin)
     Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
     Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','exit 0')
-    Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','if [[ $* == *length* ]]; then printf "0\n"; elif [[ $* == *list-objects-v2* ]]; then printf "assets/remote.zip\tetag\t%s\n" "$(wc -c < "$TEST_ARCHIVE_S3" | tr -d " ")"; else cp -- "$TEST_ARCHIVE_S3" "${!#}"; fi')
+    Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','if [[ $* == *length* ]]; then printf "0\n"; elif [[ $2 == list-objects-v2 ]]; then printf "assets/remote.zip\tetag\t%s\n" "$(wc -c < "$TEST_ARCHIVE_S3" | tr -d " ")"; elif [[ $1 == s3 && $2 == cp && $5 == --recursive ]]; then cp -- "$TEST_ARCHIVE_S3" "$4/remote.zip"; else exit 2; fi')
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim()
     $unixFiles=(& $Bash -c 'cygpath -u "$1"' -- $targets.IT1.Files).Trim()
     $env:TEST_ARCHIVE_S3=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $targets.IT1.S3 'remote.zip')).Trim()
