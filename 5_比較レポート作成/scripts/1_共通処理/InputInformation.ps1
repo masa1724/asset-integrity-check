@@ -35,6 +35,12 @@
     return $rows
 }
 
+function ConvertTo-ReportJst($Value) {
+    if(-not $Value -or ($Value -is [string] -and $Value -ceq '未収集')){return '未収集'}
+    $time=if($Value -is [DateTime]){$Value.ToUniversalTime()}elseif($Value -is [DateTimeOffset]){$Value.UtcDateTime}else{[DateTimeOffset]::Parse($Value,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime}
+    return $time.AddHours(9)
+}
+
 function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$ProfilePolicies,$LocalMetadata,$LocalConfig) {
     $repositories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $roots=@{};$rootKeys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)

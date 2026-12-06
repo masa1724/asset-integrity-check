@@ -4,6 +4,8 @@ $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root '6_共通処理/scripts/DB/DbSnapshot.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/InputInformation.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/Write-HtmlReport.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/Write-ExcelReport.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 $output=Join-Path $root ('7_開発・検証/outputs/difference-test-'+[Guid]::NewGuid().ToString('N'))
@@ -86,21 +88,69 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
 if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
 $report=Join-Path $output 'comparison.xlsm'
 $profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
-$pageLinks=Write-DifferenceHtml $details
 $reportRows=@(foreach($row in $rows){
     $left=if($leftAssets.ContainsKey($row.Key)){$leftAssets[$row.Key].Hash}else{'（なし）'}
     $right=if($rightAssets.ContainsKey($row.Key)){$rightAssets[$row.Key].Hash}else{'（なし）'}
     [pscustomobject]@{Key=$row.Key;Name=$row.Name;Category=$row.Category;Status=$(if($left -ceq $right){'一致'}else{'不一致'});Reason='';Participants=@('IT1','IT2');BasisHash=$left;EnvironmentHashes=@{IT1=$left;IT2=$right}}
 })
-Write-ExcelReport $report $reportRows $profiles @{GitRows=@();EnvironmentRows=@();RootHeaders=@('区分','比較ID');RootRows=@()} $pageLinks @{}
+$reportInputs=@{
+    GitRows=,@('demo/check & sample','FILE','main','1234567890abcdef','2026-01-01T00:00:00Z')
+    EnvironmentRows=,@('IT1','2026-01-01T03:00:00Z','FILE')
+    RootHeaders=@('区分','比較ID','IT1の起点')
+    RootRows=,@('FILE','app','/opt/app')
+    PathMappingRows=,@('FILE','app','IT1','test/config.conf','config.conf')
+}
+$createdJst=[DateTime]::new(2026,1,1,13,0,0)
+$reportTimes=@{('F|'+(Get-HexKey 'app/timeout.conf'))=@($createdJst,'未取得')}
+$pageLinks=Write-HtmlReport $details $reportRows $profiles $reportInputs $reportTimes $createdJst
+Write-ExcelReport $report $reportRows $profiles $reportInputs $pageLinks $reportTimes $createdJst
 $links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
 $pages=@(Get-ReportDifferencePages $report)
 if(Compare-Object @('comparison.xlsm','diff.html') @(Get-ChildItem -LiteralPath $output -Force -Name) -CaseSensitive){
     throw 'The reports must contain only the macro workbook and the single HTML file.'
 }
 $html=$pages[0].Html.OwnerDocument
-if(-not $html.SelectSingleNode('//main[@data-report="generated"]')){
-    throw 'A report with differences must enable the detail view.'
+if(-not $html.SelectSingleNode('//body[@data-report="generated"]') -or
+    -not $html.SelectSingleNode('//section[@id="difference-view" and @data-differences="present"]')){
+    throw 'A generated report with differences must include the detail view.'
+}
+$tabs=$html.SelectNodes('//nav[@class="report-switch"]/a')
+if((($tabs | ForEach-Object InnerText) -join '|') -cne '比較結果|差分詳細|比較に使ったデータ' -or
+    -not $tabs[0].HasAttribute('aria-current') -or
+    $html.SelectSingleNode('//section[@id="comparison-view"]').HasAttribute('hidden') -or
+    -not $html.SelectSingleNode('//section[@id="inputs-view" and @hidden]')){
+    throw 'The integrated report must open on the comparison tab and provide three labeled tabs.'
+}
+$summaryRows=$html.SelectNodes('//table[@id="results"]/tbody/tr')
+if($summaryRows.Count -ne $reportRows.Count -or
+    -not $html.SelectSingleNode('//input[@id="result-search"]') -or
+    -not $html.SelectSingleNode('//select[@id="result-category"]/option[.="FILE"]') -or
+    -not $html.SelectSingleNode('//select[@id="result-verdict"]/option[.="不一致"]')){
+    throw 'The comparison tab must list the same assets with search and filter controls.'
+}
+$summaryLinks=$html.SelectNodes('//table[@id="results"]//a[@class="open-diff"]')
+$summaryIds=@($summaryLinks | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
+if(Compare-Object $summaryIds $pages.Anchor -CaseSensitive){throw 'The HTML comparison and Excel links point to different sections.'}
+foreach($link in $summaryLinks){
+    $anchor=$link.GetAttribute('href').TrimStart('#')
+    $page=@($pages | Where-Object Anchor -CEQ $anchor)[0]
+    if($link.ParentNode.GetAttribute('data-environment') -cne $page.Environment -or
+        $link.ParentNode.ParentNode.GetAttribute('data-asset') -cne $page.Name){
+        throw 'The HTML comparison link must open the correct asset and environment.'
+    }
+}
+$gitInput=$html.SelectSingleNode('//section[@id="inputs-view"]//section[h2="Git資材"]//tr[td="demo/check & sample"]')
+if(-not $gitInput -or $gitInput.LastChild.InnerText -cne '2026-01-01 09:00:00' -or
+    -not $html.SelectSingleNode('//section[@id="inputs-view"]//section[h2="環境別の配置パス"]//td[.="test/config.conf"]') -or
+    -not $html.SelectSingleNode('//section[@id="inputs-view"]//time[.="2026-01-01 13:00:00"]')){
+    throw 'The inputs tab must preserve escaped text, path mappings and JST timestamps.'
+}
+$timeoutRow=$html.SelectSingleNode('//table[@id="results"]//tr[@data-asset="app/timeout.conf"]')
+$timeoutCell=$timeoutRow.SelectSingleNode('td[@data-environment="IT1"]')
+if($timeoutCell.SelectSingleNode('span[@class="asset-date"]').InnerText -cne '2026-01-01 13:00:00' -or
+    $timeoutCell.SelectSingleNode('code[@class="hash-prefix"]').InnerText.Length -ne 12 -or
+    $timeoutCell.SelectSingleNode('code[@class="hash-full" and @hidden]').InnerText.Length -ne 64){
+    throw 'The HTML comparison must retain the asset timestamp and short/full hashes.'
 }
 $index=$html.SelectSingleNode("//nav[@id='index'][@aria-labelledby='index-title']")
 if(-not $index -or -not $index.SelectSingleNode(".//input[@id='search']") -or -not $index.SelectSingleNode(".//select[@id='environment']") -or
@@ -272,4 +322,5 @@ foreach($label in $expectedGuide.Keys){
 }
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
 Write-Host 'PASS: status guide, labels and same-workbook navigation'
+Write-Host 'PASS: integrated HTML tabs, result table, detail links and input metadata'
 Write-Host "All difference checks passed. Report: $report"

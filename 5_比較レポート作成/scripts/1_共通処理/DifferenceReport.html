@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>資材の差分詳細</title>
+<title>比較結果 | 資材整合性チェック</title>
 <style>
 :root { color-scheme: light; color: #203343; background: #f4f6f8; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
 * { box-sizing: border-box; }
@@ -14,8 +14,9 @@ h2 { margin: 0; font-size: 1.32rem; overflow-wrap: anywhere; }
 a { color: #175783; }
 button, input, select { font: inherit; }
 .report-notice { display: none; margin-top: 1.45rem; padding: 1rem 1.25rem; border: 1px solid #d9e1e7; border-radius: .65rem; background: #fff; overflow-wrap: anywhere; }
-main[data-report="template"] .template-notice, main[data-report="empty"] .empty-notice { display: block; }
-main:not([data-report="generated"]) .report-layout { display: none; }
+body[data-report="template"] .template-notice, #difference-view[data-differences="empty"] .empty-notice { display: block; }
+body[data-report="template"] .report-bar, body[data-report="template"] .report-content,
+#difference-view[data-differences="empty"] .report-layout { display: none; }
 .report-layout { display: grid; grid-template-columns: clamp(15rem, 24vw, 22rem) minmax(0, 1fr); align-items: start; gap: 1.25rem; margin-top: 1.45rem; }
 .directory, .entry { background: #fff; border: 1px solid #d9e1e7; border-radius: .65rem; }
 .directory { position: sticky; top: 1rem; display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
@@ -86,13 +87,120 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
     .diff-table .line-column { width: 3.1rem; }
     .diff-table td { padding-inline: .32rem; }
 }
+[hidden] { display:none !important; }
+:root { color:#20343b; background:#f3f6f6; --ink:#20343b; --muted:#51666e; --accent:#1b5860; --rule:#d9e4e3; --bar-height:64px; }
+.report-bar { position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--rule); }
+.bar-inner { max-width:1600px; min-height:63px; margin:auto; padding:.65rem clamp(1rem,3vw,3rem); display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+.report-name { text-decoration:none; color:var(--ink); font-weight:700; letter-spacing:.035em; white-space:nowrap; }
+.report-switch { display:flex; padding:3px; gap:2px; background:#edf3f3; border:1px solid #e0eaea; border-radius:.48rem; }
+.report-switch a { display:block; padding:.48rem .87rem; border-radius:.34rem; white-space:nowrap; text-decoration:none; color:#3e5860; font-size:.91rem; }
+.report-switch a[aria-current="page"] { background:var(--accent); color:#fff; font-weight:600; }
+.report-switch a:hover:not([aria-current]) { background:#deeaea; }
+.integrated { max-width:1600px; padding:1.65rem clamp(1rem,3vw,3rem) 6rem; }
+.integrated-view h1 { font-size:1.72rem; margin:0; }
+.view-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.7rem 1rem; margin:0 0 1rem; }
+.guide-link,.timestamp { font-size:.88rem; color:var(--muted); margin:0; }
+.timestamp time { margin-inline-start:.4rem; font-variant-numeric:tabular-nums; color:var(--ink); }
+.comparison-panel,.input-card { background:#fff; border:1px solid var(--rule); border-radius:.65rem; min-width:0; }
+.result-tools { display:flex; flex-wrap:wrap; align-items:end; gap:.6rem 1rem; padding:.95rem 1rem 0; }
+.result-tools label { min-width:7rem; }
+.result-tools .result-search-label { width:clamp(13rem,31vw,25rem); }
+.result-tools button { margin:0 0 0 auto; padding:.47rem .7rem; background:#fff; border-color:#b9caca; }
+.result-tools button[aria-pressed="true"] { background:#e5f1f0; color:var(--accent); }
+.result-total { margin:.66rem 1rem .74rem; color:var(--muted); font-size:.88rem; }
+.table-frame { overflow-x:auto; }
+.report-table { width:100%; border-spacing:0; border-collapse:separate; text-align:left; font-size:.87rem; }
+.report-table th,.report-table td { padding:.58rem .66rem; vertical-align:top; text-align:left; }
+.report-table thead th { background:#edf4f3; color:#274950; font-weight:650; border-block:1px solid #dfe9e8; }
+.report-table tbody td,.report-table tbody th { border-bottom:1px solid #e8efee; }
+.report-table tbody tr:last-child > * { border-bottom:0; }
+.result-table { table-layout:fixed; }
+.result-table .kind-col { width:5.3rem; }
+.result-table .name-col { width:19%; }
+.result-table .decision-col { width:6rem; }
+.result-table .status-col { width:13%; }
+.environment-title,.environment-cell { border-left:1px solid #e5edec; }
+.environment-title small { display:block; margin-top:.15rem; color:var(--muted); font-weight:400; }
+.asset-kind,.comparison-status { color:var(--muted); font-size:.81rem; }
+.asset-name { font-weight:600; overflow-wrap:anywhere; }
+.verdict { display:inline-block; padding:.11rem .44rem; border-radius:.28rem; white-space:nowrap; font-weight:600; }
+.verdict.match { background:#e5f3eb; color:#245c42; }
+.verdict.different { background:#fae6e3; color:#8a3934; }
+.verdict.unavailable { background:#fff1d4; color:#78501d; }
+.changed-cell { background:#fff6f4; }
+.inactive-cell { background:#f5f7f7; color:var(--muted); }
+.asset-state,.hash-prefix,.hash-full,.asset-date { display:block; }
+.hash-prefix,.hash-full { font: .81rem/1.45 Consolas, "Yu Gothic UI", monospace; overflow-wrap:anywhere; }
+.asset-date { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--muted); margin-top:.1rem; }
+.open-diff { display:inline-block; margin-top:.23rem; font-size:.82rem; color:#175762; text-underline-offset:.18em; }
+.open-diff span { text-decoration:none; display:inline-block; padding-inline-start:.2em; }
+.input-grid { display:grid; grid-template-columns:1.12fr 1fr; gap:1rem; }
+.input-card { margin-bottom:1rem; }
+.input-card h2,.input-card > summary { margin:0; padding:.8rem 1rem; font-size:1.05rem; font-weight:650; }
+.info-table td { white-space:pre-line; overflow-wrap:anywhere; }
+.info-table th,.info-table td { padding:.65rem 1rem; }
+.input-card .info-table tbody tr:nth-child(even) { background:#f8faf9; }
+.input-grid .input-card:first-child .info-table th:nth-child(1) { min-width:7.5rem; }
+.input-grid .input-card:first-child .info-table th:nth-child(3) { min-width:5.25rem; }
+.guide { scroll-margin-top:calc(var(--bar-height) + 1rem); }
+.guide p,.guide dl { margin:.75rem 1rem; }
+.guide .table-frame { margin:.65rem 1rem; }
+.guide dl { display:grid; grid-template-columns:minmax(8rem,12rem) 1fr; gap:.5rem .8rem; }
+.guide dt { font-weight:600; }
+.guide dd { margin:0; color:#3c555c; }
+#difference-view .report-layout { margin-top:0; }
+#difference-view .directory { top:calc(var(--bar-height) + .7rem); max-height:calc(100vh - var(--bar-height) - 1.4rem); }
+#difference-view .entry { scroll-margin-top:calc(var(--bar-height) + .8rem); }
+#difference-view .diff-table th { top:var(--bar-height); }
+#difference-view .directory { scroll-margin-top:calc(var(--bar-height) + .7rem); }
+:where(a,button,input,select):focus-visible { outline:2px solid #237680; outline-offset:2px; }
+@media (max-width:900px) {
+ .input-grid { grid-template-columns:minmax(0,1fr); gap:0; }
+ .info-table { min-width:570px; }
+}
+@media (max-width:760px), (max-height:450px) {
+ #difference-view .directory { max-height:none; }
+}
+@media (max-width:640px) {
+ :root { --bar-height:92px; }
+ .bar-inner { flex-wrap:wrap; gap:.48rem; }
+ .report-switch { margin-inline-start:auto; }
+ .report-switch a { padding:.39rem .55rem; font-size:.82rem; }
+ .result-tools button { margin-inline-start:0; }
+ .guide dl { grid-template-columns:1fr; }
+}
 </style>
 </head>
-<body>
-<main data-report="template">
-<h1>資材の差分詳細</h1>
-<p class="report-notice template-notice">このファイルは差分詳細HTMLのひな形です。<code>5_比較レポート作成/outputs/&lt;実行日時&gt;/diff.html</code> を開いてください。</p>
-<p class="report-notice empty-notice">表示できる差分明細はありません。同じフォルダの <code>comparison.xlsm</code> で、比較結果と比較不可の有無を確認できます。</p>
+<body data-report="template">
+<header class="report-bar">
+  <div class="bar-inner">
+    <a class="report-name" href="#comparison">資材整合性チェック</a>
+    <nav class="report-switch" aria-label="レポートの表示切り替え">
+      <a data-report-tab="comparison" href="#comparison" aria-current="page">比較結果</a>
+      <a data-report-tab="difference" href="#difference">差分詳細</a>
+      <a data-report-tab="inputs" href="#inputs">比較に使ったデータ</a>
+    </nav>
+  </div>
+</header>
+<main class="integrated">
+<p class="report-notice template-notice">このファイルは比較レポートのひな形です。<code>5_比較レポート作成/outputs/&lt;実行日時&gt;/diff.html</code> を開いてください。</p>
+<div class="report-content">
+<section class="integrated-view" id="comparison-view" aria-labelledby="comparison-title">
+  <div class="view-heading"><h1 id="comparison-title">比較結果</h1><a href="#report-guide" class="guide-link">判定・状態の見方</a></div>
+  <div class="comparison-panel">
+    <div class="result-tools">
+      <label class="result-search-label">資材名<input id="result-search" type="search" placeholder="資材名で検索"/></label>
+      <label>区分<select id="result-category"><option value="">すべて</option><!-- RESULT_CATEGORIES --></select></label>
+      <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>比較不可</option></select></label>
+      <button id="full-hashes" type="button" aria-pressed="false">全ハッシュを表示</button>
+    </div>
+    <p class="result-total" id="comparison-count" aria-live="polite"></p>
+    <div class="table-frame result-frame"><!-- COMPARISON --></div>
+  </div>
+</section>
+<section class="integrated-view" id="difference-view" aria-labelledby="difference-title" data-differences="empty" hidden="hidden">
+<div class="view-heading"><h1 id="difference-title">差分詳細</h1></div>
+<p class="report-notice empty-notice">表示できる差分明細はありません。<a class="guide-link" href="#comparison">比較結果</a>で判定や比較不可の理由を確認できます。</p>
 <div class="report-layout">
 <nav class="directory" id="index" aria-labelledby="index-title">
 <div class="directory-head">
@@ -110,6 +218,45 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 <div>
 <!-- DIFFERENCES -->
 </div>
+</div>
+</section>
+<section class="integrated-view" id="inputs-view" aria-labelledby="inputs-title" hidden="hidden">
+<!-- INPUTS -->
+<details class="input-card guide" id="report-guide">
+  <summary>判定・状態の見方</summary>
+  <p>LOCALは、Gitの配布予定や、GitのSQLを反映した比較用データベースを表します。</p>
+  <div class="table-frame"><table class="report-table info-table">
+    <thead><tr><th scope="col">判定</th><th scope="col">表示の意味</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">一致</th><td>比較できた範囲で、資材の内容や有無が一致しています。</td></tr>
+      <tr><th scope="row">不一致</th><td>比較できた範囲で、資材の内容や有無が異なります。各環境の「差分を開く」で変更箇所に移動できます。</td></tr>
+      <tr><th scope="row">比較不可</th><td>行ごとの理由は「比較状況」欄に表示します。</td></tr>
+    </tbody>
+  </table></div>
+  <div class="table-frame"><table class="report-table info-table">
+    <thead><tr><th scope="col">ハッシュ・状態</th><th scope="col">比較に使うか</th><th scope="col">表示の意味</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">対象外</th><td>使わない</td><td>この環境の点検範囲に含まれません。</td></tr>
+      <tr><th scope="row">未収集</th><td>使わない</td><td>収集結果がないか、比較する資材の情報が含まれていません。</td></tr>
+      <tr><th scope="row">比較元なし</th><td>LOCAL欄は使わない</td><td>対象のJAR・ZIPは収集済みの環境同士で照合します。</td></tr>
+      <tr><th scope="row">なし</th><td>使う</td><td>収集した範囲やGitの配布予定に、その資材がありません。</td></tr>
+      <tr><th scope="row">あり</th><td>使う</td><td>環境にフォルダがあるか、Gitの配布予定にフォルダが含まれています。</td></tr>
+      <tr><th scope="row">ハッシュ値</th><td>使う</td><td>資材の内容から計算したSHA-256です。一覧には先頭12桁を表示します。「全ハッシュを表示」で64桁を確認できます。</td></tr>
+    </tbody>
+  </table></div>
+  <dl>
+    <dt>基準</dt><dd>LOCALを比較に使う行ではLOCALが基準です。それ以外は、比較に使える収集済み環境のうち表で最も左の環境が基準です。</dd>
+    <dt>資材日時</dt><dd>FILE・S3は最終更新日時（JST）、DB(DDL)のテーブルは作成日時（SQL Serverの時刻）です。</dd>
+    <dt>収集日時</dt><dd>各環境から点検用データを取得した日時（JST）です。</dd>
+    <dt>未取得</dt><dd>資材日時の記録がありません。</dd>
+    <dt>—</dt><dd>フォルダやDB(DML)など、日時を表示しない欄です。</dd>
+    <dt>!/</dt><dd>アーカイブ名と中のファイル名を区切ります。</dd>
+    <dt>（IT1）など</dt><dd>その行で比較する環境を表します。</dd>
+    <dt>table:・sequence:</dt><dd>DB(DDL)のテーブル定義とシーケンス定義を表します。DB(DML)のテーブル名は登録データを表します。</dd>
+    <dt>JAR・ZIP本体と内部</dt><dd>内部ファイルが一致していても、タイムスタンプや圧縮情報が違うと本体は不一致になることがあります。</dd>
+  </dl>
+</details>
+</section>
 </div>
 </main>
 <!-- REFERENCES -->
@@ -207,7 +354,7 @@ document.addEventListener('click', event => {
 
 function showCurrentDifference() {
     const entry = document.getElementById(location.hash.slice(1));
-    document.title = entry?.dataset.case ? entry.dataset.case + ' | 資材の差分詳細' : '資材の差分詳細';
+    document.title = entry?.dataset.case ? entry.dataset.case + ' | 資材整合性チェック' : '差分詳細 | 資材整合性チェック';
     currentLink?.removeAttribute('aria-current');
     currentLink = links.get(location.hash);
     if (!currentLink) return;
@@ -221,8 +368,103 @@ function showCurrentDifference() {
     if (itemBounds.top < listBounds.top) index.scrollTop += itemBounds.top - listBounds.top;
     else if (itemBounds.bottom > listBounds.bottom) index.scrollTop += itemBounds.bottom - listBounds.bottom;
 }
-window.addEventListener('hashchange', showCurrentDifference);
-showCurrentDifference();
+
+const resultRows = Array.from(document.querySelectorAll('#results tbody tr'));
+const resultSearch = document.getElementById('result-search');
+const resultCategory = document.getElementById('result-category');
+const resultVerdict = document.getElementById('result-verdict');
+const comparisonCount = document.getElementById('comparison-count');
+const hashToggle = document.getElementById('full-hashes');
+
+function filterResults() {
+    const query = normalize(resultSearch.value);
+    const totals = {'一致': 0, '不一致': 0, '比較不可': 0};
+    let visible = 0;
+    for (const row of resultRows) {
+        const match = normalize(row.dataset.asset).includes(query)
+            && (!resultCategory.value || row.dataset.category === resultCategory.value)
+            && (!resultVerdict.value || row.dataset.verdict === resultVerdict.value);
+        row.hidden = !match;
+        if (match) {
+            visible++;
+            totals[row.dataset.verdict]++;
+        }
+    }
+    if (!resultRows.length) comparisonCount.textContent = '比較対象の資材はありません。';
+    else if (!visible) comparisonCount.textContent = '絞り込み条件に一致する資材はありません。';
+    else comparisonCount.textContent = visible + '件表示（全' + resultRows.length + '件） · 一致 ' + totals['一致']
+        + ' ／ 不一致 ' + totals['不一致'] + ' ／ 比較不可 ' + totals['比較不可'];
+}
+resultSearch.addEventListener('input', filterResults);
+[resultCategory, resultVerdict].forEach(control => control.addEventListener('change', filterResults));
+hashToggle.addEventListener('click', () => {
+    const showFull = hashToggle.getAttribute('aria-pressed') !== 'true';
+    hashToggle.setAttribute('aria-pressed', String(showFull));
+    hashToggle.textContent = showFull ? '先頭12桁に戻す' : '全ハッシュを表示';
+    document.querySelectorAll('#results .hash-full').forEach(hash => {
+        hash.hidden = !showFull;
+        hash.previousElementSibling.hidden = showFull;
+    });
+});
+filterResults();
+
+const panels = new Map([
+    ['comparison', document.getElementById('comparison-view')],
+    ['difference', document.getElementById('difference-view')],
+    ['inputs', document.getElementById('inputs-view')]
+]);
+const tabs = document.querySelectorAll('[data-report-tab]');
+const scrollPositions = new Map();
+let activeView;
+let currentHash;
+history.scrollRestoration = 'manual';
+
+function renderReportLocation() {
+    const hash = location.hash.slice(1);
+    if (hash === currentHash) return;
+    currentHash = hash;
+    const destination = document.getElementById(hash);
+    const isDifference = destination?.classList.contains('entry');
+    const isGuide = hash === 'report-guide';
+    const isIndex = hash === 'index';
+    const nextView = isDifference || isIndex ? 'difference' : isGuide ? 'inputs' : panels.has(hash) ? hash : 'comparison';
+    const switched = activeView !== nextView;
+    if (switched) {
+        if (activeView) scrollPositions.set(activeView, window.scrollY);
+        for (const [name, panel] of panels) panel.hidden = name !== nextView;
+        for (const tab of tabs) {
+            if (tab.dataset.reportTab === nextView) tab.setAttribute('aria-current', 'page');
+            else tab.removeAttribute('aria-current');
+        }
+        activeView = nextView;
+    }
+    if (isDifference || isGuide || isIndex) {
+        if (isGuide) destination.open = true;
+        destination.scrollIntoView();
+        if (isDifference) destination.focus({preventScroll: true});
+    } else if (switched) window.scrollTo(0, scrollPositions.get(nextView) || 0);
+    if (nextView === 'difference') showCurrentDifference();
+    else document.title = panels.get(nextView).querySelector('h1').textContent + ' | 資材整合性チェック';
+}
+
+const reportBar = document.querySelector('.report-bar');
+function updateReportBarHeight() {
+    document.documentElement.style.setProperty('--bar-height', reportBar.offsetHeight + 'px');
+}
+new ResizeObserver(updateReportBarHeight).observe(reportBar);
+updateReportBarHeight();
+document.addEventListener('click', event => {
+    const link = event.target.closest('a[href^="#"]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!link.matches('[data-report-tab], .report-name, .guide-link, .open-diff, .index-list a, .return')) return;
+    event.preventDefault();
+    if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+    else currentHash = undefined;
+    renderReportLocation();
+});
+window.addEventListener('popstate', renderReportLocation);
+window.addEventListener('hashchange', renderReportLocation);
+if (document.body.dataset.report === 'generated') renderReportLocation();
 //]]>
 </script>
 </body>

@@ -120,8 +120,9 @@ if((Test-Path -LiteralPath (Join-Path (Split-Path $report -Parent) 'diff')) -or 
     throw 'A matching archive comparison must produce an empty difference index in diff.html.'
 }
 [xml]$emptyHtml=[IO.File]::ReadAllText((Join-Path (Split-Path $report -Parent) 'diff.html'))
-if(-not $emptyHtml.SelectSingleNode('//main[@data-report="empty"]')){
-    throw 'A generated report without differences must show the empty-report notice.'
+if(-not $emptyHtml.SelectSingleNode('//section[@id="difference-view" and @data-differences="empty"]') -or
+    -not $emptyHtml.SelectSingleNode('//section[@id="comparison-view"]//table[@id="results"]/tbody/tr')){
+    throw 'A matching report must keep its comparison results and offer an empty difference tab.'
 }
 Write-Host 'PASS: Git ZIP contents and reference-free JAR contents use their own comparison bases'
 

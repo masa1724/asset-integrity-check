@@ -15,6 +15,7 @@ param(
 . (Join-Path $PSScriptRoot '1_共通処理/Write-ExcelReport.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/InputInformation.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/DifferenceDetails.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/Write-HtmlReport.ps1')
 $stagingDirectory=$null;$reportLock=$null
 try {
     $locations=Get-ToolLocations
@@ -213,7 +214,6 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
-    $links=Write-DifferenceHtml $details
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
@@ -221,9 +221,12 @@ try {
     $reportEnvironments=$profiles
     if($refMeta){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
     $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
-    Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps
+    $createdJst=[DateTime]::UtcNow.AddHours(9)
+    $links=Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst
+    Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps $createdJst
     [IO.Directory]::Move($stagingDirectory,$runDirectory)
     $stagingDirectory=$null
+    Write-Host "HTML report: $(Join-Path $runDirectory 'diff.html')"
     Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsm')"
     if($different){Write-Host 'DIFFERENT';exit 1};if($uncomparedArchives){Write-Host 'UNCOMPARABLE: archive comparison requires two applicable sources and an existing archive.';exit 2};Write-Host 'MATCH';exit 0
 }catch{

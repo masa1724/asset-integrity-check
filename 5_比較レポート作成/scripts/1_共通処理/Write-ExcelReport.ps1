@@ -1,4 +1,4 @@
-﻿function Write-ExcelReport([string]$Path,[object[]]$Rows,[object[]]$Environments,$Inputs,$Links,$AssetTimestamps) {
+﻿function Write-ExcelReport([string]$Path,[object[]]$Rows,[object[]]$Environments,$Inputs,$Links,$AssetTimestamps,[DateTime]$CreatedJst=[DateTime]::UtcNow.AddHours(9)) {
     if(-not $Environments.Count -or $Environments.Count -gt 61){throw 'Excel reports support up to 60 target environments and LOCAL.'}
     $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
     $relationshipNs='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -36,11 +36,6 @@
             $count+=[Math]::Max(1,[Math]::Ceiling($units/[Math]::Max(1,$Width-2)))
         }
         return $count
-    }
-    function ConvertTo-Jst($Value) {
-        if(-not $Value -or ($Value -is [string] -and $Value -ceq '未収集')){return '未収集'}
-        $time=if($Value -is [DateTime]){$Value.ToUniversalTime()}elseif($Value -is [DateTimeOffset]){$Value.UtcDateTime}else{[DateTimeOffset]::Parse($Value,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime}
-        return $time.AddHours(9)
     }
     function Read-WorkbookPart([string]$Entry) {
         $reader=New-Object IO.StreamReader ($zip.GetEntry($Entry).Open())
@@ -127,7 +122,7 @@
             $cells=@(for($i=0;$i -lt $Headers.Count;$i++){
                 $value=$values[$i]
                 $style=$styles.Text
-                if($i -in $DateColumns){$value=if($value){ConvertTo-Jst $value}else{'—'};if($value -is [DateTime]){$style=$styles.Date}}
+                if($i -in $DateColumns){$value=if($value){ConvertTo-ReportJst $value}else{'—'};if($value -is [DateTime]){$style=$styles.Date}}
                 if(-not $value){$value='—'}
                 if($value -in @('—','設定なし','未収集')){$style=$styles.Muted}
                 if($value -isnot [DateTime]){$height=[Math]::Max($height,14*(Get-TextLines $value $inputWidths[$i])+4)}
@@ -260,7 +255,7 @@
             $inputRows.Add((New-Row 2 24 (New-Cell 'A2' $styles.Title '比較に使ったデータ')))
             $inputRows.Add((New-Row 3 14 @()))
             $inputRows.Add((New-Row 4 8 @()))
-            $inputRows.Add((New-Row 5 18 @((New-Cell 'A5' $styles.Text 'Excelの作成日時（JST）'),(New-Cell 'B5' $styles.Date ([DateTime]::UtcNow.AddHours(9))))))
+            $inputRows.Add((New-Row 5 18 @((New-Cell 'A5' $styles.Text 'Excelの作成日時（JST）'),(New-Cell 'B5' $styles.Date $CreatedJst))))
             $inputRows.Add((New-Row 6 8 @()))
             Add-InputTable $inputRows 'Git資材' @('リポジトリ名','用途','ブランチ名','コミット','DB最新化日時（JST）') $Inputs.GitRows @(4)
             $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
