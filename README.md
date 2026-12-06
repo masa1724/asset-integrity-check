@@ -544,6 +544,8 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 
 4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDを求められた場合は、対象configの `Common_EnvironmentId` を入力します。Linux収集では接続先ごとのSSHパスワードを入力すると、送信・収集・取得・一時フォルダ削除が自動で実行されます。
 
+   Linuxの収集では、SSHの `PATH` に `sqlcmd` がなければ、収集をログイン環境で起動し、Microsoftの標準インストール先 `/opt/mssql-tools18/bin` と `/opt/mssql-tools/bin` も探します。`MC_ERROR: missing sqlcmd` が出た場合は、収集先Linuxで同じSSHユーザーから `sqlcmd` を実行できるか確認してください。
+
    LinuxのDB収集で `sqlcmd` が失敗した場合は、Windowsの実行画面に出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
 
    `Collecting data table 3/10...` は、設定順で3番目のテーブルを読み始めたことを示します。SQL結果の書き出し後はFILE・S3の収集、圧縮、SFTPによる結果取得の順に進みます。

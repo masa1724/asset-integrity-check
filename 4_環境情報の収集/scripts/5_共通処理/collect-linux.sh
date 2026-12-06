@@ -6,6 +6,14 @@ export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
+if ! command -v sqlcmd >/dev/null 2>&1; then
+    for sqlcmd_dir in /opt/mssql-tools18/bin /opt/mssql-tools/bin; do
+        if [[ -f $sqlcmd_dir/sqlcmd && -x $sqlcmd_dir/sqlcmd ]]; then
+            export PATH="$sqlcmd_dir:$PATH"
+            break
+        fi
+    done
+fi
 for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date cp mv tar gzip; do
     command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
 done

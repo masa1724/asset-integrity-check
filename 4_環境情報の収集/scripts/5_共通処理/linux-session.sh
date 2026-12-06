@@ -147,7 +147,10 @@ listener=$!
 exec 3<&-
 mkdir -m 700 -- "$root/payload"
 tar -xzf "$root/payload.tar.gz" -C "$root/payload"
-ASSET_CHECK_RUN_ID=$run_id ASSET_CHECK_RUN_ROOT=$root bash "$root/payload/scripts/linux/collect-linux.sh" "$environment" </dev/null >&2 &
+worker_options=()
+# The SSH command may lack the PATH set by the user's login profile.
+if ! command -v sqlcmd >/dev/null 2>&1; then worker_options+=(--login); fi
+ASSET_CHECK_RUN_ID=$run_id ASSET_CHECK_RUN_ROOT=$root bash "${worker_options[@]}" "$root/payload/scripts/linux/collect-linux.sh" "$environment" </dev/null >&2 &
 worker=$!
 wait "$worker"
 checksum=$(sha256sum < "$root/work/result.tar.gz")
