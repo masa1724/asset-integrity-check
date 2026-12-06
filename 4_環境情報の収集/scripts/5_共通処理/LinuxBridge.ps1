@@ -140,10 +140,11 @@ function Invoke-LinuxCollection($Context,$Sql,[string[]]$Scopes,$Info) {
         Read-LinuxSshCredentials $settings
         $connection = @{
             Directory=$runtime.Runtime; Settings=$settings; Ssh=$ssh; Sftp=$sftp
-            AskPass=(Join-Path $runtime.Runtime 'askpass.exe')
+            # Windows OpenSSH can fail to spawn askpass from a non-ASCII absolute path.
+            AskPass='.\askpass.exe'
         }
         Write-LinuxSshConfig $settings (Join-Path $runtime.Runtime 'ssh_config')
-        New-LinuxAskPass $connection.AskPass
+        New-LinuxAskPass (Join-Path $connection.Directory $connection.AskPass)
 
         $supervisorPath = Join-Path $collectionRoot '5_共通処理/linux-session.sh'
         $supervisor = [IO.File]::ReadAllText($supervisorPath).Replace("`r`n", "`n")

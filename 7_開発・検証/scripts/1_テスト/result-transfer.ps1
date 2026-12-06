@@ -42,6 +42,8 @@ static class TransferStub
         try
         {
             Check(Environment.GetEnvironmentVariable("SSH_ASKPASS_REQUIRE") == "force", "Askpass was not forced.");
+            Check(Environment.GetEnvironmentVariable("SSH_ASKPASS") == @".\askpass.exe",
+                "Askpass must be explicit and relative to the working directory.");
             if (Environment.GetEnvironmentVariable("ASSET_CHECK_Second_LOGIN") != null)
                 Prompt("collector@target.example.invalid's password: ", " target-\u65e5 \n");
             Prompt("operator@relay.example.invalid's password: ", "relay-dummy\n");
