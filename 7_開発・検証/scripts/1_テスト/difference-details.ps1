@@ -17,19 +17,21 @@ foreach($case in 1..100){
     $right=[string[]]@(1..($random.Next(1,14))|ForEach-Object{[string]$random.Next(0,5)})
     $matrix=New-Object 'int[,]' ($left.Length+1),($right.Length+1)
     for($i=$left.Length-1;$i -ge 0;$i--){for($j=$right.Length-1;$j -ge 0;$j--){$matrix[$i,$j]=if($left[$i] -ceq $right[$j]){1+$matrix[($i+1),($j+1)]}else{$down=$matrix[($i+1),$j];$across=$matrix[$i,($j+1)];[Math]::Max($down,$across)}}}
-    $result=[AssetIntegrityDiff.Engine]::Compare($left,$right,200)
+    $result=[AssetIntegrityDiff.Engine]::Compare($left,$right)
     $changes=@($result.Edits|Where-Object{$_.Kind -ne ' '})
-    if($result.Reason -or $changes.Count -ne ($left.Length+$right.Length-2*$matrix[0,0])){throw 'The difference is not a minimal edit script.'}
+    if(-not $result.Exact -or $changes.Count -ne ($left.Length+$right.Length-2*$matrix[0,0])){throw 'The difference is not a minimal edit script.'}
     $deleted=@{};$inserted=@{}
     foreach($edit in $changes){if($edit.Kind -eq '-'){$deleted[$edit.LeftLine]=$true}else{$inserted[$edit.RightLine]=$edit.Text}}
     $oldIndex=1;$rebuilt=@(for($j=1;$j -le $right.Length;$j++){if($inserted.ContainsKey($j)){$inserted[$j]}else{while($deleted.ContainsKey($oldIndex)){$oldIndex++};$left[$oldIndex-1];$oldIndex++}})
     if(($rebuilt -join '|') -cne ($right -join '|')){throw 'The edit script does not reconstruct the target.'}
 }
-if(-not [AssetIntegrityDiff.Engine]::Compare([string[]]@('old'),[string[]]@('new'),1).Reason){throw 'A replacement needs two changed lines.'}
-if([AssetIntegrityDiff.Engine]::Compare([string[]]@('old'),[string[]]@('new'),2).Reason){throw 'The exact line-count boundary was excluded.'}
-if([AssetIntegrityDiff.Engine]::Compare([string[]]@(),[string[]]@(),1).Edits.Count){throw 'Empty files differ.'}
-if([AssetIntegrityDiff.Engine]::Compare([string[]]@(),[string[]]@('added'),1).Edits.Count -ne 1){throw 'Insertion into an empty file was omitted.'}
-Write-Host 'PASS: independent edit-script oracle, reconstruction and line-count boundaries'
+if([AssetIntegrityDiff.Engine]::Compare([string[]]@(),[string[]]@()).Edits.Count){throw 'Empty files differ.'}
+if([AssetIntegrityDiff.Engine]::Compare([string[]]@(),[string[]]@('added')).Edits.Count -ne 1){throw 'Insertion into an empty file was omitted.'}
+$largeLeft=[string[]](@('old')+(@('same')*20000))
+$largeRight=[string[]](@('new')+(@('same')*20000))
+$largeText=[AssetIntegrityDiff.Engine]::Compare($largeLeft,$largeRight)
+if(-not $largeText.Exact -or $largeText.Edits.Count -ne 2 -or $largeText.CommonSuffix -ne 20000){throw 'A file over 20,000 lines lost its difference.'}
+Write-Host 'PASS: independent edit-script oracle, reconstruction and source files longer than 20,000 lines'
 
 function New-FileFixture([string]$Kind,[string]$Name,[byte[]]$Bytes,[switch]$HashOnly){
     $key=Get-HexKey $Name;$hash=Get-BytesSha $Bytes
@@ -59,7 +61,8 @@ foreach($side in @('left','right')){
     $records+=@(New-FileFixture F 'app/data.bin' ([byte[]]@(1,$(if($side -eq 'left'){2}else{3}))) -HashOnly)
     $records+=@(New-FileFixture F 'app/legacy.conf' ([byte[]]@(130,$(if($side -eq 'left'){160}else{162}))))
     $records+=@(New-FileFixture F 'app/long.txt' (Text-Bytes ($(if($side -eq 'left'){'a'}else{'b'})*201)))
-    $many=@(1..110|ForEach-Object{($(if($side -eq 'left'){'old'}else{'new'}))+$_}) -join "`n"
+    $prefix=if($side -eq 'left'){'old'}else{'new'}
+    $many=(@(1..600|ForEach-Object{$prefix+$_})+@('common anchor')+@(601..1200|ForEach-Object{$prefix+$_})) -join "`n"
     $records+=@(New-FileFixture F 'app/many.txt' (Text-Bytes $many))
     $records+=@(New-DbRecord D 'table:[dbo].[Example]' ('{"columns":[{"name":"Code","type_name":"'+$(if($side -eq 'left'){'int'}else{'bigint'})+'"}]}'))
     $records+=@(New-DbRecord D 'sequence:[dbo].[ExampleSequence]' ('{"increment_value":"'+$(if($side -eq 'left'){'1'}else{'2'})+'"}'))
@@ -75,12 +78,12 @@ $rows=@(foreach($key in $keys){
     $asset=if($leftAssets.ContainsKey($key)){$leftAssets[$key]}else{$rightAssets[$key]}
     [pscustomobject]@{Key=$key;Scope=$asset.Scope;Category=$asset.Category;Name=$asset.Name;Reference='未収集';EnvironmentHashes=@{IT1=$(if($leftAssets.ContainsKey($key)){$leftAssets[$key].Hash}else{'（なし）'});IT2=$(if($rightAssets.ContainsKey($key)){$rightAssets[$key].Hash}else{'（なし）'})}}
 })
-$details=New-DifferenceReport $rows $sources $output 200
+$details=New-DifferenceReport $rows $sources $output
 if(@($details.Rows|Where-Object{$_.Name -eq 'app/same.txt'}).Count){throw 'An unchanged file was included.'}
 foreach($expected in @('app/changed.conf','app/added.txt','app/removed.txt','app/empty-added.txt','table:[dbo].[Example]','sequence:[dbo].[ExampleSequence]','[dbo].[CodeMaster]','assets/settings.json','assets/empty/（0byteマーカー）')){
     if(-not @($details.Rows|Where-Object{$_.Name -ceq $expected}).Count){throw "A changed asset was omitted: $expected"}
 }
-foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/long.txt';Text='200文字'},@{Name='app/legacy.conf';Text='文字コード'},@{Name='app/data.bin';Text='本文未収集'},@{Name='app/newline.txt';Text='バイト列'},@{Name='app/bom.txt';Text='バイト列'},@{Name='app/empty-added.txt';Text='有無'})){
+foreach($check in @(@{Name='app/legacy.conf';Text='文字コード'},@{Name='app/data.bin';Text='本文未収集'},@{Name='app/newline.txt';Text='バイト列'},@{Name='app/bom.txt';Text='バイト列'},@{Name='app/empty-added.txt';Text='有無'})){
     $row=@($details.Rows|Where-Object{$_.Name -ceq $check.Name})[0]
     if(-not $row.Position.Contains($check.Text)){throw ('Incorrect fallback: '+$check.Name)}
 }
@@ -122,6 +125,8 @@ if((($tabs | ForEach-Object InnerText) -join '|') -cne '比較結果|差分詳�
 $summaryRows=$html.SelectNodes('//table[@id="results"]/tbody/tr')
 if($summaryRows.Count -ne $reportRows.Count -or
     -not $html.SelectSingleNode('//input[@id="result-search"]') -or
+    -not $html.SelectSingleNode('//input[@id="result-summary"]') -or
+    -not $html.SelectSingleNode('//table[@id="results"]/thead/tr/th[.="差分概要"]') -or
     -not $html.SelectSingleNode('//select[@id="result-category"]/option[.="FILE"]') -or
     -not $html.SelectSingleNode('//select[@id="result-verdict"]/option[.="不一致"]')){
     throw 'The comparison tab must list the same assets with search and filter controls.'
@@ -158,6 +163,11 @@ if(-not $index -or -not $index.SelectSingleNode(".//input[@id='search']") -or -n
 }
 $indexIds=@($index.SelectNodes(".//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
 if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index links and details point to different sections.'}
+$nestedFile=$index.SelectSingleNode('.//summary[@title="app/one/shared.txt"]')
+if(-not $nestedFile -or $nestedFile.SelectSingleNode('.//span[@class="index-name"]').InnerText -cne 'shared.txt' -or
+    $nestedFile.SelectSingleNode('.//span[@class="index-path"]').InnerText -cne 'app/one/'){
+    throw 'The difference index must show the filename separately and provide the full path.'
+}
 $timeout=@($pages|Where-Object Name -CEQ 'app/timeout.conf')[0]
 if(-not $timeout.Html.SelectSingleNode(".//pre/del[.='3']") -or -not $timeout.Html.SelectSingleNode(".//pre/ins[.='6']")){
     throw 'Inline changes must highlight the replaced characters.'
@@ -254,16 +264,29 @@ $withSuffix=[AssetIntegrityDiff.Engine]::HighlightLinePair('x=ABCDEFGHIJK;','x=q
 if($withSuffix[0] -cne 'x=<del>ABCDEFGHIJK</del>;' -or $withSuffix[1] -cne 'x=<ins>q</ins>;'){
     throw 'A large replacement must preserve both shared edges.'
 }
-$summaries=@($html.SelectNodes('//article//p[@class="difference-summary"]'))
-if($summaries.Count -ne $pages.Count -or -not ($summaries.InnerText -cmatch '改行コード・BOM等のバイト列が異なります。') -or
-    -not ($summaries.InnerText -cmatch 'IT1 → IT2・内容変更')){
-    throw 'Difference details must include the comparison direction and the reason for a byte-only difference.'
+$differenceReason='改行コード・BOM等のバイト列が異なります。'
+foreach($name in @('app/bom.txt','app/newline.txt')){
+    $page=@($pages | Where-Object Name -CEQ $name)[0]
+    $summary=$html.SelectSingleNode("//table[@id='results']//tr[@data-asset='$name']/td[@class='comparison-summary']/ul/li")
+    if(-not $summary -or $summary.InnerText -cne "IT1 → IT2・内容変更。$differenceReason" -or
+        [regex]::Matches($page.Text,[regex]::Escape($differenceReason)).Count -ne 1 -or
+        -not $page.Html.SelectSingleNode('.//tr[@class="diff-info"]')){
+        throw 'A byte-only difference needs one reason in each tab and per-side encoding details.'
+    }
+}
+$largePage=@($pages|Where-Object Name -CEQ 'app/many.txt')[0]
+if($largePage.Html.SelectNodes('.//tr[contains(@class,"change-line")]').Count -ne 1200 -or
+    -not $largePage.Text.Contains('区間内をまとめて置換') -or -not $largePage.Text.Contains('common anchor') -or
+    -not $largePage.Text.Contains('old1200') -or -not $largePage.Text.Contains('new1200')){
+    throw 'A difference over the exact search budget must retain common anchors and display all changed lines.'
+}
+$longLinePage=@($pages|Where-Object Name -CEQ 'app/long.txt')[0]
+if($longLinePage.Html.SelectSingleNode('.//td[@class="diff-removed"]/pre').InnerText -cne ('a'*201) -or
+    $longLinePage.Html.SelectSingleNode('.//td[@class="diff-added"]/pre').InnerText -cne ('b'*201)){
+    throw 'A line longer than 200 characters must be rendered in full.'
 }
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
 Write-Host 'PASS: integrated HTML tabs, result table, detail links and input metadata'
-if([AssetIntegrityDiff.Engine]::Compare([string[]]@('old'),[string[]]@('new'),[int]::MaxValue).Reason){
-    throw 'A large configured limit changed a small valid comparison.'
-}
 $manyLeft=New-Object 'Collections.Generic.List[string]';$manyRight=New-Object 'Collections.Generic.List[string]'
 $manyRows=New-Object 'Collections.Generic.List[object]'
 $manyInfo=[string[]]@(New-InfoRecords 'environment' @{Type='Environment';Server='test-sql';Database='app';FileRoots=@{app='/opt/app'};S3Roots=@{}})
@@ -279,9 +302,9 @@ $manySources=@(
     (New-DifferenceSource IT1 IT1 $manyLeftSnapshot (Get-SnapshotAssets $manyLeftSnapshot) @('files'))
     (New-DifferenceSource IT2 IT2 $manyRightSnapshot (Get-SnapshotAssets $manyRightSnapshot) @('files'))
 )
-$manyDetails=New-DifferenceReport $manyRows.ToArray() $manySources (Join-Path $output 'over-2000') 3000
+$manyDetails=New-DifferenceReport $manyRows.ToArray() $manySources (Join-Path $output 'over-2000')
 if($manyDetails.Rows.Count -ne 2001 -or $manyDetails.Rows[-1].BlockIndex -lt 0){
     throw 'The report omitted detailed differences after the first 2,000 rows.'
 }
-Write-Host 'PASS: more than 2,000 detailed rows and configured limits above 2,000 without oversized trace allocation'
+Write-Host 'PASS: more than 2,000 assets and detailed comparison without a row-count cap'
 Write-Host "All difference checks passed. Report: $report"

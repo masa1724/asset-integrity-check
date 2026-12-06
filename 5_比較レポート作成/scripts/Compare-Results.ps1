@@ -250,8 +250,6 @@ try {
         $rows+=[pscustomobject]$row
     }
     $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
-    $maxLines=200
-    if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines は整数を指定してください。'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
     if($refSnapshot){
         $localScopes=if($refMeta){$refMeta.Scopes}else{@('s3')}
@@ -265,7 +263,7 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 7
-    $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
+    $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)

@@ -114,9 +114,6 @@
     # ===== 追加設定（必要な場合だけコメントを外す） =====
     # 環境間だけで比較する場合。省略時はローカル資材も収集します。
     # Compare_CollectLocal = $false
-    # 1資材・比較先あたりの変更行数の上限。省略時は200行。1以上の整数で指定します。
-    # レポート全体の2,000行制限はありません。
-    # Compare_DiffMaxLines = 500
     # JAR内の差分クラスを逆コンパイルするEclipse。eclipse.exe があるフォルダを指定します。
     # Eclipseには Enhanced Class Decompiler の CFR が必要です。
     # 省略時はPATHのeclipse.exe、次に %LOCALAPPDATA%/Programs/Eclipse とその直下を検索します。

@@ -39,6 +39,7 @@ $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
 $local.TrustServerCertificate=$true
 $local.GitSources=@()
+$local.DiffMaxLines=1 # Earlier configurations remain usable without limiting the HTML.
 $local.FileSets=@(@{Id='app';SourcePath=(Join-Path $repo 'deploy/linux')});$local.S3Sets=@(@{Id='assets';SourcePath=(Join-Path $repo 'deploy/s3');Markers=@('empty/')})
 Write-TestConfig $local
 & (Join-Path $scripts '2_Git資材の取得/scripts/Sync-GitSources.ps1') -ConfigDirectory $configs *> (Join-Path $testRoot 'ddl-selection.log')
@@ -288,7 +289,7 @@ Test-Compare 0 -Files @($results[1]) -NoLocal
 $legacyArchive=Join-Path $testRoot 'legacy.zip'
 Write-SnapshotZip $legacyArchive (@('V|2',('P|'+$planId),'E|IT1','C|ddl,data,files,s3',('U|'+[DateTime]::UtcNow.ToString('o'))) + $referenceRecords)
 Test-Compare 2 -Files @($legacyArchive,$results[2]) -NoLocal
-if(-not [IO.File]::ReadAllText((Join-Path $testRoot 'last-compare.log')).Contains('収集結果のヘッダーを読み取れません')){throw 'The old collection format was not rejected explicitly.'}
+if(-not [IO.File]::ReadAllText((Join-Path $testRoot 'last-compare.log')).Contains('収集結果の先頭にJSONヘッダーがありません')){throw 'The old collection format was not rejected explicitly.'}
 $baselineBytes=[IO.File]::ReadAllBytes($baselinePath)
 try{
     $original=[Text.Encoding]::UTF8.GetString($baselineBytes)
@@ -322,6 +323,16 @@ if($sequenceRow.Count -ne 1 -or $sequenceRow[0].F -cne '（なし）'){throw 'A 
 Write-Host 'PASS: foreign key definition changes, sequence definition changes and missing sequence detection'
 $changed=Replace-FileRecord $referenceRecords F 'app/app.conf' ([Text.Encoding]::UTF8.GetBytes('DIFFERENT'))
 [void](Save-Result IT2 $changed);Test-Compare 1 -Files @($results[1],$results[2]) -NoLocal
+try{
+    [void](Save-Result IT1 $changed);Test-Compare 1
+    $fileRow=Get-ReportRows $report | Where-Object B -CEQ 'app/app.conf'
+    $summaries=@($fileRow.Element.SelectNodes('./td[@class="comparison-summary"]/ul/li') | ForEach-Object InnerText)
+    $filePages=@(Get-ReportDifferencePages $report | Where-Object Name -CEQ 'app/app.conf')
+    if((Compare-Object $summaries @('Git正本 → IT1・内容変更','Git正本 → IT2・内容変更') -CaseSensitive) -or
+        $filePages.Count -ne 2 -or $filePages.Where({-not $_.Html.SelectSingleNode('.//tr[contains(@class,"change-line")]')}).Count){
+        throw 'Each changed environment must have a summary and full line differences despite an old DiffMaxLines setting.'
+    }
+}finally{[void](Save-Result IT1 $referenceRecords)}
 $withoutMarker=@($referenceRecords|Where-Object{-not $_.StartsWith('Z|')})
 [void](Save-Result IT2 $withoutMarker);Test-Compare 1
 if(-not @(Get-ReportRows $report|Where-Object{$_.B.EndsWith('（0byteマーカー）') -and $_.F -eq '（なし）'}).Count){throw 'Missing S3 marker was not detected.'}

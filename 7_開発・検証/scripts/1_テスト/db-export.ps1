@@ -18,7 +18,7 @@ function New-ValueRecords([string]$Name,[string[]]$Values) {
 function Assert-ExportValues([string]$Name,$Snapshot,[string[]]$Values) {
     $records=@($Snapshot.Records|Where-Object{$_.Kind -ceq 'M' -and $_.Name -ceq $Name})
     if($records.Count -ne $Values.Count){throw 'DML row count changed.'}
-    $details=New-DifferenceReport @() @() $output 3000
+    $details=New-DifferenceReport @() @() $output
     $source=New-DifferenceSource TEST TEST $Snapshot (Get-SnapshotAssets $Snapshot) @('data')
     $content=Get-DifferenceContent $details $source ('M|'+(Get-HexKey $Name)) $Name $Name
     $display=$content.Text|ConvertFrom-Json

@@ -3,11 +3,11 @@
     return [Net.WebUtility]::HtmlEncode([string]$Value)
 }
 
-function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$Links,$AssetTimestamps) {
+function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$EntriesByAsset,$AssetTimestamps) {
     $columnCount=$Environments.Count
-    $minWidth=450+155*$columnCount
-    $Writer.WriteLine('<table id="results" class="report-table result-table" style="min-width:'+ $minWidth +'px"><colgroup><col class="kind-col"/><col class="name-col"/><col class="decision-col"/><col class="status-col"/><col span="'+$columnCount+'" class="environment-col"/></colgroup>')
-    $Writer.WriteLine('<thead><tr><th scope="col">区分</th><th scope="col">資材名</th><th scope="col">判定</th><th scope="col">比較状況</th>')
+    $minWidth=700+155*$columnCount
+    $Writer.WriteLine('<table id="results" class="report-table result-table" style="min-width:'+ $minWidth +'px"><colgroup><col class="kind-col"/><col class="name-col"/><col class="decision-col"/><col class="status-col"/><col class="summary-col"/><col span="'+$columnCount+'" class="environment-col"/></colgroup>')
+    $Writer.WriteLine('<thead><tr><th scope="col">区分</th><th scope="col">資材名</th><th scope="col">判定</th><th scope="col">比較状況</th><th scope="col">差分概要</th>')
     foreach($environment in $Environments){
         $label=if($environment.Name -ceq 'LOCAL'){'Git正本（LOCAL）'}else{$environment.Name}
         $Writer.WriteLine('<th scope="col" class="environment-title" data-environment="'+(Get-HtmlReportText $environment.Name)+'">'+(Get-HtmlReportText $label)+'<small>ハッシュ・状態 ／ 資材日時</small></th>')
@@ -25,12 +25,17 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$L
         $comparisonDetail=$row.Reason
         if(-not $comparisonDetail -and $row.Participants.Count){$comparisonDetail=($row.Participants -join '・')+'で比較'}
         $Writer.WriteLine('<tr data-asset="'+$name+'" data-category="'+$category+'" data-verdict="'+$verdict+'"><td class="asset-kind">'+$category+'</td><th scope="row" class="asset-name">'+$name+'</th><td><span class="verdict '+$verdictClasses[$row.Status]+'">'+$verdict+'</span></td><td class="comparison-status">'+(Get-HtmlReportText $comparisonDetail)+'</td>')
+        $assetEntries=$EntriesByAsset[$row.Key]
+        if($assetEntries){
+            $Writer.WriteLine('<td class="comparison-summary"><ul>')
+            foreach($entry in $assetEntries.Values){$Writer.WriteLine('<li>'+$entry.Summary+'</li>')}
+            $Writer.WriteLine('</ul></td>')
+        }else{$Writer.WriteLine('<td class="comparison-summary">—</td>')}
         $assetTime=$AssetTimestamps[$row.Key]
         for($i=0;$i -lt $columnCount;$i++){
             $id=$Environments[$i].Name
             $hash=[string]$(if($id -ceq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$id]})
-            $anchor=$null
-            [void]$Links.TryGetValue(($row.Key+'|'+$id),[ref]$anchor)
+            $anchor=if($assetEntries -and $assetEntries.Contains($id)){$assetEntries[$id].Anchor}
             $tone=if($hash -in @('（点検対象外）','（比較元なし）','未収集')){' inactive-cell'}
                   elseif($anchor -or ($row.Status -ceq '不一致' -and $hash -cne $row.BasisHash)){' changed-cell'}else{''}
             $Writer.WriteLine('<td class="environment-cell'+$tone+'" data-environment="'+(Get-HtmlReportText $id)+'">')
@@ -56,6 +61,13 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$L
     $Writer.WriteLine('</tbody></table>')
 }
 
+function Write-HtmlIndexGroupStart($Writer,[string]$Name) {
+    $separator=$Name.TrimEnd('/').LastIndexOf('/')
+    $leaf=Get-HtmlReportText $Name.Substring($separator+1)
+    $path=if($separator -ge 0){'<span class="index-path">'+(Get-HtmlReportText $Name.Substring(0,$separator+1))+'</span>'}else{''}
+    $Writer.WriteLine('<li class="index-group"><details open="open"><summary title="'+(Get-HtmlReportText $Name)+'"><span class="index-heading"><span class="index-name">'+$leaf+'</span>'+$path+'</span></summary><ul>')
+}
+
 function Write-HtmlInputTable($Writer,[string]$Title,[string[]]$Headers,[object[]]$Rows,[int[]]$DateColumns=@()) {
     $Writer.WriteLine('<section class="input-card"><h2>'+(Get-HtmlReportText $Title)+'</h2><div class="table-frame"><table class="report-table info-table"><thead><tr>')
     foreach($label in $Headers){$Writer.WriteLine('<th scope="col">'+(Get-HtmlReportText $label)+'</th>')}
@@ -74,19 +86,26 @@ function Write-HtmlInputTable($Writer,[string]$Title,[string[]]$Headers,[object[
 }
 
 function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inputs,$AssetTimestamps,[DateTime]$CreatedJst) {
-    $links=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $entriesByAsset=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $anchors=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $previewRefs=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $entries=@(foreach($group in ($Details.Rows | Group-Object -CaseSensitive -Property { $_.Key+'|'+$_.TargetId })){
         $pair=$group.Group[0]
         $anchor='diff-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($group.Name))).Substring(0,16).ToLowerInvariant()
         if(-not $anchors.Add($anchor)){throw 'HTML内の差分リンク先が重複しています。'}
-        $links.Add($group.Name,$anchor)
-        [pscustomobject]@{
+        if(-not $entriesByAsset.ContainsKey($pair.Key)){
+            $entriesByAsset[$pair.Key]=[Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        }
+        $typeLabel=if($pair.Type -eq 'presence'){'片側のみ'}else{'内容変更'}
+        $summary=$pair.Basis+' → '+$pair.Target+'・'+$typeLabel
+        if($pair.Position){$summary+='。'+$pair.Position}
+        $entry=[pscustomobject]@{
             Anchor=$anchor;Pair=$pair;Rows=$group.Group;Title=[Net.WebUtility]::HtmlEncode($pair.Name)
             Comparison=[Net.WebUtility]::HtmlEncode($pair.Category+' '+$pair.Basis+' → '+$pair.Target)
-            TypeLabel=if($pair.Type -eq 'presence'){'片側のみ'}else{'内容変更'}
+            TypeLabel=$typeLabel;Summary=Get-HtmlReportText $summary
         }
+        $entriesByAsset[$pair.Key].Add($pair.TargetId,$entry)
+        $entry
     })
     $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DifferenceReport.html'))
     $sections=[regex]::Split($template,'<!-- (?:RESULT_CATEGORIES|COMPARISON|ENVIRONMENTS|CATEGORIES|INDEX|DIFFERENCES|INPUTS|REFERENCES) -->')
@@ -103,7 +122,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $writer.WriteLine('<option>'+(Get-HtmlReportText $category)+'</option>')
         }
         $writer.Write($sections[1])
-        Write-HtmlComparison $writer $Rows $Environments $links $AssetTimestamps
+        Write-HtmlComparison $writer $Rows $Environments $entriesByAsset $AssetTimestamps
         $writer.Write($sections[2].Replace('data-differences="empty"',('data-differences="'+$differenceState+'"')))
         foreach($id in @($entries | ForEach-Object {$_.Pair.TargetId} | Sort-Object -Unique)){
             $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($id)+'</option>')
@@ -117,12 +136,12 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $pair=$owner.Group[0].Pair
             $archive=$owner.Group.Where({$_.Pair.TargetKey -cne $_.Pair.OwnerKey},'First').Count -gt 0
             $groupName=if($archive){$pair.OwnerName}else{$pair.AssetName}
-            $writer.WriteLine('<li class="index-group"><details open="open"><summary>'+[Net.WebUtility]::HtmlEncode($groupName)+'</summary><ul>')
+            Write-HtmlIndexGroupStart $writer $groupName
             if($archive){
                 $assets=@($owner.Group | Group-Object -CaseSensitive -Property {$_.Pair.TargetKey})
                 foreach($asset in $assets | Sort-Object @{Expression={$_.Name -cne $owner.Name}},@{Expression={$_.Group[0].Pair.AssetName}}){
                     $label=if($asset.Name -ceq $owner.Name){'本体'}else{$asset.Group[0].Pair.AssetName.Substring($groupName.Length+2)}
-                    $writer.WriteLine('<li class="index-group"><details open="open"><summary>'+[Net.WebUtility]::HtmlEncode($label)+'</summary><ul>')
+                    Write-HtmlIndexGroupStart $writer $label
                     Write-DifferenceIndexLinks $writer $asset.Group
                     $writer.WriteLine('</ul></details></li>')
                 }
@@ -138,9 +157,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
             $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'" tabindex="-1">')
             $writer.WriteLine('<table class="diff-table"><colgroup><col class="line-column"/><col/></colgroup><colgroup><col class="line-column"/><col/></colgroup><thead>')
-            $summary=$pair.Basis+' → '+$pair.Target+'・'+$entry.TypeLabel
-            if($pair.BlockIndex -lt 0 -and $pair.Position){$summary+='。'+$pair.Position}
-            $writer.WriteLine('<tr><td class="entry-title-cell" colspan="4"><header class="entry-title"><h2>'+$entry.Title+'</h2><p class="difference-summary"><strong>差分概要</strong> '+(Get-HtmlReportText $summary)+'</p>')
+            $writer.WriteLine('<tr><td class="entry-title-cell" colspan="4"><header class="entry-title"><h2>'+$entry.Title+'</h2><p class="difference-summary"><strong>差分概要</strong> '+$entry.Summary+'</p>')
             if($entry.Rows.Where({$_.BlockIndex -ge 0 -and ($_.Before -or $_.After)},'First').Count){
                 $writer.WriteLine('<div class="line-view" role="group" aria-label="共通行の表示"><button type="button" data-line-view="near" aria-pressed="false">前後2行を表示</button><button type="button" data-line-view="full" aria-pressed="false">全文を表示</button></div>')
             }

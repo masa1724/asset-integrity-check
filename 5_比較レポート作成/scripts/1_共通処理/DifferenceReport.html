@@ -17,7 +17,7 @@ button, input, select { font: inherit; }
 body[data-report="template"] .template-notice, #difference-view[data-differences="empty"] .empty-notice { display: block; }
 body[data-report="template"] .report-bar, body[data-report="template"] .report-content,
 #difference-view[data-differences="empty"] .report-layout { display: none; }
-.report-layout { display: grid; grid-template-columns: clamp(15rem, 24vw, 22rem) minmax(0, 1fr); align-items: start; gap: 1.25rem; margin-top: 1.45rem; }
+.report-layout { display: grid; grid-template-columns: clamp(14rem, 20vw, 18.5rem) minmax(0, 1fr); align-items: start; gap: .8rem; margin-top: 1.45rem; }
 .directory, .entry { background: #fff; border: 1px solid #d9e1e7; border-radius: .65rem; }
 .directory { position: sticky; top: 1rem; display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
 .directory-head { flex: none; padding: 1rem 1rem .7rem; }
@@ -28,14 +28,17 @@ label { display: flex; flex-direction: column; gap: .25rem; font-size: .92rem; }
 input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-radius: .35rem; background: white; color: inherit; padding: .45rem .6rem; }
 .index-list { overflow: auto; min-height: 0; list-style: none; margin: 0; padding: 0 .5rem .5rem; }
 .index-list ul { list-style: none; margin: .15rem 0 .35rem .65rem; padding-left: .45rem; border-inline-start: 1px solid #d9e1e7; }
-.index-group > details > summary { padding: .45rem .35rem; overflow-wrap: anywhere; color: #203343; font-size: .92rem; font-weight: 600; }
+.index-group > details > summary { padding: .4rem .3rem; color: #203343; font-size: .92rem; font-weight: 600; }
+.index-heading { display:inline-grid; max-width:calc(100% - 1.25em); vertical-align:top; }
+.index-name,.index-path { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.index-path { color:#526878; font-size:.75rem; font-weight:400; }
 .index-list li + li { margin-top: .12rem; }
 .index-list a { display: block; border-inline-start: 3px solid transparent; border-radius: .3rem; padding: .55rem .6rem; overflow-wrap: anywhere; text-decoration: none; font-size: .92rem; }
 .index-list a:hover { background: #f0f5f8; }
 .index-list a[aria-current="location"] { color: #143f5f; border-inline-start-color: #226991; background: #e6f1f8; font-weight: 600; }
 .index-list a:focus-visible { outline: 2px solid #226991; outline-offset: -2px; }
 .index-list small { display: block; color: #526878; margin-top: .15rem; }
-.entry { margin-bottom: 1.35rem; padding: 1.2rem 1.35rem; scroll-margin-top: 1rem; }
+.entry { margin-bottom: 1.35rem; padding: .8rem .85rem; scroll-margin-top: 1rem; }
 .entry:target { border-color: #226991; box-shadow: 0 0 0 2px #bed8e7; }
 .entry-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .8rem; }
 .entry-title p { grid-column: 1; color: #526878; margin: .32rem 0 .82rem; }
@@ -71,7 +74,6 @@ input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-rad
 .context-control button::before { content: "▸"; margin-inline-end: .35rem; }
 .context-control button[aria-expanded="true"]::before { content: "▾"; }
 .context-control button:hover { text-decoration: underline; }
-.diff-table .diff-note > td { padding: .6rem .7rem; background: #f3f7fa; }
 .diff-table .diff-info > td { padding: .45rem .7rem; color: #526878; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.45 Consolas, "Yu Gothic UI", monospace; }
 pre del, pre ins { border-radius: .15em; text-decoration: none; font-weight: 700; }
@@ -111,28 +113,40 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 .report-switch a[aria-current="page"] { background:var(--accent); color:#fff; font-weight:600; }
 .report-switch a:hover:not([aria-current]) { background:#deeaea; }
 .integrated { max-width:1600px; padding:1.65rem clamp(1rem,3vw,3rem) 6rem; }
+.integrated:has(#comparison-view:not([hidden])) { padding-bottom:0; }
+.integrated:has(#difference-view:not([hidden])) { max-width:1920px; padding-inline:clamp(.65rem,2vw,2rem); }
 .integrated-view h1 { font-size:1.72rem; margin:0; }
 .view-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.7rem 1rem; margin:0 0 1rem; }
 .guide-link,.timestamp { font-size:.88rem; color:var(--muted); margin:0; }
 .timestamp time { margin-inline-start:.4rem; font-variant-numeric:tabular-nums; color:var(--ink); }
 .comparison-panel,.input-card { background:#fff; border:1px solid var(--rule); border-radius:.65rem; min-width:0; }
+#comparison-view { display:flex; flex-direction:column; max-height:calc(100dvh - var(--bar-height) - 2rem); }
+#comparison-view .view-heading { flex:none; }
+.comparison-panel { display:flex; flex-direction:column; min-height:0; }
 .result-tools { display:flex; flex-wrap:wrap; align-items:end; gap:.6rem 1rem; padding:.95rem 1rem 0; }
 .result-tools label { min-width:7rem; }
-.result-tools .result-search-label { width:clamp(13rem,31vw,25rem); }
+.result-tools .result-search-label { flex:1 1 11rem; max-width:20rem; }
 .result-tools button { margin:0 0 0 auto; padding:.47rem .7rem; background:#fff; border-color:#b9caca; }
 .result-tools button[aria-pressed="true"] { background:#e5f1f0; color:var(--accent); }
+.result-tools,.result-total { flex:none; }
 .result-total { margin:.66rem 1rem .74rem; color:var(--muted); font-size:.88rem; }
 .table-frame { overflow-x:auto; }
+.result-frame { min-height:4.5rem; overflow:auto; border-radius:0 0 .65rem .65rem; }
 .report-table { width:100%; border-spacing:0; border-collapse:separate; text-align:left; font-size:.87rem; }
 .report-table th,.report-table td { padding:.58rem .66rem; vertical-align:top; text-align:left; }
 .report-table thead th { background:#edf4f3; color:#274950; font-weight:650; border-block:1px solid #dfe9e8; }
 .report-table tbody td,.report-table tbody th { border-bottom:1px solid #e8efee; }
 .report-table tbody tr:last-child > * { border-bottom:0; }
 .result-table { table-layout:fixed; }
+.result-table thead th { position:sticky; top:0; z-index:1; }
 .result-table .kind-col { width:5.3rem; }
-.result-table .name-col { width:19%; }
+.result-table .name-col { width:11rem; }
 .result-table .decision-col { width:6rem; }
-.result-table .status-col { width:13%; }
+.result-table .status-col { width:7rem; }
+.result-table .summary-col { width:14rem; }
+.comparison-summary { overflow-wrap:anywhere; white-space:pre-line; }
+.comparison-summary ul { list-style:none; margin:0; padding:0; }
+.comparison-summary li + li { margin-top:.35rem; }
 .environment-title,.environment-cell { border-left:1px solid #e5edec; }
 .environment-title small { display:block; margin-top:.15rem; color:var(--muted); font-weight:400; }
 .asset-kind,.comparison-status { color:var(--muted); font-size:.81rem; }
@@ -205,10 +219,11 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
       <label class="result-search-label">資材名<input id="result-search" type="search" placeholder="資材名で検索"/></label>
       <label>区分<select id="result-category"><option value="">すべて</option><!-- RESULT_CATEGORIES --></select></label>
       <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>比較不可</option></select></label>
+      <label class="result-search-label">差分概要<input id="result-summary" type="search" placeholder="例: BOM"/></label>
       <button id="full-hashes" type="button" aria-pressed="false">全ハッシュを表示</button>
     </div>
     <p class="result-total" id="comparison-count" aria-live="polite"></p>
-    <div class="table-frame result-frame"><!-- COMPARISON --></div>
+    <div class="table-frame result-frame" role="region" aria-label="比較結果の表" tabindex="0"><!-- COMPARISON --></div>
   </div>
 </section>
 <section class="integrated-view" id="difference-view" aria-labelledby="difference-title" data-differences="empty" hidden="hidden">
@@ -395,6 +410,7 @@ function showCurrentDifference() {
 
 const resultRows = Array.from(document.querySelectorAll('#results tbody tr'));
 const resultSearch = document.getElementById('result-search');
+const resultSummary = document.getElementById('result-summary');
 const resultCategory = document.getElementById('result-category');
 const resultVerdict = document.getElementById('result-verdict');
 const comparisonCount = document.getElementById('comparison-count');
@@ -402,12 +418,14 @@ const hashToggle = document.getElementById('full-hashes');
 
 function filterResults() {
     const query = normalize(resultSearch.value);
+    const summaryQuery = normalize(resultSummary.value);
     const totals = {'一致': 0, '不一致': 0, '比較不可': 0};
     let visible = 0;
     for (const row of resultRows) {
         const match = normalize(row.dataset.asset).includes(query)
             && (!resultCategory.value || row.dataset.category === resultCategory.value)
-            && (!resultVerdict.value || row.dataset.verdict === resultVerdict.value);
+            && (!resultVerdict.value || row.dataset.verdict === resultVerdict.value)
+            && (!summaryQuery || Array.from(row.querySelectorAll('.comparison-summary li')).some(item => normalize(item.textContent).includes(summaryQuery)));
         row.hidden = !match;
         if (match) {
             visible++;
@@ -419,7 +437,7 @@ function filterResults() {
     else comparisonCount.textContent = visible + '件表示（全' + resultRows.length + '件） · 一致 ' + totals['一致']
         + ' ／ 不一致 ' + totals['不一致'] + ' ／ 比較不可 ' + totals['比較不可'];
 }
-resultSearch.addEventListener('input', filterResults);
+[resultSearch, resultSummary].forEach(control => control.addEventListener('input', filterResults));
 [resultCategory, resultVerdict].forEach(control => control.addEventListener('change', filterResults));
 hashToggle.addEventListener('click', () => {
     const showFull = hashToggle.getAttribute('aria-pressed') !== 'true';

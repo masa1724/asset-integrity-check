@@ -14,25 +14,37 @@ namespace AssetIntegrityDiff {
         public Edit(char kind, int left, int right, string text) { Kind=kind; LeftLine=left; RightLine=right; Text=text; }
     }
     public sealed class Result {
-        public string Reason="";
+        public bool Exact;
         public int CommonPrefix;
         public int CommonSuffix;
         public List<Edit> Edits=new List<Edit>();
     }
     public static class Engine {
-        public static Result Compare(string[] left, string[] right, int limit) {
+        public static Result Compare(string[] left, string[] right) {
+            var result=CompareWithinBudget(left,right,Int32.MaxValue);
+            if (!result.Exact) AddAnchoredEdits(result,left,right);
+            return result;
+        }
+
+        private static Result CompareWithinBudget(string[] left, string[] right, int limit) {
             if(left==null) left=new string[0];
             if(right==null) right=new string[0];
             var result=new Result();
-            if (left.Length>20000 || right.Length>20000) { result.Reason="総行数が20,000行を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
             int prefix=0, suffix=0;
             while (prefix<left.Length && prefix<right.Length && String.Equals(left[prefix],right[prefix],StringComparison.Ordinal)) prefix++;
             result.CommonPrefix=prefix;
             while (suffix<left.Length-prefix && suffix<right.Length-prefix && String.Equals(left[left.Length-suffix-1],right[right.Length-suffix-1],StringComparison.Ordinal)) suffix++;
             result.CommonSuffix=suffix;
             int n=left.Length-prefix-suffix, m=right.Length-prefix-suffix;
-            if (Math.Abs(n-m)>limit) { result.Reason="差分行数が上限の"+limit+"行を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
-            int distanceLimit=(int)Math.Min((long)limit,(long)n+m);
+            if (Math.Abs(n-m)>limit) return result;
+            if (n==0 || m==0) {
+                AddGap(result.Edits,left,right,prefix,prefix,prefix+n,prefix+m);
+                result.Exact=true;
+                return result;
+            }
+            const int workLimit=2000000;
+            // The work budget bounds the number of diagonals needed by the exact search.
+            int distanceLimit=(int)Math.Min(Math.Min((long)limit,(long)n+m),Math.Sqrt(2.0*workLimit));
             int offset=distanceLimit+1, work=0;
             var v=new int[2*distanceLimit+3];
             var trace=new List<int[]>();
@@ -42,12 +54,12 @@ namespace AssetIntegrityDiff {
                 Array.Copy(v,offset-d-1,previousDiagonals,0,previousDiagonals.Length);
                 trace.Add(previousDiagonals);
                 for (int k=-d; k<=d; k+=2) {
-                    if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
+                    if (++work>workLimit) return result;
                     int x=(k==-d || (k!=d && v[offset+k-1]<v[offset+k+1])) ? v[offset+k+1] : v[offset+k-1]+1;
                     int y=x-k;
                     while (x<n && y<m && String.Equals(left[prefix+x],right[prefix+y],StringComparison.Ordinal)) {
                         x++; y++;
-                        if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
+                        if (++work>workLimit) return result;
                     }
                     v[offset+k]=x;
                     if (x<n || y<m) continue;
@@ -64,22 +76,79 @@ namespace AssetIntegrityDiff {
                         else { result.Edits.Add(new Edit('-',prefix+x,0,left[prefix+x-1])); x--; }
                     }
                     result.Edits.Reverse();
+                    result.Exact=true;
                     return result;
                 }
             }
-            result.Reason="差分行数が上限の"+limit+"行を超えるため省略。「全文・参照情報」を確認してください。";
             return result;
         }
+
+        private static Dictionary<string,int> UniqueLinePositions(string[] lines,int start,int end) {
+            var positions=new Dictionary<string,int>(StringComparer.Ordinal);
+            for (int i=start; i<end; i++) positions[lines[i]]=positions.ContainsKey(lines[i]) ? -1 : i;
+            return positions;
+        }
+
+        private static void AddAnchoredEdits(Result result,string[] left,string[] right) {
+            int start=result.CommonPrefix, leftEnd=left.Length-result.CommonSuffix, rightEnd=right.Length-result.CommonSuffix;
+            var leftPositions=UniqueLinePositions(left,start,leftEnd);
+            var rightPositions=UniqueLinePositions(right,start,rightEnd);
+            var leftAnchors=new List<int>();
+            var rightAnchors=new List<int>();
+            for (int i=start; i<leftEnd; i++) {
+                int rightIndex;
+                if (leftPositions[left[i]]!=i || !rightPositions.TryGetValue(left[i],out rightIndex) || rightIndex<0) continue;
+                leftAnchors.Add(i);
+                rightAnchors.Add(rightIndex);
+            }
+
+            // Keep the longest increasing sequence of matching line positions as anchors.
+            int count=rightAnchors.Count, length=0;
+            var tails=new int[count];
+            var tailIndices=new int[count];
+            var prior=new int[count];
+            for (int i=0; i<count; i++) {
+                int slot=~Array.BinarySearch(tails,0,length,rightAnchors[i]);
+                prior[i]=slot==0 ? -1 : tailIndices[slot-1];
+                tails[slot]=rightAnchors[i];
+                tailIndices[slot]=i;
+                if (slot==length) length++;
+            }
+            var anchors=new Stack<int>();
+            for (int i=length==0 ? -1 : tailIndices[length-1]; i>=0; i=prior[i]) anchors.Push(i);
+            int leftStart=start, rightStart=start;
+            foreach (int i in anchors) {
+                int leftIndex=leftAnchors[i], rightIndex=rightAnchors[i];
+                AddGap(result.Edits,left,right,leftStart,rightStart,leftIndex,rightIndex);
+                result.Edits.Add(new Edit(' ',leftIndex+1,rightIndex+1,left[leftIndex]));
+                leftStart=leftIndex+1;
+                rightStart=rightIndex+1;
+            }
+            AddGap(result.Edits,left,right,leftStart,rightStart,leftEnd,rightEnd);
+        }
+
+        private static void AddGap(List<Edit> edits,string[] left,string[] right,int leftStart,int rightStart,int leftEnd,int rightEnd) {
+            while (leftStart<leftEnd && rightStart<rightEnd && String.Equals(left[leftStart],right[rightStart],StringComparison.Ordinal)) {
+                edits.Add(new Edit(' ',leftStart+1,rightStart+1,left[leftStart]));
+                leftStart++; rightStart++;
+            }
+            int suffix=0;
+            while (leftEnd-suffix>leftStart && rightEnd-suffix>rightStart && String.Equals(left[leftEnd-suffix-1],right[rightEnd-suffix-1],StringComparison.Ordinal)) suffix++;
+            for (int i=leftStart; i<leftEnd-suffix; i++) edits.Add(new Edit('-',i+1,0,left[i]));
+            for (int i=rightStart; i<rightEnd-suffix; i++) edits.Add(new Edit('+',0,i+1,right[i]));
+            for (int i=suffix; i>0; i--) edits.Add(new Edit(' ',leftEnd-i+1,rightEnd-i+1,left[leftEnd-i]));
+        }
+
         public static string[] HighlightLinePair(string left, string right) {
             var before = TextElements(left);
             var after = TextElements(right);
-            var changes = Compare(before, after, (before.Length + after.Length) / 2);
-            if (changes.Reason.Length != 0 && changes.CommonPrefix + changes.CommonSuffix == 0)
+            var changes = CompareWithinBudget(before, after, (before.Length + after.Length) / 2);
+            if (!changes.Exact && changes.CommonPrefix + changes.CommonSuffix == 0)
                 return new[] { WebUtility.HtmlEncode(left), WebUtility.HtmlEncode(right) };
 
             var removed = new bool[before.Length];
             var added = new bool[after.Length];
-            if (changes.Reason.Length == 0) {
+            if (changes.Exact) {
                 foreach (var edit in changes.Edits) {
                     if (edit.Kind == '-') removed[edit.LeftLine - 1] = true;
                     if (edit.Kind == '+') added[edit.RightLine - 1] = true;
@@ -298,8 +367,7 @@ function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart
     }
 }
 
-function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200,$EclipseFolder,[string]$ConfigDirectory) {
-    if($MaxLines -lt 1){throw 'Compare_DiffMaxLines は1以上の整数を指定してください。'}
+function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,$EclipseFolder,[string]$ConfigDirectory) {
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
     $details=[pscustomobject]@{
@@ -346,12 +414,15 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     Key=$asset.Key;TargetKey=$targetKey;OwnerKey=$ownerKey;AssetName=$assetName;OwnerName=$sourceName
                     Category=$asset.Category;Name=$asset.Name;Type=$type;Basis=$basis.DisplayName;Target=$target.DisplayName
                     BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id
-                    BlockIndex=-1;ShowLineNumbers=$targetKey -cnotmatch '^[RZ]\|'
+                    BlockIndex=-1;Position='';ShowLineNumbers=$targetKey -cnotmatch '^[RZ]\|'
                 }
                 $reason='';$edits=$null
-                if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
-                else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。「全文・参照情報」を確認してください。'}}
-                if($reason -or -not @($edits.Edits|Where-Object{$_.Kind -ne ' '}).Count){
+                if(-not $left.CanDiff -or -not $right.CanDiff){
+                    $reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"
+                }else{
+                    $edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines)
+                }
+                if($reason -or -not $edits.Edits.Count){
                     if(-not $reason){
                         $reason=if($left.Missing -or $right.Missing){'資材の有無が異なります。'}
                         elseif($left.Decompiled -and $right.Decompiled){'classのハッシュに差分があります。CFRの逆コンパイル結果は一致しています。'}
@@ -359,6 +430,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     }
                     $row=$common.Clone();$row.Position=$reason;$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
                 }
+                if(-not $edits.Exact){$common.Position='変更の多い区間は共通行で区切り、区間内をまとめて置換として表示しています。'}
                 $blocks=New-Object 'Collections.Generic.List[object]';$current=$null
                 $leftLine=$rightLine=$edits.CommonPrefix
                 foreach($edit in $edits.Edits){
@@ -387,8 +459,8 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                         $row.StartBlock=$offset -eq 0
                         $row.Before=if($row.StartBlock){$before}
                         $row.After=if($offset+3 -ge $count){$after}
-                        $row.LeftEdits=@($block.Left | Select-Object -Skip $offset -First 3)
-                        $row.RightEdits=@($block.Right | Select-Object -Skip $offset -First 3)
+                        $row.LeftEdits=@(if($offset -lt $block.Left.Count){$block.Left.GetRange($offset,[Math]::Min(3,$block.Left.Count-$offset))})
+                        $row.RightEdits=@(if($offset -lt $block.Right.Count){$block.Right.GetRange($offset,[Math]::Min(3,$block.Right.Count-$offset))})
                         $row.PairLines=$type -eq 'modified' -and $common.ShowLineNumbers -and $block.Left.Count -eq $block.Right.Count
                         $details.Rows.Add([pscustomobject]$row)
                     }
@@ -425,11 +497,10 @@ function Write-DifferenceContextHtml($Writer,$Context) {
 
 function Write-DifferenceHtmlRow($Writer,$Block) {
     if($Block.BlockIndex -lt 0){
-        $message=[Net.WebUtility]::HtmlEncode($Block.Position)
-        $Writer.WriteLine('<tr class="diff-note"><td colspan="4"><pre>'+$message+'</pre></td></tr>')
-        if(($Block.Left -or $Block.Right) -and ($Block.Left -cne $Block.Position -or $Block.Right -cne $Block.Position)){
-            $left=[Net.WebUtility]::HtmlEncode($Block.Left)
-            $right=[Net.WebUtility]::HtmlEncode($Block.Right)
+        $summaryNotes=$Block.Position -split "`n"
+        $left=if($Block.Left -cnotin $summaryNotes){[Net.WebUtility]::HtmlEncode($Block.Left)}
+        $right=if($Block.Right -cnotin $summaryNotes){[Net.WebUtility]::HtmlEncode($Block.Right)}
+        if($left -or $right){
             $Writer.WriteLine('<tr class="diff-info"><td colspan="2"><pre>'+$left+'</pre></td><td colspan="2"><pre>'+$right+'</pre></td></tr>')
         }
         return
@@ -451,7 +522,7 @@ function Write-DifferenceHtmlRow($Writer,$Block) {
             if(-not $Block.LeftEdits.Count){$leftText='（なし）'}
             if(-not $Block.RightEdits.Count){$rightText='（なし）'}
         }
-        if($Block.PairLines){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
+        if($Block.PairLines -and $leftText.Length -le 200 -and $rightText.Length -le 200){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
         else{$leftHtml=[Net.WebUtility]::HtmlEncode($leftText);$rightHtml=[Net.WebUtility]::HtmlEncode($rightText)}
         $leftStyle=if($i -lt $Block.LeftEdits.Count){'diff-removed'}else{'diff-blank'}
         $rightStyle=if($i -lt $Block.RightEdits.Count){'diff-added'}else{'diff-blank'}
