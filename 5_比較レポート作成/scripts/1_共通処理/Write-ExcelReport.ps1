@@ -42,9 +42,12 @@
         $time=if($Value -is [DateTime]){$Value.ToUniversalTime()}elseif($Value -is [DateTimeOffset]){$Value.UtcDateTime}else{[DateTimeOffset]::Parse($Value,[Globalization.CultureInfo]::InvariantCulture).UtcDateTime}
         return $time.AddHours(9)
     }
+    function Read-WorkbookPart([string]$Entry) {
+        $reader=New-Object IO.StreamReader ($zip.GetEntry($Entry).Open())
+        try{return $reader.ReadToEnd()}finally{$reader.Dispose()}
+    }
     function Read-TemplateStyles {
-        $reader=New-Object IO.StreamReader ($zip.GetEntry('xl/worksheets/sheet1.xml').Open())
-        try{[xml]$sheet=$reader.ReadToEnd()}finally{$reader.Dispose()}
+        [xml]$sheet=Read-WorkbookPart 'xl/worksheets/sheet1.xml'
         $styleNames=@('Title','Muted','Group','Header','Text','Match','Mismatch','Unavailable','Date','Link','Excluded','Section')
         $styles=@{}
         for($i=0;$i -lt $styleNames.Count;$i++){
@@ -64,6 +67,37 @@
             $stream.Write($bytes,0,$bytes.Length)
         }finally{$stream.Dispose()}
     }
+    function Add-ReportMacro([string]$Project) {
+        [xml]$types=Read-WorkbookPart '[Content_Types].xml'
+        $workbookType=$types.CreateElement('Override',$types.DocumentElement.NamespaceURI)
+        $workbookType.SetAttribute('PartName','/xl/workbook.xml')
+        $workbookType.SetAttribute('ContentType','application/vnd.ms-excel.sheet.macroEnabled.main+xml')
+        [void]$types.DocumentElement.AppendChild($workbookType)
+        $projectType=$types.CreateElement('Override',$types.DocumentElement.NamespaceURI)
+        $projectType.SetAttribute('PartName','/xl/vbaProject.bin')
+        $projectType.SetAttribute('ContentType','application/vnd.ms-office.vbaProject')
+        [void]$types.DocumentElement.AppendChild($projectType)
+        Save-WorkbookPart '[Content_Types].xml' $types.OuterXml
+
+        [xml]$relations=Read-WorkbookPart 'xl/_rels/workbook.xml.rels'
+        $projectRelation=$relations.CreateElement('Relationship',$relations.DocumentElement.NamespaceURI)
+        $projectRelation.SetAttribute('Id','RVbaProject')
+        $projectRelation.SetAttribute('Type','http://schemas.microsoft.com/office/2006/relationships/vbaProject')
+        $projectRelation.SetAttribute('Target','vbaProject.bin')
+        [void]$relations.DocumentElement.AppendChild($projectRelation)
+        Save-WorkbookPart 'xl/_rels/workbook.xml.rels' $relations.OuterXml
+
+        [xml]$workbook=Read-WorkbookPart 'xl/workbook.xml'
+        $properties=$workbook.DocumentElement.SelectSingleNode("*[local-name()='workbookPr']")
+        if(-not $properties){
+            $properties=$workbook.CreateElement('workbookPr',$ns)
+            $next=$workbook.DocumentElement.SelectSingleNode("*[not(local-name()='fileVersion' or local-name()='fileSharing')]")
+            [void]$workbook.DocumentElement.InsertBefore($properties,$next)
+        }
+        $properties.SetAttribute('codeName','ThisWorkbook')
+        Save-WorkbookPart 'xl/workbook.xml' $workbook.OuterXml
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$Project,'xl/vbaProject.bin')
+    }
     function Save-Worksheet([int]$Number,$Rows,[int[]]$Widths,[string]$Pane,[string]$Extras,[int]$VisibleColumns=$Widths.Count) {
         $hasOutline=$VisibleColumns -lt $Widths.Count
         $columns=@(for($i=0;$i -lt $Widths.Count;$i++){
@@ -71,7 +105,8 @@
             $outline=if($n -gt $VisibleColumns){' hidden="1" outlineLevel="1"'}elseif($hasOutline -and $n -eq $VisibleColumns){' collapsed="1"'}
             '<col min="'+$n+'" max="'+$n+'" width="'+$Widths[$i]+'" customWidth="1"'+$outline+'/>'
         }) -join ''
-        $sheetProperties=if($hasOutline){'<sheetPr><outlinePr summaryRight="0" showOutlineSymbols="1"/></sheetPr>'}
+        $outlineProperties=if($hasOutline){'<outlinePr summaryRight="0" showOutlineSymbols="1"/>'}
+        $sheetProperties='<sheetPr codeName="Sheet'+$Number+'">'+$outlineProperties+'</sheetPr>'
         $formatOutline=if($hasOutline){' outlineLevelCol="1"'}
         $last=(Get-ColumnLetter $Widths.Count)+$Rows.Count
         $markup='<worksheet xmlns="'+$ns+'" xmlns:r="'+$relationshipNs+'">'+$sheetProperties+'<dimension ref="A1:'+$last+'"/><sheetViews><sheetView showGridLines="0" workbookViewId="0">'+$Pane+'</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"'+$formatOutline+'/><cols>'+$columns+'</cols><sheetData>'+($Rows -join '')+'</sheetData>'+$Extras+'<pageMargins left="0.25" right="0.25" top="0.25" bottom="0.25" header="0" footer="0"/><pageSetup orientation="landscape"/></worksheet>'
@@ -119,6 +154,7 @@
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $template=Join-Path $PSScriptRoot '../2_Excelひな形/ReportTemplate.xlsx'
+    $macroProject=Join-Path $PSScriptRoot '../2_Excelひな形/vbaProject.bin'
     $output=[IO.Path]::GetFullPath($Path)
     $partial=$output+'.partial'
     Copy-Item -LiteralPath $template -Destination $partial -Force
@@ -126,12 +162,13 @@
         $zip=[IO.Compression.ZipFile]::Open($partial,[IO.Compression.ZipArchiveMode]::Update)
         try{
             $styles=Read-TemplateStyles
+            Add-ReportMacro $macroProject
             $legendTitle='判定・状態の見方'
             $reportRows=New-Object 'Collections.Generic.List[string]'
             $reportRows.Add((New-Row 1 14 @()))
             $reportRows.Add((New-Row 2 24 (New-Cell 'A2' $styles.Title '資材の比較結果')))
             $reportRows.Add((New-Row 3 18 (New-Cell 'A3' $styles.Text '「判定」で結果を、「比較状況」で比較対象や比較不可の理由を確認します。差分は環境欄の「差分を開く」から確認できます。')))
-            $reportRows.Add((New-Row 4 32 (New-Cell 'A4' $styles.Muted ('ハッシュは先頭12桁を表示します。全64桁は表の右端の「＋」で展開できます。'+"`n"+'差分も共有・移動するときは、このExcelと diff フォルダを同じ場所に置いてください。'))))
+            $reportRows.Add((New-Row 4 32 (New-Cell 'A4' $styles.Muted ('ハッシュは先頭12桁を表示します。全64桁は表の右端の「＋」で展開できます。'+"`n"+'diff.html はExcelと同じ場所に置いてください。「差分を開く」にはマクロの実行許可が必要です。'))))
             $diffCount=@($Rows|Where-Object{$_.Status -eq '不一致'}).Count
             $unavailableCount=@($Rows|Where-Object{$_.Status -eq '比較不可'}).Count
             $matchCount=@($Rows|Where-Object{$_.Status -eq '一致'}).Count
@@ -170,7 +207,6 @@
             $reportRows.Add((New-Row 6 20 $groups.ToArray()))
             $reportRows.Add((New-Row 7 22 $headers.ToArray()))
             $linkNodes=New-Object 'Collections.Generic.List[string]'
-            $relationships=New-Object 'Collections.Generic.List[string]'
             $display=@{'（点検対象外）'='対象外';'（なし）'='なし';'（あり）'='あり';'（比較元なし）'='比較元なし'}
             $decisionStyles=@{'一致'=$styles.Match;'不一致'=$styles.Mismatch;'比較不可'=$styles.Unavailable}
             foreach($row in $Rows){
@@ -201,12 +237,11 @@
                         $fullHashes.Add((New-Cell ($fullHashColumn+$index) $styles.Text $hash))
                     }
                     $cell=(Get-ColumnLetter (5+2*$i))+$index
-                    $linkPath=$null
-                    if($Links.TryGetValue(($row.Key+'|'+$environment),[ref]$linkPath)){
-                        $id='rDiff'+($linkNodes.Count+1)
-                        $target=(@($linkPath.Split('/')|ForEach-Object{[Uri]::EscapeDataString($_)}) -join '/')
-                        $linkNodes.Add('<hyperlink ref="'+$cell+'" r:id="'+$id+'"/>')
-                        $relationships.Add('<Relationship Id="'+$id+'" Type="'+$relationshipNs+'/hyperlink" Target="'+$target+'" TargetMode="External"/>')
+                    $anchor=$null
+                    if($Links.TryGetValue(($row.Key+'|'+$environment),[ref]$anchor)){
+                        $self=Get-WorksheetText ("'比較結果'!"+$cell)
+                        $tip=Get-WorksheetText ('差分をブラウザーで開く ['+$anchor+']')
+                        $linkNodes.Add('<hyperlink ref="'+$cell+'" location="'+$self+'" tooltip="'+$tip+'"/>')
                         $value+="`n差分を開く";$style=$styles.Link
                     }
                     $height=[Math]::Max($height,(Get-TextLines $value ($reportWidths[4]+2)))
@@ -292,7 +327,7 @@
                 @{Label='（IT1）など';Style=$styles.Text;Text='その行で比較する環境です。環境ごとに配布するファイルや配置先が違う場合などに、資材を環境別の行で表示します。'}
                 @{Label='table:・sequence:';Style=$styles.Text;Text='DB(DDL)の table: はテーブル定義、sequence: はシーケンス定義です。DB(DML)のテーブル名は登録データを表します。'}
                 @{Label='JAR・ZIP本体と内部';Style=$styles.Text;Text='内部ファイルがすべて一致していても、タイムスタンプや圧縮情報の違いで本体は不一致になることがあります。'}
-                @{Label='差分を開く';Style=$styles.Text;Text='該当環境と基準の違いを表示するHTMLが開きます。共有・移動するときはExcelと diff フォルダを同じ場所に置いてください。'}
+                @{Label='差分を開く';Style=$styles.Text;Text='マクロの実行が許可されていると、同じ場所にある diff.html の該当箇所がMicrosoft Edgeで開きます。HTMLの一覧からも資材名と比較先環境で探せます。'}
             ) $noteWidth
             $returnLocation=Get-WorksheetText "'比較結果'!A1"
             $inputExtras='<mergeCells count="'+$legendMerges.Count+'">'+($legendMerges -join '')+'</mergeCells><hyperlinks><hyperlink ref="D'+$legendRow+'" location="'+$returnLocation+'"/></hyperlinks>'
@@ -302,9 +337,6 @@
             $linkNodes.Insert(0,('<hyperlink ref="E5" location="'+$legendLocation+'"/>'))
             $filter='A7:'+(Get-ColumnLetter $reportWidths.Count)+$reportRows.Count
             $extras='<autoFilter ref="'+$filter+'"/><mergeCells count="'+$merges.Count+'">'+($merges -join '')+'</mergeCells><hyperlinks>'+($linkNodes -join '')+'</hyperlinks>'
-            if($relationships.Count){
-                Save-WorkbookPart 'xl/worksheets/_rels/sheet1.xml.rels' ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+($relationships -join '')+'</Relationships>')
-            }
             Save-Worksheet 1 $reportRows $reportWidths '<pane xSplit="4" ySplit="7" topLeftCell="E8" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="E8" sqref="E8"/>' $extras $visibleColumns
         }finally{$zip.Dispose()}
         Move-Item -LiteralPath $partial -Destination $output -Force

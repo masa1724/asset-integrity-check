@@ -172,7 +172,7 @@ function Test-Compare([int]$Expected,[string[]]$Files=$results,[switch]$NoLocal)
     if($newRuns.Count -ne 1 -or $newRuns[0].Name -like '*.partial'){
         throw 'Comparison failed to create a separate completed run.'
     }
-    $script:report=Join-Path $newRuns[0].FullName 'comparison.xlsx'
+    $script:report=Join-Path $newRuns[0].FullName 'comparison.xlsm'
     if(-not (Test-Path -LiteralPath $script:report -PathType Leaf)){throw 'The completed run is missing Excel.'}
 }
 Test-Compare 0
@@ -183,9 +183,8 @@ if((Split-Path $firstRun -Leaf) -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}$' -or (S
    (Get-Sha (Join-Path $firstRun 'snapshots/LOCAL_snapshot.txt')) -cne (Get-Sha $baselinePath)){
     throw 'The baseline and Excel were not saved together in a timestamped run.'
 }
-$firstDiff=Join-Path $firstRun 'diff'
-if(@(Get-ChildItem -LiteralPath $firstDiff -Force).Count -or @(Get-ReportDifferenceLinks $firstReport).Count){
-    throw 'A matching comparison generated difference files or links.'
+if((Test-Path -LiteralPath (Join-Path $firstRun 'diff')) -or @(Get-ReportDifferencePages $firstReport).Count){
+    throw 'A matching comparison must produce an empty difference index in diff.html.'
 }
 foreach($archive in $results){
     $bytes=$null

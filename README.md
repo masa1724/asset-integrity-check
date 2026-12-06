@@ -48,7 +48,7 @@ flowchart LR
         DB[("比較専用DB<br/>SQL Server")]
         DB_RECORD["📄 DB最新化記録"]
         COMPARE["5_比較レポート作成"]
-        REPORT["📄 比較レポート<br/>📄 比較に使用した各環境の収集データ<br/>📄 ローカル資材の収集データ（ローカル収集時）<br/>📄 差分詳細の参照ファイル（差分がある場合）"]
+        REPORT["📄 比較レポート<br/>📄 差分詳細HTML<br/>📄 比較に使用した各環境の収集データ<br/>📄 ローカル資材の収集データ（ローカル収集時）"]
     end
     subgraph TARGET["各環境の踏み台Windows"]
         COLLECT["4_環境情報の収集"]
@@ -104,10 +104,10 @@ flowchart LR
 | 3_ローカルDB最新化<br>（比較実行Windows） | 比較専用DB | LOCALの `Common_DBServer` で指定したSQL Server内の、`Common_DBName` で指定したDB | GitのDDL・DMLを適用した比較元のDBです。5がDDLと登録済みデータを取得し、「ローカル資材の収集データ」に記録します。 |
 | 3_ローカルDB最新化<br>（比較実行Windows） | DB最新化記録 | `3_ローカルDB最新化/outputs/db-update.json` | 「比較専用DB」の最新化の状態を記録するJSONファイルです。最新化に成功すると、完了日時、適用したGitコミット、最新化設定のハッシュ、実際に適用したSQLファイルのパス（適用順）を記録します。「比較レポート」の作成時に、ローカルDBを比較に使えるか確認するために参照します。 |
 | 4_環境情報の収集<br>（踏み台Windows） | 環境の収集結果ファイル | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.zip`（Windows収集時）<br>`4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz`（Linux収集時） | 対象環境で収集した明細を格納したZIP／tar.gzです。今回使う1つを比較実行Windowsの同じ相対パスへコピーします。5が中の `snapshot.txt` を読み取り、「比較に使用した各環境の収集データ」として保存します。 |
-| 5_比較レポート作成<br>（比較実行Windows） | 比較レポート | `5_比較レポート作成/outputs/<実行日時>/comparison.xlsx` | 「比較結果」と「比較に使ったデータ」の2シートを含むExcelファイルです。「比較結果」から「差分詳細の参照ファイル」を開けます。 |
+| 5_比較レポート作成<br>（比較実行Windows） | 比較レポート | `5_比較レポート作成/outputs/<実行日時>/comparison.xlsm` | 「比較結果」と「比較に使ったデータ」の2シートを含むマクロ有効ブックです。「比較結果」の差分リンクは「差分詳細HTML」の該当箇所を開きます。 |
+| 5_比較レポート作成<br>（比較実行Windows） | 差分詳細HTML | `5_比較レポート作成/outputs/<実行日時>/diff.html` | 各資材の変更箇所と、比較基準側・比較先側の本文や参照案内をまとめたHTMLファイルです。「比較レポート」から該当箇所を開けます。 |
 | 5_比較レポート作成<br>（比較実行Windows。ローカル資材を収集する場合） | ローカル資材の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/LOCAL_snapshot.txt` | ローカルDB・FILE・S3の収集明細をまとめたテキストファイルです。先頭のJSONに収集条件・日時・適用したSQLの一覧と順序を記録し、明細にFILE・S3の収集元フォルダ、Gitリポジトリのルート、ブランチ・コミットなども記録します。5が「比較レポート」の作成前に収集して比較に使います。 |
 | 5_比較レポート作成<br>（比較実行Windows） | 比較に使用した各環境の収集データ | `5_比較レポート作成/outputs/<実行日時>/snapshots/<環境ID>_snapshot.txt` | 今回の比較に使用した各環境の収集明細です。「環境の収集結果ファイル」から `snapshot.txt` を取り出し、環境ID付きのファイル名で保存します。 |
-| 5_比較レポート作成<br>（比較実行Windows） | 差分詳細の参照ファイル | `5_比較レポート作成/outputs/<実行日時>/diff/<環境ID>/` | 差分を表示するHTMLと、比較基準側・比較先側それぞれの定義や本文です。ハッシュだけを収集した資材は、収集元のパスとハッシュを記載した案内を保存します。「比較レポート」の「比較結果」からHTMLを開けます。 |
 | 7_開発・検証<br>（開発用Windows） | 開発・検証結果（テストデータ・レポート・ログ） | `7_開発・検証/outputs/` 配下の検証用フォルダ | テストで使用した入力データと、実行結果のレポート・ログです。7のテストやExcelの検証で使用します。 |
 | 7のbuild-report-template.mjs<br>（開発用Windows） | Excelひな形 | `5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx` | 「比較レポート」のシート構成と書式を定義したExcelファイルです。5が「比較レポート」の作成時に読み込みます。開発時にひな形を再生成すると更新されます。 |
 
@@ -137,8 +137,8 @@ flowchart LR
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
 | 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQLと実行結果を一時保存するファイルです。各SQL実行処理の終了時に削除します。 |
 | 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
-| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 比較の成果物を書き出す作業フォルダです。配下に「比較レポート」を作成し、比較内容に応じて「ローカル資材の収集データ」「比較に使用した各環境の収集データ」「差分詳細の参照ファイル」も格納します。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
-| 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/diff/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「差分詳細の参照ファイル」の逆コンパイル結果を作る際に使用します。クラスは処理ごとに、CFRは差分詳細の作成後に削除します。 |
+| 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 「比較レポート」「差分詳細HTML」と、比較に使用した収集データを書き出す作業フォルダです。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
+| 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「差分詳細HTML」に収録する逆コンパイル結果を作る際に使います。クラスは処理ごとに、CFRは逆コンパイルの完了後に削除します。 |
 
 ### 再実行・削除時の扱い
 
@@ -151,9 +151,9 @@ flowchart LR
 | DB最新化記録 | DB再作成前に処理中を記録し、成功時に成功記録へ更新。処理中に失敗した場合は成功記録にならない | DB本体が残っていても、5ではローカルDBを未収集として扱う。ローカルDBも比較する場合は3の再実行が必要 |
 | 環境の収集結果ファイル | 日時付きの別ファイルを追加 | その時点の収集結果を使用できなくなる。比較実行Windowsには今回使用するものを1環境につき1つだけ配置し、過去分は別の場所に保管 |
 | 比較レポート | 実行日時ごとに新しいフォルダへ保存し、過去分を保持 | その回の比較結果を確認できなくなる |
+| 差分詳細HTML | 比較レポートと同じ実行日時フォルダに保存 | 変更箇所と本文を確認できなくなる。共有・移動時は比較レポートと同じ場所に置く |
 | ローカル資材の収集データ | ローカル資材を比較に使用した回のフォルダに保存 | その回に使用したローカル収集データを確認できなくなる |
 | 比較に使用した各環境の収集データ | 比較に使用した環境ごとにその回のフォルダに保存 | その回に使用した環境の収集明細を確認できなくなる |
-| 差分詳細の参照ファイル | 比較時に自動生成し、同じ実行日時フォルダに保存 | その回のExcelから参照先を開けなくなる。保管・移動時は実行日時フォルダ単位で扱う |
 | 開発・検証結果（テストデータ・レポート・ログ） | 検証用フォルダへ出力。ログ等の上書きは実行方法による | 必要な検証記録を保管して削除。通常の収集・比較には影響しない |
 | Excelひな形 | 開発用のひな形生成で上書き | 比較レポートの作成に必要。削除した場合はGitから復元するか再生成 |
 | [一時資材](#temporary-assets) | 処理完了時に削除、または正式名に切り替え。異常終了等で残る場合がある | 実行中には削除しない。処理終了後に残存を確認して削除し、正式な出力がなければ再実行 |
@@ -560,7 +560,7 @@ S3の起点は末尾/を付けます。0byte・末尾/の実在オブジェク�
 
 ローカル資材と各環境の収集結果ファイルを比較し、`5_比較レポート作成/outputs/<実行日時>/` に保存します。フォルダ名は比較実行Windowsの実行開始時刻を `yyyyMMdd-HHmmss-fff` で表します（例 `20261205-143000-125`）。同名のフォルダがある場合は末尾に連番を付けます。
 
-`comparison.xlsx` と、比較に使った各環境の `snapshots/<環境ID>_snapshot.txt` を同じ実行日時フォルダにまとめます。ローカル資材を使用した回は `snapshots/LOCAL_snapshot.txt` も保存します。
+`comparison.xlsm` と `diff.html` を同じ実行日時フォルダに保存します。比較に使った各環境の明細は `snapshots/<環境ID>_snapshot.txt` に保存します。ローカル資材を使用した回は `snapshots/LOCAL_snapshot.txt` も保存します。
 
 #### ■ 比較に使う収集データ
 
@@ -710,7 +710,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
 
 2. 踏み台Windowsで作成した収集アーカイブのZIP／tar.gzを展開せず、比較実行Windows上の `4_環境情報の収集/outputs/<環境ID>/` に配置します。各環境で今回使用する結果を1つだけ残し、過去分は別の場所に保管します。複数あるとエラーになり、最新の1つが自動選択されることはありません。未収集の環境は空で構いません。
 
-3. `5_比較レポート作成/実行.cmd` をダブルクリックします。Excelが出力されると、コマンドウィンドウに `Excel report:` と `comparison.xlsx` の保存先が表示されます。続く判定表示に応じて確認してください。
+3. `5_比較レポート作成/実行.cmd` をダブルクリックします。Excelが出力されると、コマンドウィンドウに `Excel report:` と `comparison.xlsm` の保存先が表示されます。続く判定表示に応じて確認してください。
 
    | コマンドウィンドウの表示 | 終了コード | 確認すること |
    |---|---|---|
@@ -723,7 +723,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
 
 ### 差分詳細の確認
 
-`5_比較レポート作成/実行.cmd` の実行で、変更箇所を表示するHTMLと参照用ファイルを作成します。
+`5_比較レポート作成/実行.cmd` の実行で `diff.html` を作成します。変更箇所、比較基準側と比較先側の本文、原本への案内を同じHTMLに収録します。
 
 #### ■ HTMLに表示する差分
 
@@ -731,21 +731,23 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
 
 #### ■ 資材ごとの比較形式
 
-DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を文字列順に整列したJSONで比較します。DMLの重複行は保持します。表示する行番号は参照用ファイル上の位置です。FILE・S3のテキスト本文は元のバイト列で保存し、閲覧用にファイル名の末尾を `.txt` にします（例：`.py.txt`・`.sh.txt`）。
+DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を文字列順に整列したJSONで比較します。DMLの重複行は保持します。表示する行番号は参照用ファイル上の位置です。FILE・S3のテキスト本文は元のバイト列もHTML内に収録します。「参照ファイルを保存」で取り出す際はファイル名の末尾を `.txt` にします（例 `.py.txt`・`.sh.txt`）。
 
 #### ■ 表示上限と参照ファイルへの案内
 
-削除行と追加行の合計が `Compare_DiffMaxLines`（未指定は200行）を超える場合は、本文の表示を省略し「参照ファイルを確認してください」と表示します。1回の実行で詳細表示が2,000行に達した後も、以降の資材は案内行に切り替えます。本文が1MiB超・総行数が20,000行超・変更行が200文字超・差分計算量が上限超の場合も、理由を表示してファイル参照に切り替えます。
+削除行と追加行の合計が `Compare_DiffMaxLines`（未指定は200行）を超える場合は、変更行の表示を省略し「参照ファイルを確認してください」と表示します。1回の実行で詳細表示が2,000行に達した後も、以降の資材は案内行に切り替えます。本文が1MiB超・総行数が20,000行超・変更行が200文字超・差分計算量が上限超の場合も、理由を表示してファイル参照に切り替えます。
 
-改行コード・BOM等だけが異なる場合は、その違いを案内します。文字コードを判別できない場合も元のバイト列を保存し、ファイルでの確認を案内します。本文を収集していないバイナリ等は、収集元・ハッシュを記載した案内ファイルから原本を確認します。
+改行コード・BOM等だけが異なる場合は、その違いを案内します。文字コードを判別できない場合は、「参照ファイルを保存」で元のバイト列を取得できます。ハッシュのみを収集したバイナリ等は、HTMLに表示されたパスとハッシュを手掛かりに原本を確認します。
 
-#### ■ 参照ファイルの開き方と保存先
+#### ■ 差分詳細HTMLの開き方
 
-HTMLと参照用ファイルは `5_比較レポート作成/outputs/<実行日時>/diff/<環境ID>/` に保存します。「比較結果」の環境欄にある「差分を開く」を選ぶとHTMLが開きます。そこから「比較基準の参照ファイルを開く」「比較先の参照ファイルを開く」で、存在する側の全文を開けます。レポートを移動する場合は実行日時フォルダごと移動してください。
+`comparison.xlsm` と `diff.html` を同じフォルダに置きます。マクロの実行が許可されているWindows版Excelでは、「比較結果」の環境欄にある「差分を開く」を選ぶと、Microsoft Edgeで該当箇所が開きます。Excelのマクロを利用できない場合は、`diff.html` を直接開き、資材名と比較先環境で絞り込めます。
+
+各差分の「比較基準の全文・参照情報」「比較先の全文・参照情報」を展開すると、本文や案内を表示できます。必要に応じて「参照ファイルを保存」で取り出します。比較結果と差分を共有する際は、`comparison.xlsm` と `diff.html` を一緒に渡してください。
 
 #### ■ 参照ファイル名の付け方
 
-参照ファイル名には資材名と識別キーのハッシュを含めます。テーブル定義は `D-dbo.CodeMaster-<ハッシュ>.json`、FILEのテキスト本文は `F-settings.json-<ハッシュ>.txt` のようになります。FILE・S3は同名でも収集IDや相対パスが違えば別のハッシュになります。Windowsのファイル名に使えない文字は置き換え、長い場合は資材名の部分を出力パスの長さに合わせて短縮します。
+「参照ファイルを保存」で取得するファイル名には資材名と識別キーのハッシュを含めます。テーブル定義は `D-dbo.CodeMaster-<ハッシュ>.json`、FILEのテキスト本文は `F-settings.json-<ハッシュ>.txt` のようになります。FILE・S3は同名でも収集IDや相対パスが違えば別のハッシュになります。Windowsのファイル名に使えない文字は置き換え、長い場合は資材名の部分を短縮します。
 
 ### モジュール構成
 
@@ -753,17 +755,19 @@ HTMLと参照用ファイルは `5_比較レポート作成/outputs/<実行日�
 |---|---|
 | `5_比較レポート作成/実行.cmd` → `5_比較レポート作成/scripts/Run-Comparison.ps1` | 環境の収集結果ファイルを探し、比較処理を起動 |
 | `5_比較レポート作成/scripts/Collect-LocalInputs.ps1` | ローカルDB・比較元フォルダを収集し、Git情報とGit取得記録・DB最新化記録を確認 |
-| `5_比較レポート作成/scripts/Compare-Results.ps1` | 出力先をロックしてから必要に応じてローカル資材を収集。比較後、Excelと収集データを実行日時フォルダへ保存 |
+| `5_比較レポート作成/scripts/Compare-Results.ps1` | 出力先をロックしてから必要に応じてローカル資材を収集。比較後、Excel・差分HTML・収集データを実行日時フォルダへ保存 |
 | `5_比較レポート作成/scripts/1_共通処理/FolderAssets.ps1` | 比較元フォルダから相対パス・ハッシュ・指定テキストの本文を取得 |
 | `5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1` | ZIP／tar.gzの読み込み、本文の復元・ハッシュ・件数の検証、比較用データの組み立て |
 | `5_比較レポート作成/scripts/1_共通処理/ArchiveAssets.ps1` | 指定JAR・ZIPをメモリ上で読み取り、内部ファイルのハッシュ・対象テキスト本文を比較用データへ追加 |
 | `5_比較レポート作成/scripts/1_共通処理/AssetPolicies.ps1` | 環境・起点ごとの再帰設定を収集結果から読み取り、対象範囲外の資材を比較から除外。設定変更後の未再収集も検出 |
 | `5_比較レポート作成/scripts/1_共通処理/AssetReleaseRules.ps1` | 共通の配布予定から除外するGit資材と、環境別に読み替える資材を比較用に整理 |
 | `5_比較レポート作成/scripts/1_共通処理/InputInformation.ps1` | Git資材・各環境の収集データ・起点の対応を整形し、資材日時を取得 |
-| `5_比較レポート作成/scripts/1_共通処理/Write-ExcelReport.ps1` | 判定件数と凡例を含む2シートをExcelへ出力し、フィルターとシート間・差分ファイルへのリンクを設定 |
-| `5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1` | 変更資材の選択、本文の整形・差分計算、表示上限の判定、参照用ファイルの自動出力 |
+| `5_比較レポート作成/scripts/1_共通処理/Write-ExcelReport.ps1` | 2シートの比較レポートにフィルター、差分リンク、リンクを処理するマクロを組み込む |
+| `5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1` | 変更資材の本文を整形し、表示上限を適用して差分と参照資料を `diff.html` に収録 |
+| `5_比較レポート作成/scripts/1_共通処理/DifferenceReport.html` | 差分一覧、検索、本文の展開と保存に使用するHTMLひな形 |
 | `5_比較レポート作成/scripts/1_共通処理/JavaClassDetails.ps1` | 差分のあるJAR内のクラスを取り出し、Eclipseプラグイン同梱のCFRをCLIから実行してJavaコードの参照用テキストを作成 |
 | `5_比較レポート作成/scripts/2_Excelひな形/ReportTemplate.xlsx` | Excel出力に使用するシート・書式のひな形 |
+| `5_比較レポート作成/scripts/2_Excelひな形/vbaProject.bin`・`ThisWorkbook.vba` | ブックに組み込むVBAとそのソース。差分リンクのIDと現在のブックの位置からHTMLを開く |
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行、ハッシュ計算 |
 | `6_共通処理/scripts/Paths.ps1` | 収集結果・出力先の解決、環境一覧とGit取得記録・DB最新化記録の読み込み |
 | `6_共通処理/scripts/Git.ps1` | Gitのコミット情報取得とDB最新化記録との整合性確認に使用 |
@@ -853,7 +857,7 @@ bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の
 
 #### ■ 主な検証項目
 
-模擬SQL/AWS・ローカルGitでDB再作成の繰り返しと失敗検知、3フォルダのコピーでの収集、Windows/Linuxでの設定に応じた収集、本文・ハッシュ・マーカー・破損検出、比較・Excel出力、Git取得・変更破棄の範囲制限を検証します。外部キー・シーケンスの定義差分とシーケンスの欠落、4のscriptsがない状態での環境間比較、ローカルDB・Git資材を含む比較、共通SQL生成の一致、資材日時の環境別表示も確認します。Excel本体・Python・jqの追加は通常実行に不要です。
+模擬SQL/AWS・ローカルGitでDB再作成の繰り返しと失敗検知、3フォルダのコピーでの収集、Windows/Linuxでの設定に応じた収集、本文・ハッシュ・マーカー・破損検出、比較・Excelと差分HTMLの出力、Git取得・変更破棄の範囲制限を検証します。外部キー・シーケンスの定義差分とシーケンスの欠落、4のscriptsがない状態での環境間比較、ローカルDB・Git資材を含む比較、共通SQL生成の一致、資材日時の環境別表示も確認します。Excel本体・Python・jqの追加はレポートの生成に不要です。
 
 ## 動作条件・対応範囲
 
@@ -864,6 +868,7 @@ bash '7_開発・検証/scripts/1_テスト/linux-cleanup.sh' '4_環境情報の
 | 実行場所・機能 | 必要なもの |
 | --- | --- |
 | Windows | PowerShell 5.1以上。DBの最新化や収集に `sqlcmd`、Git資材の取得・DB最新化・Git情報の取得にGitを使います。 |
+| 比較レポート・差分の閲覧 | ExcelレポートはWindows版Excelで開きます。「差分を開く」からの直接移動にはマクロ実行の許可とMicrosoft Edgeが必要です。 |
 | 踏み台WindowsからLinuxへの転送 | `tar.exe` とTera Term 5が必要です。 |
 | 収集先Linux | Bash 4以上、GNU coreutils・findutils、`iconv`、`tar`、`gzip`、`base64`、`nohup`、`sqlcmd` が必要です。実行ユーザーは `/proc` から自身のプロセス情報を読み取れる必要があります。 |
 | S3の収集 | 収集先LinuxでAWS CLIの `aws s3api list-objects-v2` と `aws s3api get-object` を使います。List/Get権限と、暗号化されている場合は必要な復号権限を用意します。 |
@@ -1061,12 +1066,12 @@ flowchart TB
         P_POLICIES["scripts/1_共通処理/AssetPolicies.ps1"]
         P_INFO["scripts/1_共通処理/InputInformation.ps1"]
         P_WRITER["scripts/1_共通処理/Write-ExcelReport.ps1"]
-        P_TEMPLATE["scripts/2_Excelひな形/ReportTemplate.xlsx"]
+        P_TEMPLATE["scripts/2_Excelひな形/<br/>ReportTemplate.xlsx・vbaProject.bin"]
         P_DETAILS["scripts/1_共通処理/DifferenceDetails.ps1"]
-        P_DETAIL_FILES["outputs/実行日時/diff/環境ID/<br/>差分のHTML・参照ファイル"]
+        P_DETAIL_FILES["outputs/実行日時/diff.html<br/>差分・本文・参照案内"]
         P_BASE["outputs/実行日時/snapshots/<br/>LOCAL_snapshot.txt（メタ情報・明細）"]
         P_SNAPSHOT["outputs/実行日時/snapshots/<br/>環境ID_snapshot.txt"]
-        P_XLSX["outputs/実行日時/comparison.xlsx<br/>比較結果・比較に使ったデータ"]
+        P_XLSM["outputs/実行日時/comparison.xlsm<br/>比較結果・比較に使ったデータ"]
         P_CMD -->|起動| P_RUN
         P_COMPARE -->|出力先ロック取得後にローカル資材を収集| P_LOCAL
         P_RUN -->|比較を呼出| P_COMPARE
@@ -1078,12 +1083,12 @@ flowchart TB
         P_COMPARE -->|JAR・ZIP内のファイルを読み取る| P_ARCHIVE
         P_COMPARE -->|環境ごとの対象範囲を確認| P_POLICIES
         P_COMPARE -->|入力情報を整形| P_INFO
-        P_COMPARE -->|差分表示行・参照ファイルを作成| P_DETAILS
+        P_COMPARE -->|差分と参照資料を作成| P_DETAILS
         P_DETAILS -->|保存| P_DETAIL_FILES
-        P_DETAILS -->|差分のHTMLのパスを渡す| P_WRITER
+        P_DETAILS -->|HTML内の差分IDを渡す| P_WRITER
         P_COMPARE -->|Excel作成| P_WRITER
-        P_WRITER -->|ひな形を読む| P_TEMPLATE
-        P_WRITER -->|出力| P_XLSX
+        P_WRITER -->|ひな形とVBAを読む| P_TEMPLATE
+        P_WRITER -->|出力| P_XLSM
     end
     P_RUN -->|収集結果ファイルを探す| P_RETURN["4_環境情報の収集/outputs/環境ID/<br/>ZIP・tar.gzを各環境1つ"]
     P_READER -->|読み取る| P_RETURN
@@ -1096,24 +1101,24 @@ flowchart TB
     P_COMPARE -->|環境名・列順・範囲を読む| P_TARGETCFG["1_設定/各環境.psd1"]
 ```
 
-#### ■ 差分詳細の参照ファイルの生成
+#### ■ 差分詳細HTMLの生成
 
-差分のある資材の本文を出力し、「比較結果」から参照する流れを示します。
+差分と参照資料を同じHTMLに収録し、「比較結果」から開く流れを示します。
 
 ```mermaid
 flowchart LR
     E_MAIN["5_比較レポート作成/scripts/<br/>Compare-Results.ps1"]
     E_DIFF["scripts/1_共通処理/<br/>DifferenceDetails.ps1"]
     E_INPUT["検証済みの収集データ<br/>DDL・DML・FILE・S3の本文"]
-    E_FILES["outputs/実行日時/diff/環境ID/<br/>差分のHTML・参照ファイル"]
+    E_FILES["outputs/実行日時/diff.html<br/>差分・本文・参照案内"]
     E_WRITER["scripts/1_共通処理/<br/>Write-ExcelReport.ps1"]
-    E_EXCEL["comparison.xlsx<br/>比較結果シートの差分リンク"]
+    E_EXCEL["comparison.xlsm<br/>比較結果シートの差分リンク"]
     E_MAIN -->|実行.cmdから自動実行| E_DIFF
     E_INPUT -->|変更資材の本文を読む| E_DIFF
-    E_DIFF -->|参照ファイルを出力| E_FILES
-    E_DIFF -->|差分のHTMLのパスを渡す| E_WRITER
-    E_WRITER -->|シート・リンクを出力| E_EXCEL
-    E_EXCEL -.->|ファイルを開く| E_FILES
+    E_DIFF -->|本文を収録| E_FILES
+    E_DIFF -->|HTML内の差分IDを渡す| E_WRITER
+    E_WRITER -->|シート・リンク・VBAを出力| E_EXCEL
+    E_EXCEL -.->|Edgeで該当箇所を開く| E_FILES
 ```
 
 ### 開発・検証の依存
@@ -1136,7 +1141,7 @@ flowchart TB
     T_GIT -->|結果・ログ| T_OUT
     T_BUILD -->|開発用ライブラリ| T_ART["Node.js・artifact-tool"]
     T_BUILD -->|ひな形を生成| T_XLSX["5_比較レポート作成/scripts/<br/>2_Excelひな形/ReportTemplate.xlsx"]
-    T_BUILD -->|検証時に読み込み・画像出力| T_REPORT["生成済みcomparison.xlsx<br/>プレビューは7のoutputsへ"]
+    T_BUILD -->|検証時に読み込み・画像出力| T_REPORT["生成済みcomparison.xlsm<br/>プレビューは7のoutputsへ"]
     T_CHECK -->|開発用Pythonで実行| T_TOOLS["外部のExcel書式・計算・印刷設定用スクリプト"]
 ```
 

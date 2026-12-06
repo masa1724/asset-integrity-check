@@ -24,7 +24,7 @@ function Read-XlsxXml([string]$Path,[string]$Entry) {
 function Get-TestComparisonReport([string]$OutputDirectory) {
     foreach($run in Get-ChildItem -LiteralPath $OutputDirectory -Directory | Sort-Object CreationTimeUtc -Descending){
         if($run.Name -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?$'){continue}
-        $path=Join-Path $run.FullName 'comparison.xlsx'
+        $path=Join-Path $run.FullName 'comparison.xlsm'
         if(Test-Path -LiteralPath $path -PathType Leaf){return $path}
     }
 }
@@ -63,42 +63,45 @@ function Get-ReportRows([string]$Path) {
 
 function Get-ReportDifferencePages([string]$Path) {
     $sheet=Read-XlsxXml $Path 'xl/worksheets/sheet1.xml'
-    $nodes=$sheet.SelectNodes("//*[local-name()='hyperlink' and not(@location)]")
-    if(-not $nodes.Count){return}
-    $relationships=Read-XlsxXml $Path 'xl/worksheets/_rels/sheet1.xml.rels'
+    $nodes=$sheet.SelectNodes("//*[local-name()='hyperlink' and @tooltip]")
+    [xml]$html=[IO.File]::ReadAllText((Join-Path (Split-Path $Path -Parent) 'diff.html'))
+    $sections=@{}
+    foreach($section in $html.SelectNodes('//article')){$sections.Add($section.GetAttribute('id'),$section)}
+    if($sections.Count -ne $nodes.Count){throw 'Excel and diff.html contain different numbers of differences.'}
     $cells=@{}
     foreach($cell in $sheet.SelectNodes("//*[local-name()='c']")){$cells[$cell.GetAttribute('r')]=$cell.InnerText}
-    $targets=@{}
-    foreach($relationship in $relationships.DocumentElement.ChildNodes){$targets[$relationship.GetAttribute('Id')]=$relationship}
-    $directory=Split-Path $Path -Parent
+    $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($link in $nodes){
         $cell=$link.GetAttribute('ref')
-        $relationship=$targets[$link.GetAttribute('id','http://schemas.openxmlformats.org/officeDocument/2006/relationships')]
-        if($cell -cnotmatch '^[A-Z]+[0-9]+$' -or -not $cells[$cell].EndsWith("`n差分を開く") -or -not $relationship -or
-           $relationship.GetAttribute('TargetMode') -cne 'External' -or -not $relationship.GetAttribute('Type').EndsWith('/hyperlink')){
-            throw "Invalid difference hyperlink in $cell."
-        }
-        $file=[Uri]::UnescapeDataString($relationship.GetAttribute('Target'))
-        if($file -cnotmatch '^diff/[A-Za-z][A-Za-z0-9_-]*/[^/\\:]+\.html$' -or
-           -not (Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)){
-            throw "Difference hyperlink in $cell does not resolve to a relative reference file: $file"
-        }
+        if($cell -cnotmatch '^[A-Z]+[0-9]+$' -or -not $cells[$cell].EndsWith("`n差分を開く") -or
+            $link.GetAttribute('location') -cne ("'比較結果'!"+$cell) -or
+            $link.GetAttribute('tooltip') -cnotmatch '\[(diff-[0-9a-f]{16})\]$'){throw "Invalid macro difference hyperlink in $cell."}
+        $anchor=$Matches[1];$section=$sections[$anchor]
+        if(-not $section -or -not $seen.Add($anchor)){throw "Missing or repeated HTML difference in $cell."}
         $row=$cell -replace '^[A-Z]+',''
         $column=$cell -replace '[0-9]+$',''
-        [xml]$html=[IO.File]::ReadAllText((Join-Path $directory $file))
-        if($file.Split('/')[1] -cne $cells[$column+'6']){throw 'The link is in the wrong environment column.'}
-        [pscustomobject]@{Category=$cells['A'+$row];Name=$cells['B'+$row];Environment=$cells[$column+'6'];File=$file;Html=$html;Text=$html.DocumentElement.InnerText}
+        $name=$cells['B'+$row];$environment=$cells[$column+'6']
+        if($section.GetAttribute('data-env') -cne $environment -or $section.SelectSingleNode('header/h2').InnerText -cne $name){
+            throw 'The hyperlink points to the wrong asset or environment.'
+        }
+        [pscustomobject]@{Category=$cells['A'+$row];Name=$name;Environment=$environment;Anchor=$anchor;Html=$section;Text=$section.InnerText}
     }
 }
 function Get-ReportDifferenceLinks([string]$Path) {
-    $directory=Split-Path $Path -Parent
-    foreach($page in (Get-ReportDifferencePages $Path)){
-        foreach($link in $page.Html.SelectNodes('//a')){
-            $relative=[Uri]::UnescapeDataString($link.GetAttribute('href'))
-            if($relative -cnotmatch '^\.\./[A-Za-z][A-Za-z0-9_-]*/[^/\\:]+$'){throw "Invalid difference page reference: $relative"}
-            $file='diff/'+$relative.Substring(3)
-            if(-not (Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)){throw "Missing difference body: $file"}
-            [pscustomobject]@{Category=$page.Category;Name=$page.Name;Environment=$link.GetAttribute('data-environment');File=$file}
+    $pages=@(Get-ReportDifferencePages $Path)
+    if(-not $pages.Count){return}
+    $references=@{}
+    foreach($reference in $pages[0].Html.OwnerDocument.SelectNodes("//script[@type='application/octet-stream']")){
+        $references.Add($reference.GetAttribute('id'),$reference)
+    }
+    foreach($page in $pages){
+        foreach($link in $page.Html.SelectNodes(".//details[@data-ref]")){
+            $id=$link.GetAttribute('data-ref');$reference=$references[$id]
+            if(-not $reference -or -not $link.SelectSingleNode(".//button[@data-download='$id']")){throw "Missing embedded reference: $id"}
+            $file=$reference.GetAttribute('data-filename')
+            if($file -cnotmatch '^[^/\\:]+$'){throw "Unsafe filename in embedded reference: $file"}
+            $bytes=[Convert]::FromBase64String($reference.InnerText)
+            [pscustomobject]@{Category=$page.Category;Name=$page.Name;Environment=$link.GetAttribute('data-environment');File=$file;Bytes=$bytes}
         }
     }
 }

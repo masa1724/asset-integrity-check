@@ -116,8 +116,8 @@ $rows=@(Get-ReportRows $report)
 $jar=@($rows|Where-Object{$_.B -eq 'app/service.jar!/conf/app.json'})
 if($jar.Count -ne 1 -or $jar[0].C -cne '（比較元なし）' -or $jar[0].E -cne $jar[0].F){throw 'A JAR without Git reference was not compared between target environments.'}
 if(-not @($rows|Where-Object{$_.B -eq 'assets/remote.zip!/pkg/Main.class' -and $_.C -ceq $_.E -and $_.E -ceq $_.F}).Count){throw 'S3 archive entries did not match the Git reference.'}
-if(@(Get-ChildItem -LiteralPath (Join-Path (Split-Path $report -Parent) 'diff') -Force).Count -or @(Get-ReportDifferenceLinks $report).Count){
-    throw 'A matching archive comparison generated difference files or links.'
+if((Test-Path -LiteralPath (Join-Path (Split-Path $report -Parent) 'diff')) -or @(Get-ReportDifferencePages $report).Count){
+    throw 'A matching archive comparison must produce an empty difference index in diff.html.'
 }
 Write-Host 'PASS: Git ZIP contents and reference-free JAR contents use their own comparison bases'
 
@@ -147,7 +147,7 @@ if(@(Get-ChildItem -LiteralPath $run -Recurse -Force | Where-Object Name -in @('
 if($testCfr){
     foreach($file in $classFiles){
         $returnLine=if($file.Environment -ceq 'IT1'){'return 1;'}else{'return 2;'}
-        $listing=[IO.File]::ReadAllText((Join-Path $run $file.File))
+        $listing=[Text.Encoding]::UTF8.GetString($file.Bytes)
         if(-not $listing.Contains('Decompiled with CFR') -or -not $listing.Contains('読み取り()') -or -not $listing.Contains($returnLine)){
             throw 'An Excel link did not open the expected CFR output.'
         }
@@ -186,7 +186,7 @@ if($testCfr){
     $failedDecompilation=Test-ArchiveComparison 'invalid-class' 1
     $failedRun=Split-Path $failedDecompilation -Parent
     $failedClass=@(Get-ReportDifferenceLinks $failedDecompilation | Where-Object{$_.Name -ceq $className -and $_.Environment -ceq 'IT2'})
-    if($failedClass.Count -ne 1 -or -not [IO.File]::ReadAllText((Join-Path $failedRun $failedClass[0].File)).Contains('CFR がクラスを逆コンパイルできませんでした') -or
+    if($failedClass.Count -ne 1 -or -not [Text.Encoding]::UTF8.GetString($failedClass[0].Bytes).Contains('CFR がクラスを逆コンパイルできませんでした') -or
        @(Get-ChildItem -LiteralPath $failedRun -Recurse -Force | Where-Object Name -in @('.cfr.jar','.cfr.class')).Count){
         throw 'A failed CFR call did not produce an explanation or left temporary files.'
     }

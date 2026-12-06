@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>資材の差分詳細</title>
+<style>
+:root { color-scheme: light; color: #203343; background: #f4f6f8; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1160px; margin: auto; padding: 2.6rem 2rem 25vh; }
+h1 { margin: 0 0 .4rem; font-size: 2rem; }
+h2 { margin: 0; font-size: 1.32rem; overflow-wrap: anywhere; }
+a { color: #175783; }
+button, input, select { font: inherit; }
+.subheading { color: #526878; margin: 0 0 1.7rem; }
+.directory, .entry { margin: 0 0 1.35rem; background: #fff; border: 1px solid #d9e1e7; border-radius: .65rem; padding: 1.35rem 1.55rem; }
+.directory h2 { margin-bottom: 1rem; }
+.filters { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+label { display: flex; flex-direction: column; gap: .25rem; font-size: .92rem; }
+label:first-child { flex: 1 1 16rem; }
+input, select { border: 1px solid #a7b8c4; border-radius: .35rem; background: white; color: inherit; min-width: 8rem; padding: .45rem .65rem; }
+.index-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); list-style: none; margin: .85rem 0 0; padding: 0; gap: .3rem .95rem; }
+.index-list li { min-width: 0; border-bottom: 1px solid #e9eef2; }
+.index-list a { display: block; padding: .45rem .1rem; overflow-wrap: anywhere; text-decoration-thickness: .08em; text-underline-offset: .15em; }
+.index-list small { display: block; color: #526878; margin-top: .15rem; }
+.entry { scroll-margin-top: 1rem; }
+.entry:target { border-color: #226991; box-shadow: 0 0 0 2px #bed8e7; }
+.entry header p { color: #526878; margin: .32rem 0 .82rem; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th:first-child { width: 23%; }
+th, td { border: 1px solid #dce4ea; padding: .66rem; vertical-align: top; text-align: left; }
+th { background: #eef3f7; }
+td:nth-child(2) { background: #fff5f5; }
+td:nth-child(3) { background: #f0f8f4; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.45 Consolas, "Yu Gothic UI", monospace; }
+.sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); align-items: start; gap: .6rem; margin-top: .9rem; }
+.source { min-width: 0; padding: .5rem .65rem; border: 1px solid #dce4ea; border-radius: .35rem; }
+summary { cursor: pointer; color: #175783; }
+.preview pre { margin-top: .65rem; max-height: 28rem; overflow: auto; padding: .6rem; background: #f4f6f8; }
+button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; padding: .35rem .6rem; background: #f6fafc; color: #175783; cursor: pointer; }
+.return { display: inline-block; margin-top: .65rem; font-size: .9rem; }
+.result-count { margin: .75rem 0 0; color: #526878; font-size: .9rem; }
+@media (max-width: 660px) { main { padding: 1.1rem .65rem 25vh; } .directory, .entry { padding: 1rem .75rem; } th, td { padding: .4rem; } }
+</style>
+</head>
+<body>
+<main>
+<h1>資材の差分詳細</h1>
+<p class="subheading">一覧から資材名と比較先環境で差分を探せます。</p>
+<section class="directory" id="index">
+<h2>差分一覧</h2>
+<div class="filters">
+<label>資材名で検索<input id="search" type="search" placeholder="例: settings.conf"/></label>
+<label>比較先環境<select id="environment"><option value="">すべて</option><!-- ENVIRONMENTS --></select></label>
+</div>
+<p class="result-count" id="result-count" aria-live="polite"></p>
+<ul class="index-list"><!-- INDEX --></ul>
+</section>
+<!-- DIFFERENCES -->
+</main>
+<!-- REFERENCES -->
+<script>
+//<![CDATA[
+const normalize = value => value.normalize('NFKC').toLowerCase().trim();
+const items = Array.from(document.querySelectorAll('.index-list li'));
+const search = document.getElementById('search');
+const environment = document.getElementById('environment');
+const count = document.getElementById('result-count');
+
+function filterIndex() {
+    const query = normalize(search.value);
+    let matches = 0;
+    for (const item of items) {
+        const show = normalize(item.dataset.query).includes(query) && (!environment.value || item.dataset.env === environment.value);
+        item.hidden = !show;
+        if (show) matches++;
+    }
+    count.textContent = items.length ? matches + '件表示' : '差分はありません。';
+}
+search.addEventListener('input', filterIndex);
+environment.addEventListener('change', filterIndex);
+filterIndex();
+
+document.addEventListener('toggle', event => {
+    const section = event.target;
+    if (!section.matches('details.source[open]')) return;
+    const preview = section.querySelector('.preview');
+    if (!preview.hasChildNodes()) {
+        const template = document.getElementById('preview-' + section.dataset.ref);
+        preview.append(template.content.cloneNode(true));
+    }
+}, true);
+
+document.addEventListener('click', event => {
+    const button = event.target.closest('button[data-download]');
+    if (!button) return;
+    const attachment = document.getElementById(button.dataset.download);
+    const encoded = attachment.textContent;
+    const parts = [];
+    for (let offset = 0; offset < encoded.length; offset += 65536) {
+        parts.push(Uint8Array.from(atob(encoded.slice(offset, offset + 65536)), byte => byte.charCodeAt(0)));
+    }
+    const url = URL.createObjectURL(new Blob(parts, {type: 'application/octet-stream'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = attachment.dataset.filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+});
+
+function setTabTitle() {
+    const entry = document.getElementById(location.hash.slice(1));
+    document.title = entry?.dataset.case ? entry.dataset.case + ' | 資材の差分詳細' : '資材の差分詳細';
+}
+window.addEventListener('hashchange', setTabTitle);
+setTabTitle();
+//]]>
+</script>
+</body>
+</html>

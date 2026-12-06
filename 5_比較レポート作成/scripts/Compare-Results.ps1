@@ -201,7 +201,7 @@ try {
         $rows+=[pscustomobject]$row
     }
     $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
-    $output=Join-Path $stagingDirectory 'comparison.xlsx'
+    $output=Join-Path $stagingDirectory 'comparison.xlsm'
     $maxLines=200
     if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
@@ -213,7 +213,7 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
-    $links=Write-DifferencePages $details
+    $links=Write-DifferenceHtml $details
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
@@ -224,7 +224,7 @@ try {
     Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps
     [IO.Directory]::Move($stagingDirectory,$runDirectory)
     $stagingDirectory=$null
-    Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsx')"
+    Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsm')"
     if($different){Write-Host 'DIFFERENT';exit 1};if($uncomparedArchives){Write-Host 'UNCOMPARABLE: archive comparison requires two applicable sources and an existing archive.';exit 2};Write-Host 'MATCH';exit 0
 }catch{
     $failure=$_

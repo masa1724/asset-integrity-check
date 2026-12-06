@@ -159,7 +159,7 @@ function Get-DifferenceFileName([string]$Key,[string]$Name,[string]$Extension,[i
 }
 
 function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[string]$SourceName) {
-    if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Path='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true;Decompiled=$false}}
+    if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Id='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true;Decompiled=$false}}
     $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null;$decompiled=$false
     $fileKey=$Key
     if($kind -in @('F','S','A') -and $Name -cne $records[0].Name){$fileKey+='|'+$Name}
@@ -210,17 +210,15 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
         if($raw.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えるため省略。参照ファイルを確認してください。'}
         else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できないため省略。参照ファイルを適切な文字コードで開いてください。'}}
     }
-    $directory=Join-Path $Details.Root $Source.Name;Assert-DifferenceDirectory $directory;[void][IO.Directory]::CreateDirectory($directory)
-    $file=Get-DifferenceFileName $fileKey $records[0].Name $extension $Details.MaxFileNameLength
-    $path=Join-Path $directory $file
-    if(Test-Path -LiteralPath $path){throw 'Unexpected existing difference content file.'}
-    if($null -ne $raw){[IO.File]::WriteAllBytes($path,$raw)}else{[IO.File]::WriteAllText($path,$text,(New-Object Text.UTF8Encoding $false))}
+    $file=Get-DifferenceFileName $fileKey $records[0].Name $extension 160
+    $id='source-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($cacheKey)))
     if($text.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えるため省略。参照ファイルを確認してください。'}
     $lines=[string[]]@()
     if($canDiff -and $text.Length){$lines=[string[]][regex]::Split($text,"`r`n|`n|`r")}
     if($lines.Length -and ($text.EndsWith("`n") -or $text.EndsWith("`r"))){$lines=[string[]]@($lines|Select-Object -First ($lines.Length-1))}
-    $relative=[IO.Path]::GetFileName($Details.Root)+'/'+$Source.Name+'/'+$file
-    $result=[pscustomobject]@{Path=$relative;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false;Decompiled=$decompiled}
+    $result=[pscustomobject]@{
+        Id=$id;File=$file;Text=$text;Raw=$raw;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false;Decompiled=$decompiled
+    }
     $Details.Cache[$cacheKey]=$result
     return $result
 }
@@ -229,15 +227,9 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
     if($MaxLines -lt 1 -or $MaxLines -gt 2000){throw 'Compare_DiffMaxLines must be an integer from 1 to 2000.'}
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
-    $root=Join-Path $reportPath 'diff'
-    New-Item -ItemType Directory -Path $root -ErrorAction Stop|Out-Null
-    $longestEnvironment=0
-    foreach($source in $Sources){$longestEnvironment=[Math]::Max($longestEnvironment,$source.Name.Length)}
-    # Leave room for both path separators within the legacy Windows path limit.
-    $maxFileNameLength=259-$root.Length-$longestEnvironment-2
     $details=[pscustomobject]@{
-        Root=$root;MaxFileNameLength=$maxFileNameLength;Rows=(New-Object 'Collections.Generic.List[object]')
-        Cache=@{}
+        Root=$reportPath;Rows=(New-Object 'Collections.Generic.List[object]')
+        Cache=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
         EclipseFolder=$EclipseFolder;ConfigDirectory=$ConfigDirectory;Cfr=$null;CfrJar=$null;ClassInput=$null
         ClassArchives=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
     }
@@ -265,12 +257,12 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 if($basisHash -ceq $targetHash){continue}
                 $left=if($plannedDirectory){
                     $text=if($basisHash -ceq '（あり）'){'配布予定のフォルダです。'}else{'配布予定にないフォルダです。'}
-                    [pscustomobject]@{Path='';Lines=[string[]]@($text);Note=$text;CanDiff=$true;Missing=$false;Decompiled=$false}
+                    [pscustomobject]@{Id='';Lines=[string[]]@($text);Note=$text;CanDiff=$true;Missing=$false;Decompiled=$false}
                 }else{
                     Get-DifferenceContent $details $basis $basisKey $assetName $sourceName
                 }
                 $right=Get-DifferenceContent $details $target $targetKey $assetName $sourceName
-                $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftFile=$left.Path;RightFile=$right.Path}
+                $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id}
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
                 else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。参照ファイルを確認してください。'}}
@@ -310,34 +302,70 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
     }
 }
 
-function Write-DifferencePages($Details) {
+function Write-DifferenceHtml($Details) {
     $links=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    foreach($group in ($Details.Rows | Group-Object -Property { $_.Key+'|'+$_.TargetId })){
+    $anchors=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $entries=@(foreach($group in ($Details.Rows | Group-Object -CaseSensitive -Property { $_.Key+'|'+$_.TargetId })){
         $pair=$group.Group[0]
-        $folder=Join-Path $Details.Root $pair.TargetId
-        Assert-DifferenceDirectory $folder
-        [void][IO.Directory]::CreateDirectory($folder)
-        $name=Get-DifferenceFileName $pair.Key $pair.Name '.html' $Details.MaxFileNameLength
-        $file=Join-Path $folder $name
-        if(Test-Path -LiteralPath $file){throw 'Unexpected existing difference page.'}
-        $title=[Net.WebUtility]::HtmlEncode($pair.Name)
-        $lines=New-Object 'Collections.Generic.List[string]'
-        $lines.Add('<html lang="ja"><head><meta charset="utf-8"/><title>'+$title+'</title><style>body {font: 16px system-ui; margin: 2rem} table {border-collapse: collapse; width: 100%; table-layout: fixed} th,td {border: 1px solid #d1d9df; padding: .6rem; vertical-align: top} th {background: #edf2f5} pre {white-space: pre-wrap; overflow-wrap: anywhere; margin: 0} p {overflow-wrap: anywhere}</style></head><body><h1>'+$title+'</h1>')
-        $lines.Add('<p>'+[Net.WebUtility]::HtmlEncode($pair.Category)+'　'+[Net.WebUtility]::HtmlEncode($pair.Basis)+' → '+[Net.WebUtility]::HtmlEncode($pair.Target)+'</p>')
-        foreach($side in @(@('比較基準',$pair.BasisId,$pair.LeftFile),@('比較先',$pair.TargetId,$pair.RightFile))){
-            if(-not $side[2]){continue}
-            $relative='../'+(@($side[2].Split('/') | Select-Object -Skip 1 | ForEach-Object{[Uri]::EscapeDataString($_)}) -join '/')
-            $lines.Add('<p><a href="'+$relative+'" data-environment="'+$side[1]+'">'+$side[0]+'の参照ファイルを開く</a></p>')
+        $anchor='diff-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($group.Name))).Substring(0,16).ToLowerInvariant()
+        if(-not $anchors.Add($anchor)){throw 'Duplicate HTML difference anchor.'}
+        $links.Add($group.Name,$anchor)
+        [pscustomobject]@{
+            Anchor=$anchor;Pair=$pair;Rows=$group.Group;Title=[Net.WebUtility]::HtmlEncode($pair.Name)
+            Comparison=[Net.WebUtility]::HtmlEncode($pair.Category+' '+$pair.Basis+' → '+$pair.Target)
         }
-        $lines.Add('<table><thead><tr><th>行・案内</th><th>比較基準</th><th>比較先</th></tr></thead><tbody>')
-        foreach($block in $group.Group){
-            $cells=@($block.Position,$block.Left,$block.Right)|ForEach-Object{'<td><pre>'+[Net.WebUtility]::HtmlEncode($_)+'</pre></td>'}
-            $lines.Add('<tr>'+($cells -join '')+'</tr>')
+    })
+    $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DifferenceReport.html'))
+    $sections=[regex]::Split($template,'<!-- (?:ENVIRONMENTS|INDEX|DIFFERENCES|REFERENCES) -->')
+    if($sections.Count -ne 5){throw 'The difference HTML template is invalid.'}
+
+    $file=Join-Path $Details.Root 'diff.html'
+    $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    $writer=New-Object IO.StreamWriter ($stream,(New-Object Text.UTF8Encoding $false))
+    try{
+        $writer.Write($sections[0])
+        foreach($id in @($entries | ForEach-Object {$_.Pair.TargetId} | Sort-Object -Unique)){
+            $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($id)+'</option>')
         }
-        $lines.Add('</tbody></table></body></html>')
-        Write-Utf8 $file $lines.ToArray()
-        $links.Add($group.Name,'diff/'+$pair.TargetId+'/'+$name)
-    }
+        $writer.Write($sections[1])
+        foreach($entry in $entries){
+            $target=[Net.WebUtility]::HtmlEncode($entry.Pair.TargetId)
+            $writer.WriteLine('<li data-env="'+$target+'" data-query="'+$entry.Title+' '+$entry.Comparison+'"><a href="#'+$entry.Anchor+'">'+$entry.Title+'<small>'+$entry.Comparison+'</small></a></li>')
+        }
+        $writer.Write($sections[2])
+        foreach($entry in $entries){
+            $pair=$entry.Pair
+            $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
+            $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'"><header><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+'</p></header>')
+            $writer.WriteLine('<table><thead><tr><th scope="col">行・案内</th><th scope="col">比較基準</th><th scope="col">比較先</th></tr></thead><tbody>')
+            foreach($block in $entry.Rows){
+                $cells=@($block.Position,$block.Left,$block.Right)|ForEach-Object{'<td><pre>'+[Net.WebUtility]::HtmlEncode($_)+'</pre></td>'}
+                $writer.WriteLine('<tr>'+($cells -join '')+'</tr>')
+            }
+            $writer.WriteLine('</tbody></table><div class="sources">')
+            foreach($side in @(@('比較基準',$pair.BasisId,$pair.LeftReference),@('比較先',$pair.TargetId,$pair.RightReference))){
+                if(-not $side[2]){continue}
+                $environment=[Net.WebUtility]::HtmlEncode($side[1])
+                $writer.WriteLine('<details class="source" data-ref="'+$side[2]+'" data-environment="'+$environment+'"><summary>'+$side[0]+'の全文・参照情報（'+$environment+'）</summary><div class="preview"></div><button type="button" data-download="'+$side[2]+'">参照ファイルを保存</button></details>')
+            }
+            $writer.WriteLine('</div><a class="return" href="#index">差分一覧へ戻る</a></article>')
+        }
+        $writer.Write($sections[3])
+        foreach($attachment in $Details.Cache.Values){
+            $name=[Net.WebUtility]::HtmlEncode($attachment.File)
+            $writer.Write('<script type="application/octet-stream" id="'+$attachment.Id+'" data-filename="'+$name+'">')
+            [byte[]]$bytes=if($null -ne $attachment.Raw){,$attachment.Raw}else{,([Text.Encoding]::UTF8.GetBytes($attachment.Text))}
+            for($offset=0;$offset -lt $bytes.Length;$offset+=49152){
+                $writer.Write([Convert]::ToBase64String($bytes,$offset,[Math]::Min(49152,$bytes.Length-$offset)))
+            }
+            $writer.WriteLine('</script>')
+            $preview=if($attachment.Text.Length -le 1048576 -and ($attachment.CanDiff -or $attachment.Text.Length)){
+                '<pre>'+[Net.WebUtility]::HtmlEncode($attachment.Text)+'</pre>'
+            }else{'<p>'+[Net.WebUtility]::HtmlEncode($attachment.Note)+'</p>'}
+            $writer.WriteLine('<template id="preview-'+$attachment.Id+'">'+$preview+'</template>')
+        }
+        $writer.Write($sections[4])
+    }finally{$writer.Dispose()}
     return ,$links
 }
 . (Join-Path $PSScriptRoot 'AssetPolicies.ps1')

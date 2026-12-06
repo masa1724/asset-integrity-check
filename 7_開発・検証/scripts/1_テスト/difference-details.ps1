@@ -73,10 +73,6 @@ $rows=@(foreach($key in $keys){
     [pscustomobject]@{Key=$key;Scope=$asset.Scope;Category=$asset.Category;Name=$asset.Name;Reference='未収集';EnvironmentHashes=@{IT1=$(if($leftAssets.ContainsKey($key)){$leftAssets[$key].Hash}else{'（なし）'});IT2=$(if($rightAssets.ContainsKey($key)){$rightAssets[$key].Hash}else{'（なし）'})}}
 })
 $details=New-DifferenceReport $rows $sources $output 200
-$diffPath=Join-Path $output 'diff'
-if(Compare-Object @('IT1','IT2') @(Get-ChildItem -LiteralPath $diffPath -Force -Name) -CaseSensitive){
-    throw 'The diff folder must contain only the environment folders.'
-}
 if(@($details.Rows|Where-Object{$_.Name -eq 'app/same.txt'}).Count){throw 'An unchanged file was included.'}
 foreach($expected in @('app/changed.conf','app/added.txt','app/removed.txt','app/empty-added.txt','table:[dbo].[Example]','sequence:[dbo].[ExampleSequence]','[dbo].[CodeMaster]','assets/settings.json','assets/empty/（0byteマーカー）')){
     if(-not @($details.Rows|Where-Object{$_.Name -ceq $expected}).Count){throw "A changed asset was omitted: $expected"}
@@ -86,9 +82,9 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
     if(-not $row.Position.Contains($check.Text)){throw ('Incorrect fallback: '+$check.Name)}
 }
 if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
-$report=Join-Path $output 'comparison.xlsx'
+$report=Join-Path $output 'comparison.xlsm'
 $profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
-$pageLinks=Write-DifferencePages $details
+$pageLinks=Write-DifferenceHtml $details
 $reportRows=@(foreach($row in $rows){
     $left=if($leftAssets.ContainsKey($row.Key)){$leftAssets[$row.Key].Hash}else{'（なし）'}
     $right=if($rightAssets.ContainsKey($row.Key)){$rightAssets[$row.Key].Hash}else{'（なし）'}
@@ -97,49 +93,77 @@ $reportRows=@(foreach($row in $rows){
 Write-ExcelReport $report $reportRows $profiles @{GitRows=@();EnvironmentRows=@();RootHeaders=@('区分','比較ID');RootRows=@()} $pageLinks @{}
 $links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
 $pages=@(Get-ReportDifferencePages $report)
-$linkedPaths=@(($links.File+$pages.File) | Sort-Object -Unique)
-$exportedPaths=@(Get-ChildItem -LiteralPath $diffPath -Recurse -File -Force | ForEach-Object {$_.FullName.Substring($output.Length+1).Replace('\','/')})
-if(Compare-Object $linkedPaths $exportedPaths -CaseSensitive){throw 'The exported files and the Excel link targets differ.'}
+if(Compare-Object @('comparison.xlsm','diff.html') @(Get-ChildItem -LiteralPath $output -Force -Name) -CaseSensitive){
+    throw 'The reports must contain only the macro workbook and the single HTML file.'
+}
+$html=$pages[0].Html.OwnerDocument
+$indexIds=@($html.SelectNodes("//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
+if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index and Excel links point to different sections.'}
+$referenceIds=@($html.SelectNodes('//details[@data-ref]') | ForEach-Object {$_.GetAttribute('data-ref')} | Sort-Object -Unique)
+$embeddedIds=@($html.SelectNodes("//script[@type='application/octet-stream']") | ForEach-Object {$_.GetAttribute('id')})
+if(Compare-Object $referenceIds $embeddedIds -CaseSensitive){throw 'Some embedded files are unreferenced or missing.'}
 $sameLeafFiles=@($links|Where-Object{$_.Name -cin $sameLeafNames -and $_.Environment -ceq 'IT1'}|Select-Object -ExpandProperty File -Unique)
-if($sameLeafFiles.Count -ne 2 -or @($sameLeafFiles|Where-Object{$_ -cnotmatch '^diff/IT1/F-shared\.txt-[0-9A-F]{64}\.txt$'}).Count){
+if($sameLeafFiles.Count -ne 2 -or @($sameLeafFiles|Where-Object{$_ -cnotmatch '^F-shared\.txt-[0-9A-F]{64}\.txt$'}).Count){
     throw 'Files sharing a leaf name were not exported with different hashes.'
 }
 $ddl=@($links|Where-Object{$_.Name -ceq 'table:[dbo].[Example]' -and $_.Environment -ceq 'IT1'})[0]
-if($ddl.File -cnotmatch '^diff/IT1/D-dbo\.Example-[0-9A-F]{64}\.json$'){throw 'The DDL file does not identify its table.'}
+if($ddl.File -cnotmatch '^D-dbo\.Example-[0-9A-F]{64}\.json$'){throw 'The DDL file does not identify its table.'}
 $dml=@($links|Where-Object{$_.Category -eq 'DB(DML)'})[0]
-if($dml.File -cnotmatch '^diff/IT[12]/M-dbo\.CodeMaster-[0-9A-F]{64}\.json$'){throw 'The DML file does not identify its table.'}
-if(-not ([IO.File]::ReadAllText((Join-Path $output $dml.File))).Contains('12345678901234567890.123456789')){throw 'DML numeric precision was lost.'}
+if($dml.File -cnotmatch '^M-dbo\.CodeMaster-[0-9A-F]{64}\.json$'){throw 'The DML file does not identify its table.'}
+if(-not [Text.Encoding]::UTF8.GetString($dml.Bytes).Contains('12345678901234567890.123456789')){throw 'DML numeric precision was lost.'}
 $special=@($links|Where-Object{$_.Name -ceq $specialName -and $_.Environment -ceq 'IT1'})[0]
-if($special.File -cnotmatch '^diff/IT1/S-集計_確定_\.json-[0-9A-F]{64}\.txt$'){throw 'The S3 filename was not sanitized while preserving its readable name.'}
+if($special.File -cnotmatch '^S-集計_確定_\.json-[0-9A-F]{64}\.txt$'){throw 'The S3 filename was not sanitized while preserving its readable name.'}
 $long=@($links|Where-Object{$_.Name -ceq $longName -and $_.Environment -ceq 'IT1'})[0]
-if((Join-Path $output $long.File).Length -gt 259 -or $long.File -cnotmatch '^diff/IT1/S-長+-[0-9A-F]{64}\.txt$'){
-    throw 'The long filename was not shortened to fit its path.'
+if($long.File.Length -gt 160 -or $long.File -cnotmatch '^S-長+-[0-9A-F]{64}\.txt$'){
+    throw 'The long filename was not shortened for download.'
 }
 $legacy=@($links|Where-Object{$_.Name -eq 'app/legacy.conf' -and $_.Environment -eq 'IT1'})[0]
-if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $output $legacy.File))) -cne [Convert]::ToBase64String([byte[]]@(130,160))){throw 'Undecodable original bytes were changed.'}
+if([Convert]::ToBase64String($legacy.Bytes) -cne [Convert]::ToBase64String([byte[]]@(130,160))){throw 'Undecodable original bytes were changed.'}
 $assetsByEnvironment=@{IT1=$leftAssets;IT2=$rightAssets}
 foreach($file in @($links|Where-Object{$_.Category -in @('FILE','S3') -and $_.Name -ne 'app/data.bin' -and -not $_.Name.EndsWith('（0byteマーカー）')})){
     $kind=if($file.Category -ceq 'FILE'){'F'}else{'S'}
     $key=$kind+'|'+(Get-HexKey $file.Name)
     $original=$assetsByEnvironment[$file.Environment][$key]
-    if((Get-Sha (Join-Path $output $file.File)) -cne $original.Hash){throw 'An exported original text file was truncated or changed.'}
+    if((Get-ContentHash $file.Bytes) -cne $original.Hash){throw 'An embedded original text file was truncated or changed.'}
     if(-not $file.File.EndsWith('.txt',[StringComparison]::OrdinalIgnoreCase)){throw 'An original script reference could execute instead of opening as text.'}
 }
 Write-Host 'PASS: changed-only DDL/DML/FILE/S3, additions/deletions, markers, byte differences and bounded fallbacks'
 
 $sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
+$workbook=Read-XlsxXml $report 'xl/workbook.xml'
+$relationships=Read-XlsxXml $report 'xl/_rels/workbook.xml.rels'
+$types=Read-XlsxXml $report '[Content_Types].xml'
+$package=[IO.Compression.ZipFile]::OpenRead($report)
+try{
+    $project=$package.GetEntry('xl/vbaProject.bin')
+    if(-not $project -or $package.GetEntry('xl/worksheets/_rels/sheet1.xml.rels') -or
+        -not $types.SelectSingleNode("//*[local-name()='Override' and @PartName='/xl/workbook.xml' and @ContentType='application/vnd.ms-excel.sheet.macroEnabled.main+xml']") -or
+        -not $relationships.SelectSingleNode("//*[local-name()='Relationship' and @Target='vbaProject.bin' and @Type='http://schemas.microsoft.com/office/2006/relationships/vbaProject']") -or
+        -not $workbook.SelectSingleNode("//*[local-name()='workbookPr' and @codeName='ThisWorkbook']") -or
+        -not $sheet.SelectSingleNode("//*[local-name()='sheetPr' and @codeName='Sheet1']")){
+        throw 'The report must use the bundled macro and internal links.'
+    }
+    $stream=$project.Open()
+    $buffer=New-Object IO.MemoryStream
+    try{
+        $stream.CopyTo($buffer)
+        if((Get-ContentHash ($buffer.ToArray())) -cne (Get-Sha (Join-Path $root '5_比較レポート作成/scripts/2_Excelひな形/vbaProject.bin'))){
+            throw 'The VBA project did not match the bundled macro.'
+        }
+    }finally{$buffer.Dispose();$stream.Dispose()}
+}finally{$package.Dispose()}
 if(@($sheet.SelectNodes("//*[local-name()='f']")).Count){throw 'Literal content was interpreted as an Excel formula.'}
 $pageText=$pages.Text -join "`n"
 if(-not $pageText.Contains('=1+1') -or -not $pageText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
 $literalPage=@($pages|Where-Object{$_.Name -eq 'app/changed.conf'})[0]
-if(-not $literalPage.Text.Contains('<b>old</b>') -or $literalPage.Html.SelectNodes('//b').Count){throw 'Collected markup was not preserved as literal text.'}
+if(-not $literalPage.Text.Contains('<b>old</b>') -or $literalPage.Html.SelectNodes('.//b').Count){throw 'Collected markup was not preserved as literal text.'}
 $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
 $readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText
 $sharingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A4']").InnerText
 if($readingNote -cnotlike '*「判定」*「比較状況」*「差分を開く」*' -or
-    $sharingNote -cnotlike '*先頭12桁*全64桁*「＋」*Excel*diff*同じ場所*'){
-    throw 'Missing instructions for reading the report and sharing it with its diff folder.'
+    $sharingNote -cnotlike '*先頭12桁*全64桁*「＋」*diff.html*Excel*同じ場所*マクロ*'){
+    throw 'Missing instructions for using the macro workbook and diff.html.'
 }
 $matchCount=@($reportRows|Where-Object Status -ceq '一致').Count
 $differenceCount=@($reportRows|Where-Object Status -ceq '不一致').Count
@@ -188,7 +212,7 @@ $expectedGuide=@{
     '基準'='*LOCALが基準*最も左*';'資材日時'='*JST*作成日時*SQL Server*';'収集日時'='*取得した日時*JST*'
     '未取得'='*資材日時の記録がありません*';'—'='*日時を表示しない*';'!/'='*release.zip!/added.txt*'
     '（IT1）など'='*環境別の行*';'table:・sequence:'='*テーブル定義*シーケンス定義*'
-    'JAR・ZIP本体と内部'='*内部ファイルがすべて一致*本体は不一致*';'差分を開く'='*HTML*diff*'
+    'JAR・ZIP本体と内部'='*内部ファイルがすべて一致*本体は不一致*';'差分を開く'='*マクロ*diff.html*Microsoft Edge*'
 }
 foreach($label in $expectedGuide.Keys){
     $note=$inputs.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='$label']]/*[local-name()='c' and starts-with(@r,'B')]")
