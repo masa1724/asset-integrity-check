@@ -14,7 +14,7 @@
     Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
-    # SSHのパスワードは実行時に入力し、SSHとSFTPに自動で渡します。
+    # SSHのパスワードは実行時に入力するか、実環境の設定ファイルに指定します。
     Collect_SshUser = 'app_user'
     # SSH接続先。二段階SSHでは1段目の中継Linuxを指定します。
     Collect_SshHost = 'it1.example.internal'
@@ -44,12 +44,15 @@
     Compare_ReportOrder = 20 # Excelの環境列を小さい順に並べます。
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====
+    # 実行時の入力を省く場合は、実環境の設定ファイルにSSHパスワードを指定します。
+    # Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
     # 非対話のSSHで sqlcmd を検出できない場合は、収集先Linux上の絶対パスを指定します。
     # Collect_SqlcmdPath = '/opt/mssql-tools18/bin/sqlcmd'
     # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
     # 二段階SSHを行う場合だけ、2段目の接続先とユーザー名を指定します。
     # Collect_SecondSshHost = 'it1.example.internal'
     # Collect_SecondSshUser = 'app_user'
+    # Collect_SecondSshPassword = 'REPLACE_WITH_SECOND_SSH_PASSWORD'
     # 標準以外の設定を使用する場合。SSHポートは省略時22です。
     # Collect_SshPort = 2222
 }

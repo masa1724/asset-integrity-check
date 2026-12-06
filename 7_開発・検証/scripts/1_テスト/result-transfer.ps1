@@ -49,6 +49,9 @@ static class TransferStub
             Prompt("operator@relay.example.invalid's password: ", "relay-dummy\n");
             Prompt("Password: ", "");
             Check(!File.ReadAllText("ssh_config").Contains("relay-dummy"), "Password leaked to config.");
+            string payloadSettings = File.ReadAllText(Path.Combine("payload", "config", "IT1.env"));
+            Check(!payloadSettings.Contains("relay-dummy") && !payloadSettings.Contains("target-\u65e5"),
+                "An SSH password was included in the Linux payload.");
 
             string mode = Environment.GetEnvironmentVariable("TEST_SFTP_MODE");
             byte[] result = Encoding.UTF8.GetBytes("fixture result archive");
@@ -118,10 +121,20 @@ function Read-Host {
 }
 try {
     $env:PATH=$bin+';'+$oldPath
-    foreach ($case in @('direct','jump','download-error','bad-hash','cleanup-error')) {
+    foreach ($case in @('direct','jump','config-direct','config-jump','config-mixed','config-missing-user','config-invalid-password',
+        'download-error','bad-hash','cleanup-error')) {
         $cfg=@{Name='IT1';SshHost='relay.example.invalid';SshUser='operator';Server='mock';Database='mock'
             User='';Password='';FileRoots=@{};S3Roots=@{}}
-        if ($case -ne 'direct') { $cfg.SecondSshHost='target.example.invalid'; $cfg.SecondSshUser='collector' }
+        $direct = $case -in @('direct','config-direct')
+        $configured = $case.StartsWith('config-')
+        if (-not $direct) { $cfg.SecondSshHost='target.example.invalid'; $cfg.SecondSshUser='collector' }
+        if ($configured) {
+            $cfg.SshPassword='relay-dummy'
+            if (-not $direct) { $cfg.SecondSshPassword=' target-'+[char]0x65e5+' ' }
+            if ($case -eq 'config-mixed') { $cfg.SecondSshPassword='' }
+            if ($case -eq 'config-missing-user') { $cfg.SecondSshUser='' }
+            if ($case -eq 'config-invalid-password') { $cfg.SecondSshPassword="fixture`npassword" }
+        }
         $context=@{Config=$cfg;Plan=@{};PlanId=('A'*64);OutputDirectory=(Join-Path $output $case)}
         $info=@{FileRoots=@{};S3Roots=@{}}
         $script:passwordPrompts=0
@@ -130,14 +143,21 @@ try {
         try {
             $archive=Invoke-LinuxCollection $context @{ddl='SELECT 1;';data='SELECT 2;'} @('ddl','data') $info
         } catch { $errorMessage=$_.Exception.Message }
-        $expectedPrompts = if ($case -eq 'direct') { 1 } else { 2 }
+        $expectedPrompts = if ($direct -and -not $configured -or $case -eq 'config-mixed') { 1 }
+            elseif ($configured) { 0 } else { 2 }
         if ($script:passwordPrompts -ne $expectedPrompts) { throw "Unexpected password prompt count for $case ($script:passwordPrompts): $errorMessage" }
-        if ($case -in @('direct','jump')) {
+        if ($case -in @('direct','jump','config-direct','config-jump','config-mixed')) {
             if ($errorMessage -or [IO.File]::ReadAllText($archive) -cne 'fixture result archive') {
                 throw "Collection failed for $case : $errorMessage"
             }
         } else {
-            $expectedError = @{ 'download-error'='SFTP'; 'bad-hash'='SHA-256'; 'cleanup-error'='Linux収集セッション' }[$case]
+            $expectedError = @{
+                'config-missing-user'='Collect_SecondSshUser is required'
+                'config-invalid-password'='Collect_SecondSshPassword must fit'
+                'download-error'='SFTP'
+                'bad-hash'='SHA-256'
+                'cleanup-error'='Linux収集セッション'
+            }[$case]
             if ($errorMessage -cnotmatch $expectedError -or @(Get-ChildItem -LiteralPath $context.OutputDirectory -Filter '*.tar.gz').Count) {
                 throw "Failed collection finalized a result or reported a different error for $case : $errorMessage"
             }

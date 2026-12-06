@@ -5,7 +5,7 @@
         $user = [string]$Config[$prefix + 'User']
         $portValue = $Config[$prefix + 'Port']
         if (-not $hostName) {
-            if ($prefix -eq 'SecondSsh' -and -not $user) { continue }
+            if ($prefix -eq 'SecondSsh' -and -not $user -and -not [string]$Config[$prefix + 'Password']) { continue }
             throw "Collect_$($prefix)Host is required for this SSH connection."
         }
         $address = $null
@@ -27,9 +27,23 @@
     return @{First=$hops[0]; Second=$(if ($hops.Count -eq 2) { $hops[1] } else { $null })}
 }
 
-function Read-LinuxSshCredentials($Settings) {
-    foreach ($hop in @($Settings.First, $Settings.Second)) {
+function Read-LinuxSshCredentials($Settings, $Config) {
+    $hops = [ordered]@{Ssh=$Settings.First; SecondSsh=$Settings.Second}
+    foreach ($prefix in $hops.Keys) {
+        $hop = $hops[$prefix]
         if ($null -eq $hop) { continue }
+        $passwordKey = $prefix + 'Password'
+        $password = [string]$Config[$passwordKey]
+        if ($password) {
+            if (-not $hop.User) {
+                throw "Collect_$($prefix)User is required when Collect_$passwordKey is set."
+            }
+            if ($password -match '[\x00\r\n]' -or [Text.Encoding]::UTF8.GetByteCount($password) -gt 1023) {
+                throw "Collect_$passwordKey must fit in 1023 UTF-8 bytes without NUL or line breaks."
+            }
+            $hop.Password = ConvertTo-SecureString -String $password -AsPlainText -Force
+            continue
+        }
         $endpoint = "$($hop.Host):$($hop.Port)"
         if (-not $hop.User) {
             $hop.User = Read-Host "SSH ユーザー名 ($endpoint)"

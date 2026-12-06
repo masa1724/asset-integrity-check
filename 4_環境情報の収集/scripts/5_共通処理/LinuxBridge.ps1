@@ -142,7 +142,7 @@ function Invoke-LinuxCollection($Context,$Sql,[string[]]$Scopes,$Info) {
     $runtime = New-LinuxPayload $Context $Sql $Scopes $Info
     $session = $null
     try {
-        Read-LinuxSshCredentials $settings
+        Read-LinuxSshCredentials $settings $cfg
         $connection = @{
             Directory=$runtime.Runtime; Settings=$settings; Ssh=$ssh; Sftp=$sftp
             # Windows OpenSSH can fail to spawn askpass from a non-ASCII absolute path.

@@ -235,10 +235,12 @@ flowchart LR
 | `Collect_S3Roots` | 対象環境 | 可 | `@{}`（対象外） | 比較IDをキーにしたS3起点。URI末尾に `/` を付ける。※5・※6 | `@{ assets=@{ Path='s3://example-it1/assets/'; Recursive=$false } }` |
 | `Collect_SshHost` | Linux環境 | 不可 | — | 1段目SSH接続先。二段階SSHでは中継Linuxを指定。ホスト名またはIPアドレスで記載。 | `'it1.example.internal'`、`'gateway.example.internal'` |
 | `Collect_SshPort` | Linux環境 | 可 | `22` | 1段目のSSHポート。1～65535。 | `22` |
-| `Collect_SshUser` | Linux環境 | 可 | `''` | 1段目のSSHユーザー名。空文字は実行時に入力。 | `'app_user'`、`''` |
+| `Collect_SshUser` | Linux環境 | 可 | `''` | 1段目のSSHユーザー名。パスワードを設定する場合は必須。 | `'app_user'`、`''` |
+| `Collect_SshPassword` | Linux環境 | 可 | `''`（実行時入力） | 1段目のSSHパスワード。 | `'REPLACE_WITH_SSH_PASSWORD'` |
 | `Collect_SecondSshHost` | 二段階SSHのLinux環境 | 可 | `''`（追加接続なし） | 中継を経由して接続する収集先。 | `''`、`'it1.example.internal'` |
 | `Collect_SecondSshPort` | 二段階SSHのLinux環境 | 可 | `22` | 2段目のSSHポート。1～65535。 | `22` |
-| `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。空文字は実行時に入力。 | `'app_user'`、`''` |
+| `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。パスワードを設定する場合は必須。 | `'app_user'`、`''` |
+| `Collect_SecondSshPassword` | 二段階SSHのLinux環境 | 可 | `''`（実行時入力） | 2段目のSSHパスワード。 | `'REPLACE_WITH_SECOND_SSH_PASSWORD'` |
 | `Collect_SqlcmdPath` | Linux環境 | 可 | `''`（自動検出） | 収集先Linuxで実行する `sqlcmd` の絶対パス。 | `'/opt/mssql-tools18/bin/sqlcmd'` |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
@@ -473,7 +475,18 @@ SSHとSFTPは起動元WindowsのOpenSSHクライアントで実行します。1�
 
 Windows側の `known_hosts` に接続するすべてのホストの鍵が必要です。初回は `ssh.exe -J 中継ユーザー@中継ホスト 収集ユーザー@収集ホスト`（直接接続の場合は `ssh.exe 収集ユーザー@収集ホスト`）で、ホスト鍵の指紋を確認して登録します。収集先にはSSHのコマンド実行とSFTP、中継先にはSSHのTCP転送が必要です。
 
-開始時に各接続先のSSHパスワードを1回ずつ画面で入力します。以降のSSH・SFTPには `SSH_ASKPASS` が接続先に応じたパスワードを自動で渡します。パスワードは実行中のメモリ上で扱います。旧設定の `Collect_SshPassword` と `Collect_SecondSshPassword` は設定ファイルから削除してください。パスワード欄を空にすると、既定の鍵やSSHエージェントによる公開鍵認証を使用します。
+SSH・SFTPには `SSH_ASKPASS` が接続先に応じたパスワードを自動で渡します。パスワードを省略するか空文字にした接続先は、収集開始時にパスワードを1回入力します。手入力でパスワード欄を空にすると、既定の鍵やSSHエージェントによる公開鍵認証を使用します。
+
+毎回の入力を省く場合は、Gitの除外対象である実環境の `1_設定/<環境ID>.psd1` に、接続先ごとのユーザー名とパスワードを設定します。この方式ではパスワードを設定ファイルに平文で保存します。
+
+```powershell
+Collect_SshUser = 'relay_user'
+Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
+Collect_SecondSshUser = 'collector'
+Collect_SecondSshPassword = 'REPLACE_WITH_SECOND_SSH_PASSWORD'
+```
+
+直接接続では `Collect_SshUser` と `Collect_SshPassword` に収集先の値を指定します。パスワードにシングルクォートが含まれる場合は、設定ファイルでは `''` と重ねて書きます。
 
 DB認証は `Common_DBUser / Common_DBPassword`、S3認証は収集先LinuxのAWS CLI標準設定を使用します。
 
@@ -543,7 +556,7 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
       └─ scripts/
    ```
 
-4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDを求められた場合は、対象configの `Common_EnvironmentId` を入力します。Linux収集では接続先ごとのSSHパスワードを入力すると、送信・収集・取得・一時フォルダ削除が自動で実行されます。
+4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDを求められた場合は、対象configの `Common_EnvironmentId` を入力します。Linux収集では設定ファイルまたは実行時に入力したパスワードを使い、送信・収集・取得・一時フォルダ削除を自動で実行します。
 
    Linuxの収集では、SSHの `PATH` に `sqlcmd` がなければ、収集をログイン環境で起動し、Microsoftの標準インストール先 `/opt/mssql-tools18/bin` と `/opt/mssql-tools/bin` も探します。`MC_ERROR: missing sqlcmd` が出た場合は、同じSSHユーザーで収集先に対話ログインして `command -v sqlcmd` で絶対パスを確認し、`1_設定/<環境ID>.psd1` の `Collect_SqlcmdPath` に指定できます。
 
@@ -572,7 +585,7 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行、ハッシュ計算、ZIP出力 |
 | `6_共通処理/scripts/Paths.ps1` | 出力先の解決と共通収集範囲の識別ハッシュ生成 |
 | `4_環境情報の収集/scripts/5_共通処理/LinuxBridge.ps1` | 収集用のアーカイブを作成し、SSHで収集を実行。SFTPでの送信・取得と結果検証を管理 |
-| `4_環境情報の収集/scripts/5_共通処理/SshLogin.ps1`・`SshAskPass.cs` | 直接接続とProxyJumpを設定し、実行時に入力した認証情報を接続先ごとに受け渡す |
+| `4_環境情報の収集/scripts/5_共通処理/SshLogin.ps1`・`SshAskPass.cs` | 直接接続とProxyJumpを設定し、設定ファイルまたは実行時に入力した認証情報を接続先ごとに受け渡す |
 | `4_環境情報の収集/scripts/5_共通処理/linux-session.sh` | `/tmp/asset-integrity-check-<実行ID>/` 内で転送待ち・展開・収集を管理。終了処理と独立した監視プロセスで収集プロセスを停止し、一時フォルダを削除 |
 | `4_環境情報の収集/scripts/5_共通処理/collect-linux.sh` | LinuxでDB・FILE・S3を収集して、結果をwork配下のtar.gzに保存 |
 
