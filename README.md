@@ -131,7 +131,7 @@ flowchart LR
 | 4のcollect-linux.ttl<br>（踏み台Windowsから収集先Linuxへ転送） | 収集用アーカイブ（受信後） | `/tmp/asset-integrity-check/payload.tar.gz` | 踏み台Windowsで作成した「収集用アーカイブ（送信用）」の収集先Linux上のコピーです。SSHが1段の場合はSCPで受信し、二段階SSHの場合は「受信したBase64ファイル」から復元します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のlinux-session.sh<br>（収集先Linux） | 受信したBase64ファイル | `/tmp/asset-integrity-check/payload.b64`（二段階SSHの場合） | 二段階SSHで踏み台Windowsの「送信用Base64ファイル」を受信したテキストファイルです。収集先Linuxで「収集用アーカイブ（受信後）」に戻します。終了時に「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のlinux-session.sh<br>（収集先Linux） | 展開用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/payload/` | 「収集用アーカイブ（受信後）」から取り出したSQL・SH・環境設定を置く作業フォルダです。収集処理で使い、終了時に「Linux収集の一時フォルダ」ごと削除します。 |
-| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`sql.raw`・`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作ります。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
+| 4のcollect-linux.sh<br>（収集先Linux） | 収集作業用一時フォルダ（収集先Linux） | `/tmp/asset-integrity-check/work/`（外部コマンドの `TMPDIR` はその配下の `tmp/`） | SQLの出力（`ddl`・`data`）、収集途中の明細（`records`）、FILE・S3の一覧や取得したファイルを置く作業フォルダです。配下に「収集結果の明細」と「収集結果（Windows送信用）」を作ります。`linux-session.sh` が収集プロセスを止めた後、「Linux収集の一時フォルダ」ごと削除します。 |
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果の明細 | `/tmp/asset-integrity-check/work/snapshot.txt` | DB・FILE・S3の収集結果をまとめたテキストファイルです。Linux収集時は「収集結果（Windows送信用）」に格納します。Windows収集時は「環境の収集結果ファイル」のZIP内に直接作成します。 |
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
@@ -541,6 +541,8 @@ S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に�
 4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDの入力を求められた場合は、対象configの `Common_EnvironmentId` の値を入力します。Linuxの場合はTera Termが起動し、設定に従ってログインします。ホスト鍵の確認や未設定の認証情報の入力が求められた場合は、Tera Termで操作してください。接続後の資材転送・収集・結果ファイルの取得・Linux一時フォルダの削除は自動です。
 
    LinuxのDB収集で `sqlcmd` が失敗した場合は、Tera Termに出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
+
+   Tera Termの `Collecting data table 3/10...` は、`Collect_DmlTables` に記載した順で3番目のテーブルを読み始めたことを示します。全テーブルを読み終えるとSQL結果の書き出し、その後に対象のFILE・S3の収集、圧縮、Windowsへの送信の開始を表示します。
 
    DDL・DMLの収集SQLは、XMLの参照などに必要な `QUOTED_IDENTIFIER` を収集時の接続内で有効にします。
 

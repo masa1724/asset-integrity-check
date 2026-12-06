@@ -43,7 +43,8 @@ function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirect
     $context=Get-CollectionContext $Environment $ConfigDirectory $OutputDirectory
     $cfg=$context.Config;$scopes=@(Get-TargetScopes $cfg)
     $info=Get-InputMetadata $cfg $context.Plan $scopes
-    $sql=Get-CollectionSql $context.Plan
+    # Linux uses sqlcmd stderr for progress; Windows writes sqlcmd output directly to a file.
+    $sql=Get-CollectionSql $context.Plan -ShowDataProgress:($cfg.Platform -eq 'Linux')
     if($cfg.Platform -eq 'Linux'){return Invoke-LinuxCollection $context $sql $scopes $info}
     $records=@(
         Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate

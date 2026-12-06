@@ -90,16 +90,19 @@ bodyfile() {
     done
 }
 collect_sql() {
-    local name=$1 status
+    local name=$1
     printf 'Collecting %s...\n' "$name" >&2
     # -h cannot be combined with -y 0. The hex key and body chunk from Emit-Snapshot.sql fit within 8000 characters.
-    # Redirect only records to the work file so -r can send SQL diagnostics to the terminal.
-    if sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" > "$work/sql.raw"; then
-        sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$work/sql.raw" > "$work/$name"
-    else
-        status=$?
-        printf 'MC_ERROR: sqlcmd failed while collecting %s (exit %s)\n' "$name" "$status" >&2
-        exit "$status"
+    # Trim padded records before writing them to disk. SQL diagnostics and progress stay on stderr.
+    if ! sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" |
+        sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' > "$work/$name"; then
+        local -a pipeline_status=("${PIPESTATUS[@]}")
+        if (( pipeline_status[1] != 0 )); then
+            printf 'MC_ERROR: could not save SQL records while collecting %s (exit %s)\n' "$name" "${pipeline_status[1]}" >&2
+            exit "${pipeline_status[1]}"
+        fi
+        printf 'MC_ERROR: sqlcmd failed while collecting %s (exit %s)\n' "$name" "${pipeline_status[0]}" >&2
+        exit "${pipeline_status[0]}"
     fi
     if grep -Ev '^([DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}|B\|[DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|([0-9A-F]{2})*)$' "$work/$name"; then
         printf 'MC_ERROR: invalid SQL output\n' >&2; exit 2
@@ -109,10 +112,14 @@ collect_sql() {
 : > "$work/records"
 collect_sql ddl
 collect_sql data
+printf 'DML collection complete.\n' >&2
 
+if [[ ,$scopes, == *,files,* ]]; then printf 'Collecting FILE...\n' >&2; fi
 source scripts/linux/collect-files.sh
+if [[ ,$scopes, == *,s3,* ]]; then printf 'Collecting S3...\n' >&2; fi
 source scripts/linux/collect-s3.sh
 
+printf 'Packaging collection result...\n' >&2
 plan_id=$(tr -d '\r\n' < plan.id)
 [[ $plan_id =~ ^[0-9A-F]{64}$ ]]
 collected_utc=$(date -u +%FT%TZ)
@@ -135,6 +142,7 @@ IFS=, read -r -a scope_names <<< "$scopes"
 } > "$work/snapshot.txt"
 tar --format=ustar -czf "$work/result.tar.gz" -C "$work" snapshot.txt
 # The macro decodes one archive and validates its SHA-256 before finalizing it.
+printf 'Sending collection result to Windows...\n' >&2
 printf 'MC_HASH:%s\n' "$(hashfile "$work/result.tar.gz")"
 base64 -w160 "$work/result.tar.gz" | while IFS= read -r part; do printf 'MC_PART:%s\n' "$part"; done
 # linux-session.sh acknowledges completion only after removing the whole session.

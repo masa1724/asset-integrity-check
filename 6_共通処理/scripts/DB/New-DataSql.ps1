@@ -1,5 +1,6 @@
-﻿function New-DataSql($Tables) {
-    if (-not @($Tables).Count) { throw 'At least one Collect_DmlTables entry is required.' }
+﻿function New-DataSql($Tables,[switch]$ShowProgress) {
+    $tableCount = @($Tables).Count
+    if (-not $tableCount) { throw 'At least one Collect_DmlTables entry is required.' }
     $sql = @"
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -11,6 +12,7 @@ DECLARE @completeKey bit;
 DECLARE @excluded TABLE (name sysname PRIMARY KEY);
 "@
     $seen = @{}
+    $tableNumber = 0
     foreach ($table in $Tables) {
         if (-not $table.ContainsKey('ExcludeColumns') -or $table.ContainsKey('Columns')) { throw 'Use ExcludeColumns (an empty array means all columns).' }
         $name = (Quote-Sql $table.Schema) + '.' + (Quote-Sql $table.Table)
@@ -18,6 +20,10 @@ DECLARE @excluded TABLE (name sysname PRIMARY KEY);
         $seen[$name] = $true
         $literalName = Literal-Sql $name
         $key = Get-HexKey $name
+        if ($ShowProgress) {
+            $tableNumber++
+            $sql += "`nRAISERROR(N'Collecting data table $tableNumber/$tableCount...', 0, 1) WITH NOWAIT;"
+        }
         $sql += "`nDELETE FROM @excluded;`n"
         if (@($table.ExcludeColumns).Count) {
             $values = @($table.ExcludeColumns | ForEach-Object { '(' + (Literal-Sql $_) + ')' }) -join ','
@@ -55,5 +61,9 @@ SET @query = N'SELECT ''M'', ' + (N'N''' + REPLACE($literalName,N'''',N'''''') +
 INSERT INTO @snapshot EXEC sys.sp_executesql @query;
 "@
     }
-    return $sql + "`nCOMMIT;`n"
+    $sql += "`nCOMMIT;`n"
+    if ($ShowProgress) {
+        $sql += "RAISERROR(N'Data tables read; writing SQL result...', 0, 1) WITH NOWAIT;`n"
+    }
+    return $sql
 }

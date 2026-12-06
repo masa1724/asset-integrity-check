@@ -68,6 +68,7 @@ function global:sqlcmd {
     if($query -cnotmatch '\ASET QUOTED_IDENTIFIER ON;\r?\n'){
         throw 'DB collection SQL must enable QUOTED_IDENTIFIER before running queries.'
     }
+    if($query.Contains('WITH NOWAIT')){throw 'Progress diagnostics must stay out of Windows DB collection SQL.'}
     $headers=[Array]::IndexOf($args,'-h')
     $width=[Array]::IndexOf($args,'-y')
     if($headers -lt 0 -or $args[$headers+1] -ne '-1' -or $width -lt 0 -or $args[$width+1] -ne '8000'){
@@ -410,7 +411,7 @@ if(Test-Path -LiteralPath $Bash){
     $context=Get-CollectionContext IT1 $carriedConfigs (Join-Path $carried '4_環境情報の収集/outputs/IT1')
     $scopes=@(Get-TargetScopes $context.Config)
     $info=Get-InputMetadata $context.Config $context.Plan $scopes
-    $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan) $scopes $info
+    $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan -ShowDataProgress) $scopes $info
     $bin=Join-Path $testRoot 'bin';New-Item -ItemType Directory -Path $bin|Out-Null
     Write-Utf8 (Join-Path $testRoot 'ddl.records') $global:testDdl;Write-Utf8 (Join-Path $testRoot 'data.records') $global:testData
     Write-Utf8 (Join-Path $bin 'sqlcmd') @'
@@ -429,20 +430,27 @@ while (($#)); do
     esac
 done
 [[ $headers == -1 && $width == 8000 && $errors == 1 && $trust == "$TEST_EXPECT_SQLCMD_TRUST" ]]
-[[ $(iconv -f UTF-16 -t UTF-8 "$input" | sed -n '1p') == 'SET QUOTED_IDENTIFIER ON;' ]] || {
+query=$(iconv -f UTF-16 -t UTF-8 "$input")
+[[ ${query%%$'\n'*} == 'SET QUOTED_IDENTIFIER ON;' ]] || {
     printf 'DB collection SQL did not enable QUOTED_IDENTIFIER before running queries.\n' >&2
     exit 22
 }
 case "$input" in
-    */ddl.sql) cat "$TEST_DDL";;
+    */ddl.sql) fixture=$TEST_DDL;;
     *)
+        progress=$(sed -n "s/^RAISERROR(N'\(Collecting data table [^']*\)'.*/\1/p" <<< "$query")
+        [[ -n $progress ]] || exit 24
+        printf '%s\n' "$progress" >&2
         if [[ ${TEST_SQLCMD_FAIL:-0} == 1 ]]; then
             printf 'PARTIAL_DB_RESULT\n'
             printf 'Msg 51000, Level 16: mock SQL error\n' >&2
             exit 17
         fi
-        cat "$TEST_DATA";;
+        grep -Fq "RAISERROR(N'Data tables read; writing SQL result...'" <<< "$query"
+        printf 'Data tables read; writing SQL result...\n' >&2
+        fixture=$TEST_DATA;;
 esac
+while IFS= read -r record; do printf '%-8000s\n' "$record"; done < "$fixture"
 '@
     Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
     Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23','args="$*"','if [[ $args == *length* ]]; then printf "0\n"; elif [[ $args == *list-objects-v2* ]]; then printf "assets/image.txt\t\"etag\"\t4\t2026-12-03T04:05:06Z\nassets/empty/\t\"marker\"\t0\t2026-12-03T07:08:09+00:00\n"; elif [[ $args == *assets/empty/* ]]; then : > "${!#}"; else printf blob > "${!#}"; fi')
@@ -478,6 +486,16 @@ esac
     $wire=@(Invoke-TestLinuxSession $payload 'linux.stderr')
     $rc=$script:linuxExitCode;$ErrorActionPreference=$old
     if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux collection failed. See $testRoot/linux.stderr"}
+    $steps=@('Collecting data...')
+    $tableCount=@($context.Plan.DmlTables).Count
+    $steps+=@(1..$tableCount | ForEach-Object {"Collecting data table $_/$tableCount..."})
+    $steps+=@('Data tables read; writing SQL result...','DML collection complete.','Collecting FILE...','Collecting S3...','Packaging collection result...','Sending collection result to Windows...')
+    $lastStep=-1
+    foreach($step in $steps){
+        $stepIndex=[Array]::IndexOf($wire,$step)
+        if($stepIndex -le $lastStep){throw "Linux collection did not report the expected progress: $step"}
+        $lastStep=$stepIndex
+    }
     $encoded=Join-Path $testRoot 'linux.b64.partial';[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
     $archive=Join-Path $testRoot 'IT1.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
     & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
@@ -533,7 +551,7 @@ esac
     }
     Write-Host "PASS: per-environment DB creation, FILE modified and S3 LastModified dates in Excel. Report: $report"
     $twoHopContext=$context.Clone();$twoHopContext.Config=$context.Config.Clone();$twoHopContext.Config.SecondSshHost='final-linux.example.internal'
-    $twoHopPayload=New-LinuxPayload $twoHopContext (Get-CollectionSql $context.Plan) $scopes $info
+    $twoHopPayload=New-LinuxPayload $twoHopContext (Get-CollectionSql $context.Plan -ShowDataProgress) $scopes $info
     $twoHopMacro=[IO.File]::ReadAllText($twoHopPayload.Macro)
     if($twoHopPayload.Transport -ne 'terminal' -or $twoHopMacro -match '(?m)^scpsend ' -or -not $twoHopMacro.Contains('MC_UPLOAD_END:'+$twoHopPayload.RunId)){throw 'Two-hop collection must send its payload to the final terminal instead of SCP hop one.'}
     $cfgFile=Join-Path $twoHopPayload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $twoHopPayload.Payload)
@@ -558,11 +576,11 @@ esac
     $dbScopes=@(Get-TargetScopes $dbContext.Config)
     if(($dbScopes -join ',') -cne 'ddl,data'){throw 'Disabled FILE/S3 settings did not select DB collection only.'}
     $dbInfo=Get-InputMetadata $dbContext.Config $dbContext.Plan $dbScopes
-    $dbPayload=New-LinuxPayload $dbContext (Get-CollectionSql $dbContext.Plan) $dbScopes $dbInfo
+    $dbPayload=New-LinuxPayload $dbContext (Get-CollectionSql $dbContext.Plan -ShowDataProgress) $dbScopes $dbInfo
     $env:TEST_AWS_FAIL='1';$env:TEST_EXPECT_SQLCMD_TRUST='0';$old=$ErrorActionPreference;$ErrorActionPreference='Continue'
     $dbWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db.stderr')
     $rc=$script:linuxExitCode;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null
-    if($rc -ne 0 -or $dbWire[-1] -cne 'MC_DONE: IT1'){throw 'DB-only collection accessed FILE or S3.'}
+    if($rc -ne 0 -or $dbWire[-1] -cne 'MC_DONE: IT1' -or ($dbWire -cmatch '^Collecting (FILE|S3)\.\.\.$')){throw 'DB-only collection accessed FILE or S3.'}
     $env:TEST_EXPECT_SQLCMD_TRUST='0';$env:TEST_SQLCMD_FAIL='1'
     try{
         $failureWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db-error.stderr')
@@ -572,7 +590,7 @@ esac
             throw 'Linux SQL failure did not preserve the diagnostic and stop collection safely.'
         }
     }finally{$env:TEST_SQLCMD_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null}
-    Write-Host 'PASS: Linux reports the failed SQL phase and client diagnostic separately from collection records'
+    Write-Host 'PASS: Linux reports DML and transfer progress, trims padded SQL records, and preserves SQL diagnostics on failure'
     Test-Compare 0 -Files @($results[0],$archive,$results[2])
     Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar/base64 return'
 }
