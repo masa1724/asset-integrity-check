@@ -45,7 +45,10 @@ function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirect
     $info=Get-InputMetadata $cfg $context.Plan $scopes
     $sql=Get-CollectionSql $context.Plan
     if($cfg.Platform -eq 'Linux'){return Invoke-LinuxCollection $context $sql $scopes $info}
-    $records=@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password)+@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password)
+    $records=@(
+        Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
+        Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
+    )
     $records+=@(New-InfoRecords ('input:'+$cfg.Name) $info)
     New-Item -ItemType Directory -Force -Path $context.OutputDirectory|Out-Null
     $output=Join-Path $context.OutputDirectory ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.zip')

@@ -54,8 +54,8 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if($dbGit){
         $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
         $sql=Get-CollectionSql $plan
-        $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password))
-        $records.AddRange([string[]]@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password))
+        $records.AddRange([string[]]@(Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate))
+        $records.AddRange([string[]]@(Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate))
         $scopes+=@('ddl','data')
         $dbInfo=[ordered]@{Type='Environment';Name='LOCAL';Server=$cfg.Server;Database=$cfg.Database;Schemas=@($cfg.Schemas);FileRoots=@{};S3Roots=@{};Scopes=@('ddl','data')}
         if($plan.ContainsKey('DdlTables')){$dbInfo.DdlTables=@($plan.DdlTables)}

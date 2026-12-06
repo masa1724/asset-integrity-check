@@ -176,6 +176,7 @@ flowchart LR
 | `Common_DBName` | 全環境 | 不可 | — | 対象DB名。LOCALは最新化のたびに削除・再作成する比較専用DB。 | LOCAL：`'AppDb_Reference'`、対象環境：`'AppDb'` |
 | `Common_DBUser` | 全環境 | 不可 | — | SQL認証のユーザー名。統合認証では空文字を指定。※2 | `''`、`'app_user'` |
 | `Common_DBPassword` | 全環境 | 不可 | — | SQL認証のパスワード。統合認証では空文字を指定。※2 | `''`、`'REPLACE_WITH_DB_PASSWORD'` を実際の値へ変更 |
+| `Common_DBTrustServerCertificate` | 全環境 | 可 | `$false` | SQL Serverの証明書を検証せず信頼する場合は `$true` を設定。Windows・Linuxの `sqlcmd` に `-C` を渡す。 | `$true`、`$false` |
 
 <a id="config-git"></a>
 
@@ -386,7 +387,7 @@ DB最新化記録には、実際に適用したSQLファイルのパスが適用
 
    | 「1_設定」の参照先 | 設定する項目 |
    |---|---|
-   | [共通設定（Common_）](#config-common) | `Common_DBServer`、`Common_DBName`、`Common_DBUser`、`Common_DBPassword` |
+   | [共通設定（Common_）](#config-common) | `Common_DBServer`、`Common_DBName`、`Common_DBUser`、`Common_DBPassword`、必要に応じて `Common_DBTrustServerCertificate` |
    | [ローカルDB最新化（LocalDb_）](#config-localdb) | `LocalDb_SqlGitRoot`、`LocalDb_SqlFiles` 内の `DDL`・`DML` |
    | [ローカルDB最新化（LocalDb_）](#config-localdb) | `LocalDb_Collation`（照合順序を指定する場合） |
 
@@ -514,7 +515,7 @@ S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に�
    | `LOCAL.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_Schemas`、`Collect_DmlTables.Table`。`Schema`・`ExcludeColumns` は必要な場合だけ指定 |
    | `LOCAL.psd1` | [ローカルDB最新化（LocalDb_）](#config-localdb) | `LocalDb_SqlGitRoot`、`LocalDb_SqlFiles.DDL`（DDL対象テーブルの抽出元） |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（内部も比較するJAR・ZIPのType・Id・Path。指定変更後は各環境で再収集） |
-   | `<環境ID>.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId`、`Common_Platform`、DB接続先・認証の `Common_DBServer`・`Common_DBName`・`Common_DBUser`・`Common_DBPassword` |
+   | `<環境ID>.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId`、`Common_Platform`、DB接続先・認証の `Common_DBServer`・`Common_DBName`・`Common_DBUser`・`Common_DBPassword`、必要に応じて `Common_DBTrustServerCertificate` |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_FileRoots`、`Collect_S3Roots` の起点（対象外は `@{}`） |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SshHost`（Linuxでは必須）。`Collect_TeraTermPath` は標準以外の配置の場合だけ指定 |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_SshUser`・`Collect_SshPassword`（SSH認証）。`Collect_SshPort`・`Collect_SshPrompt` は既定値を変える場合だけ指定 |
@@ -753,7 +754,7 @@ Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本に�
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（JAR・ZIPの内部も比較する場合。対象追加・パス変更後は各環境で再収集） |
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_EclipseFolder`（JAR内のクラスを逆コンパイルするEclipseを指定する場合） |
    | `LOCAL.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_Schemas`、`Collect_DmlTables`（各環境の収集時と同じ内容） |
-   | `LOCAL.psd1` | [共通設定（Common_）](#config-common) | `Common_DBServer`、`Common_DBName`、`Common_DBUser`、`Common_DBPassword`（ローカルDBも比較する場合） |
+   | `LOCAL.psd1` | [共通設定（Common_）](#config-common) | ローカルDBも比較する場合に `Common_DBServer`、`Common_DBName`、`Common_DBUser`、`Common_DBPassword`、必要に応じて `Common_DBTrustServerCertificate` |
    | `LOCAL.psd1` | [ローカルDB最新化（LocalDb_）](#config-localdb) | `LocalDb_SqlGitRoot`、`LocalDb_SqlFiles.DDL`（DDL比較対象の抽出元。各環境と同じ生成済み一覧を使用）、`LocalDb_SqlFiles.DML`、`LocalDb_Collation`（ローカルDBも比較する場合は、3章のDB最新化時の設定を維持） |
    | `<環境ID>.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId`、`Common_Platform`（収集時と同じ内容） |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_FileRoots`、`Collect_S3Roots` の起点（対象外は `@{}`）（収集時と同じ内容） |

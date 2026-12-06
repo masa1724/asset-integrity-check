@@ -27,15 +27,20 @@ mkdir -m 700 -- "$work"
 mkdir -m 700 -- "$work/tmp"
 export TMPDIR=$work/tmp
 trap 'unset SQLCMDPASSWORD' EXIT
-auth=()
+connection_options=()
 if [[ -n $DB_USER ]]; then
-    auth=(-U "$DB_USER")
+    connection_options=(-U "$DB_USER")
     [[ -n $DB_PASSWORD ]]
     export SQLCMDPASSWORD=$DB_PASSWORD
 else
     unset SQLCMDPASSWORD
-    auth=(-E)
+    connection_options=(-E)
 fi
+case "${DB_TRUST_SERVER_CERTIFICATE-0}" in
+    0) ;;
+    1) connection_options+=(-C);;
+    *) printf 'MC_ERROR: invalid DB_TRUST_SERVER_CERTIFICATE\n' >&2; exit 2;;
+esac
 unset SQLCMDINI
 hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
 hashfile() { sha256sum < "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
@@ -87,7 +92,8 @@ bodyfile() {
 collect_sql() {
     local name=$1
     printf 'Collecting %s...\n' "$name" >&2
-    sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${auth[@]}" -b -r 1 -h -1 -y 0 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" -o "$work/sql.raw"
+    # -h cannot be combined with -y 0. The hex key and body chunk from Emit-Snapshot.sql fit within 8000 characters.
+    sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" -o "$work/sql.raw"
     sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$work/sql.raw" > "$work/$name"
     if grep -Ev '^([DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}|B\|[DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|([0-9A-F]{2})*)$' "$work/$name"; then
         printf 'MC_ERROR: invalid SQL output\n' >&2; exit 2

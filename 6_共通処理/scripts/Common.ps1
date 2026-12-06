@@ -14,15 +14,16 @@ function Quote-Sh([string]$Value) {
     if ($Value -match "[\r\n\x00]") { throw 'Control character in shell configuration.' }
     "'" + $Value.Replace("'", "'`"'`"'") + "'"
 }
-function Invoke-CheckSql([string]$Query, [string]$Server, [string]$Database, [string]$UserName = '', [string]$Password = '') {
+function Invoke-CheckSql([string]$Query, [string]$Server, [string]$Database, [string]$UserName = '', [string]$Password = '', [bool]$TrustServerCertificate = $false) {
     $tmp = [IO.Path]::GetTempFileName()
     $out = [IO.Path]::GetTempFileName()
     try {
         # A BOM makes Unicode SQL input independent of the OS code page.
         [IO.File]::WriteAllText($tmp, $Query, [Text.Encoding]::Unicode)
-        $sqlArgs = @('-S', $Server, '-d', $Database, '-b', '-r', '1', '-h', '-1', '-y', '0', '-w', '65535', '-x', '-f', '65001', '-l', '30', '-t', '600', '-i', $tmp, '-o', $out)
+        # -h cannot be combined with -y 0. The hex key and body chunk from Emit-Snapshot.sql fit within 8000 characters.
+        $sqlArgs = @('-S', $Server, '-d', $Database, '-b', '-r', '1', '-h', '-1', '-y', '8000', '-w', '65535', '-x', '-f', '65001', '-l', '30', '-t', '600', '-i', $tmp, '-o', $out)
         if ($UserName) { $sqlArgs += @('-U', $UserName) } else { $sqlArgs += '-E' }
-        Invoke-SqlCommand $sqlArgs $UserName $Password
+        Invoke-SqlCommand $sqlArgs $UserName $Password -TrustServerCertificate $TrustServerCertificate
         if ($LASTEXITCODE -ne 0) { throw "sqlcmd failed ($LASTEXITCODE)." }
         $lines = @([IO.File]::ReadAllLines($out, [Text.Encoding]::UTF8) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         foreach ($line in $lines) {
@@ -58,8 +59,9 @@ function Write-SnapshotZip([string]$Path, [string[]]$Lines) {
         } finally { $stream.Dispose() }
     } finally { $zip.Dispose() }
 }
-function Invoke-SqlCommand([string[]]$SqlArgs, [string]$UserName, [string]$Password) {
+function Invoke-SqlCommand([string[]]$SqlArgs, [string]$UserName, [string]$Password, [bool]$TrustServerCertificate = $false) {
     if ($UserName -and -not $Password) { throw 'SQL authentication requires Password in the selected environment config.' }
+    if ($TrustServerCertificate) { $SqlArgs += '-C' }
     $oldPassword = $env:SQLCMDPASSWORD
     $oldStartup = $env:SQLCMDINI
     try {
@@ -73,6 +75,7 @@ function Get-ConfigKeyMap {
     return [ordered]@{
         Name='Common_EnvironmentId';Role='Common_Role';Platform='Common_Platform'
         Server='Common_DBServer';Database='Common_DBName';User='Common_DBUser';Password='Common_DBPassword'
+        TrustServerCertificate='Common_DBTrustServerCertificate'
         GitSources='Git_Sources'
         GitRoot='LocalDb_SqlGitRoot';DatabaseCollation='LocalDb_Collation';UpdateScripts='LocalDb_SqlFiles'
         Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'

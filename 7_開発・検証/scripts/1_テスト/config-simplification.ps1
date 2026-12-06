@@ -21,6 +21,8 @@ $target=@{Common_EnvironmentId='IT1';Common_Platform='Linux';Common_DBServer='sq
 $ci=@{Common_EnvironmentId='CICD';Common_Platform='Windows';Common_DBServer='sql';Common_DBName='db';Common_DBUser='';Common_DBPassword='';Collect_FileRoots=@{};Collect_S3Roots=@{}}
 $local.LocalDb_SqlFiles=@{DML=@('database/dml/seed.sql')}
 $local.LocalDb_Collation='Japanese_CI_AS'
+$target.Common_DBTrustServerCertificate=$true
+$ci.Common_DBTrustServerCertificate=$false
 Save-Config LOCAL $local;Save-Config IT1 $target;Save-Config CICD $ci
 $l=Read-EnvironmentConfig $configs LOCAL;$t=Read-EnvironmentConfig $configs IT1;$c=Read-EnvironmentConfig $configs CICD
 Save-Config IT1 @{
@@ -38,9 +40,18 @@ foreach($key in @('Name','Server','Database','User','Password')){
 Save-Config IT1 $target
 Assert-Rejected {ConvertFrom-EnvironmentConfig @{Common_DBServer='sql';Common_Server='sql'}} 'Old and new keys for the same setting were both accepted.'
 if($l.Role -cne 'Reference' -or $t.Role -cne 'Target' -or $c.Role -cne 'Target'){throw 'Automatic roles are incorrect.'}
+if($l.TrustServerCertificate -ne $false -or $legacyTarget.TrustServerCertificate -ne $false -or
+   $t.TrustServerCertificate -ne $true -or $c.TrustServerCertificate -ne $false){
+    throw 'TrustServerCertificate must be scoped to each config and default to false.'
+}
 if(($l.FileSets[0].Id -cne 'app') -or $l.FileSets[0].SourcePath -cne $files -or $l.DmlTables[0].Schema -cne 'dbo' -or @($l.DmlTables[0].ExcludeColumns).Count){throw 'Dictionary paths or DML defaults were not normalized.'}
 if((@(Get-TargetScopes $t) -join ',') -cne 'ddl,data,files,s3' -or (@(Get-TargetScopes $c) -join ',') -cne 'ddl,data'){throw 'Root-based collection scopes are incorrect.'}
 $plan=Get-InspectionPlan $l
+$trustedLocal=$l.Clone();$trustedLocal.TrustServerCertificate=$true
+if((Get-LocalPlanId $trustedLocal) -cne (Get-LocalPlanId $l) -or
+   (Get-CollectionPlanId (Get-InspectionPlan $trustedLocal)) -cne (Get-CollectionPlanId $plan)){
+    throw 'Changing an SQL connection option must not change the collection or DB-update identity.'
+}
 $legacy=$local.Clone();$legacy.Common_Role='Reference';$legacy.Collect_DmlTables=@(@{Schema='dbo';Table='CodeMaster';ExcludeColumns=@()});$legacy.Compare_FileSets=@(@{Id='app';SourcePath=$files;Recursive=$false});$legacy.Compare_S3Sets=@(@{Id='assets';SourcePath=$s3;Markers=@('logs/')})
 $legacy.LocalDb_GitRoot=$legacy.LocalDb_SqlGitRoot
 $legacy.LocalDb_UpdateScripts=$legacy.LocalDb_SqlFiles
@@ -85,6 +96,8 @@ Write-Host 'PASS: actual local collection, empty/independent roots, per-environm
 foreach($case in @(
     @{Common_EnvironmentId='IT1';Common_Role='Reference'},
     @{Common_EnvironmentId='LOCAL';Common_Role='Target'},
+    @{Common_DBTrustServerCertificate='false'},
+    @{Common_DBTrustServerCertificate=$null},
     @{Compare_DisplayName='removed'},
     @{Compare_FileSets=@{app=@{Path='C:/src';Recusrive=$false}}},
     @{Compare_FileSets=@{App='C:/src'}},

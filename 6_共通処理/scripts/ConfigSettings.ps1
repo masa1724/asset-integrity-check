@@ -83,5 +83,7 @@ function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
     }
     if($Config.Contains('DmlTables')){$Config.DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config['Schemas'])}
     if(-not $Config.Contains('DatabaseCollation')){$Config.DatabaseCollation=''}
+    if(-not $Config.Contains('TrustServerCertificate')){$Config.TrustServerCertificate=$false}
+    if($Config.TrustServerCertificate -isnot [bool]){throw 'Common_DBTrustServerCertificate must be $true or $false.'}
     return $Config
 }

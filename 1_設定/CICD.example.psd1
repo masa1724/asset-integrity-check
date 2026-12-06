@@ -11,6 +11,8 @@
     # SQL認証は両方指定。Windows認証は両方空文字。
     Common_DBUser = ''
     Common_DBPassword = ''
+    # SQL Serverの証明書を検証せず信頼する場合は $true（sqlcmd -C）。省略時は $false。
+    Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
     # 空の起点は点検対象外（Excelではグレー）。Windows収集はDBのみです。

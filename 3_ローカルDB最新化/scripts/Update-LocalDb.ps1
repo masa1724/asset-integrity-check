@@ -39,13 +39,13 @@ try {
     [IO.File]::WriteAllText($temp, $rebuildSql, [Text.Encoding]::Unicode)
     $rebuildArgs = @('-S',$cfg.Server,'-d','master','-b','-r','1','-x','-f','65001','-l','30','-t','600','-i',$temp)
     if ($cfg.User) { $rebuildArgs += @('-U',$cfg.User) } else { $rebuildArgs += '-E' }
-    Invoke-SqlCommand $rebuildArgs $cfg.User $cfg.Password
+    Invoke-SqlCommand $rebuildArgs $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
     foreach ($script in $prepared) {
         Write-Host "Applying LOCAL: $($script.Path)"
         [IO.File]::WriteAllBytes($temp, $script.Bytes)
         $sqlArgs = @('-S',$cfg.Server,'-d',$cfg.Database,'-b','-r','1','-x','-f','65001','-l','30','-t','600','-i',$temp)
         if ($cfg.User) { $sqlArgs += @('-U',$cfg.User) } else { $sqlArgs += '-E' }
-        Invoke-SqlCommand $sqlArgs $cfg.User $cfg.Password
+        Invoke-SqlCommand $sqlArgs $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
     }
     $endGit = Get-GitContext $git.Root
     if ($endGit.Commit -cne $git.Commit) { throw 'Git commit changed during update.' }

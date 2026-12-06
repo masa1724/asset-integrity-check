@@ -37,12 +37,19 @@ if(-not $legacyFile.CollectFILE){throw 'The legacy file-scope key was not normal
 Write-Host 'PASS: prefixed config, ambiguous/unknown key rejection and legacy config compatibility'
 $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
+$local.TrustServerCertificate=$true
 $local.GitSources=@()
 $local.FileSets=@(@{Id='app';SourcePath=(Join-Path $repo 'deploy/linux')});$local.S3Sets=@(@{Id='assets';SourcePath=(Join-Path $repo 'deploy/s3');Markers=@('empty/')})
 Write-TestConfig $local
 & (Join-Path $scripts '2_Git資材の取得/scripts/Sync-GitSources.ps1') -ConfigDirectory $configs *> (Join-Path $testRoot 'ddl-selection.log')
 if($LASTEXITCODE){throw 'Could not prepare the DDL selection through Git retrieval.'}
-foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'));if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.SshHost='test-linux'};Write-TestConfig $cfg}
+foreach($name in @('CICD','IT1','IT2')){
+    $cfg=Import-EnvironmentConfigData (Join-Path $root ('1_設定/'+$name+'.example.psd1'))
+    if($name -eq 'CICD'){$cfg.User='ci_reader';$cfg.Password='ci-secret'}
+    else{$cfg.User='reader';$cfg.Password="test-quote'"+'$;\\end';$cfg.SshHost='test-linux'}
+    $cfg.TrustServerCertificate=$name -ceq 'IT1'
+    Write-TestConfig $cfg
+}
 $tableAssetName='table:[dbo].[CodeMaster]';$sequenceAssetName='sequence:[dbo].[CodeSequence]'
 $tableDefinition='{"columns":[{"name":"Code","definition":"'+('x'*12000)+'"}],"foreign_keys":[{"name":"FK_CodeMaster_Parent","referenced_schema":"dbo","referenced_table":"ParentMaster","delete_referential_action_desc":"NO_ACTION","update_referential_action_desc":"NO_ACTION","is_disabled":false,"is_not_trusted":false,"is_not_for_replication":false,"columns":[{"parent_column":"Code","referenced_column":"Code"}]}]}'
 $sequenceDefinition='{"type_schema":"sys","type_name":"bigint","precision":19,"scale":0,"start_value":"1","increment_value":"1","minimum_value":"1","maximum_value":"9223372036854775807","is_cycling":false,"is_cached":true,"cache_size":50}'
@@ -51,12 +58,17 @@ $global:testDdl+=@(New-InfoRecords 'table-dates:[dbo].[CodeMaster]' @{Type='DbTa
 $global:testData=@(New-DataFixture);$global:testCalls=@();$global:testDb=@{Table=$true;Rows=99;Rebuilds=0};$global:testFail=$false
 function global:sqlcmd {
     $inputPath=$args[[Array]::IndexOf($args,'-i')+1];$query=[IO.File]::ReadAllText($inputPath)
-    $global:testCalls+=@([pscustomobject]@{Query=$query;Password=$env:SQLCMDPASSWORD})
+    $global:testCalls+=@([pscustomobject]@{Query=$query;Password=$env:SQLCMDPASSWORD;TrustServerCertificate=($args -ccontains '-C')})
     if(-not ($args -contains '-o')){
         if($query.Contains('MATERIAL_CHECK_REBUILD')){$global:testDb.Table=$false;$global:testDb.Rows=0;$global:testDb.Rebuilds++}
         elseif($query.Contains('LOCAL_DDL')){if($global:testDb.Table){throw 'Duplicate CREATE'};$global:testDb.Table=$true}
         elseif($query.Contains('LOCAL_DML')){if($global:testDb.Rows){throw 'Duplicate INSERT'};$global:testDb.Rows=2}
         $global:LASTEXITCODE=if($global:testFail -and $query.Contains('LOCAL_DML')){1}else{0};return
+    }
+    $headers=[Array]::IndexOf($args,'-h')
+    $width=[Array]::IndexOf($args,'-y')
+    if($headers -lt 0 -or $args[$headers+1] -ne '-1' -or $width -lt 0 -or $args[$width+1] -ne '8000'){
+        throw 'DB collection must suppress headers with a compatible output width for snapshot records.'
     }
     $output=$args[[Array]::IndexOf($args,'-o')+1]
     Write-Utf8 $output $(if($query.Contains('sys.tables')){$global:testDdl}else{$global:testData})
@@ -65,6 +77,7 @@ function global:sqlcmd {
 $update=Join-Path $scripts '3_ローカルDB最新化/scripts/Update-LocalDb.ps1'
 1..2|ForEach-Object{& $update -ConfigDirectory $configs;if($LASTEXITCODE){throw 'Local rebuild failed.'}}
 if($global:testDb.Rebuilds -ne 2 -or $global:testDb.Rows -ne 2){throw 'Rebuild repeatability failed.'}
+if(@($global:testCalls | Where-Object {-not $_.TrustServerCertificate}).Count){throw 'The LOCAL update did not pass the configured sqlcmd -C.'}
 $before=$global:testCalls.Count;$local.Server='remote';Write-TestConfig $local
 & $update -ConfigDirectory $configs
 if($LASTEXITCODE -ne 2 -or $global:testCalls.Count -ne $before){throw 'Remote DB update was allowed.'}
@@ -99,6 +112,9 @@ Write-Utf8 $oldMetadata '{}'
 Write-Utf8 $oldChecksum ('0'*64)
 Write-Utf8 $oldSources '[]'
 $meta=Collect-LocalInputs $configs $comparison
+if(-not ($global:testCalls[-2].TrustServerCertificate -and $global:testCalls[-1].TrustServerCertificate)){
+    throw 'The LOCAL comparison did not pass the configured sqlcmd -C.'
+}
 $localDdlQuery=$global:testCalls[-2].Query;$localDataQuery=$global:testCalls[-1].Query
 $baselinePath=Join-Path $comparison 'LOCAL_snapshot.txt'
 $referenceDocument=Read-SnapshotDocument ([IO.File]::ReadAllLines($baselinePath))
@@ -129,6 +145,9 @@ Write-Host 'PASS: local collection at comparison time, raw modified/untracked/te
 $cicdOut=Join-Path $testRoot 'CICD-output'
 & (Join-Path $scripts '4_環境情報の収集/scripts/Collect.ps1') -Environment CICD -ConfigDirectory $configs -OutputDirectory $cicdOut
 if($LASTEXITCODE){throw 'Windows DB collection failed.'}
+if($global:testCalls[-2].TrustServerCertificate -or $global:testCalls[-1].TrustServerCertificate){
+    throw 'Windows collection passed sqlcmd -C for an environment where it was disabled.'
+}
 if($global:testCalls[-2].Query -cne $localDdlQuery -or $global:testCalls[-1].Query -cne $localDataQuery){throw 'Local comparison and environment collection generated different SQL for the same plan.'}
 Write-Host 'PASS: local comparison and target collection use identical shared DB snapshot SQL'
 $cicdFile=@(Get-ChildItem $cicdOut -Filter '*.zip')[0].FullName
@@ -364,6 +383,9 @@ Write-Host 'PASS: twelve displayed digits, full comparison and links for matchin
 $carried=Join-Path $testRoot 'copied-collector'
 $carriedConfigs=Join-Path $carried '1_設定';New-Item -ItemType Directory -Path $carriedConfigs -Force|Out-Null
 foreach($name in @('LOCAL','CICD')){Copy-Item -LiteralPath (Join-Path $configs ($name+'.psd1')) -Destination $carriedConfigs}
+$carriedCicd=Read-EnvironmentConfig $carriedConfigs 'CICD'
+$carriedCicd.TrustServerCertificate=$true
+[IO.File]::WriteAllText((Join-Path $carriedConfigs 'CICD.psd1'),(ConvertTo-EnvironmentConfigText $carriedCicd),[Text.UTF8Encoding]::new($true))
 Copy-Item -LiteralPath (Join-Path $configs 'ddl-targets.json') -Destination $carriedConfigs
 foreach($name in @('4_環境情報の収集','6_共通処理')){
     $destination=Join-Path $carried $name;New-Item -ItemType Directory -Path $destination|Out-Null
@@ -373,6 +395,9 @@ $launchers=@(Get-ChildItem -LiteralPath (Join-Path $carried '4_環境情報の�
 if($launchers.Count -ne 1 -or $launchers[0].Name -cne '実行.cmd' -or -not ([IO.File]::ReadAllText($launchers[0].FullName)).Contains('%~dp0scripts\Collect.ps1')){throw 'Collection does not have one config-driven command launcher.'}
 & (Join-Path $carried '4_環境情報の収集/scripts/Collect.ps1')
 if($LASTEXITCODE -ne 0 -or -not @(Get-ChildItem (Join-Path $carried '4_環境情報の収集/outputs/CICD') -Filter '*.zip').Count){throw 'The unchanged three-folder copy did not collect successfully.'}
+if(-not ($global:testCalls[-2].TrustServerCertificate -and $global:testCalls[-1].TrustServerCertificate)){
+    throw 'Windows collection did not pass sqlcmd -C for an environment where it was enabled.'
+}
 if(@(Get-ChildItem -LiteralPath $carried -Directory).Count -ne 3){throw 'Collection created unrelated function folders.'}
 Write-Host 'PASS: copying only config, collection and shared folders unchanged; local outputs and scripts launchers'
 if(Test-Path -LiteralPath $Bash){
@@ -385,12 +410,32 @@ if(Test-Path -LiteralPath $Bash){
     $payload=New-LinuxPayload $context (Get-CollectionSql $context.Plan) $scopes $info
     $bin=Join-Path $testRoot 'bin';New-Item -ItemType Directory -Path $bin|Out-Null
     Write-Utf8 (Join-Path $testRoot 'ddl.records') $global:testDdl;Write-Utf8 (Join-Path $testRoot 'data.records') $global:testData
-    Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','set -e','while (($#)); do case "$1" in -o) output=$2; shift 2;; -i) input=$2; shift 2;; *) shift;; esac; done','case "$input" in */ddl.sql) cat "$TEST_DDL" > "$output";; *) cat "$TEST_DATA" > "$output";; esac')
+    Write-Utf8 (Join-Path $bin 'sqlcmd') @'
+#!/usr/bin/env bash
+set -euo pipefail
+trust=0
+while (($#)); do
+    case "$1" in
+        -o) output=$2; shift 2;;
+        -i) input=$2; shift 2;;
+        -h) headers=$2; shift 2;;
+        -y) width=$2; shift 2;;
+        -C) trust=1; shift;;
+        *) shift;;
+    esac
+done
+[[ $headers == -1 && $width == 8000 && $trust == "$TEST_EXPECT_SQLCMD_TRUST" ]]
+case "$input" in
+    */ddl.sql) cat "$TEST_DDL" > "$output";;
+    *) cat "$TEST_DATA" > "$output";;
+esac
+'@
     Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
     Write-Utf8 (Join-Path $bin 'aws') @('#!/usr/bin/env bash','set -e','[[ ${TEST_AWS_FAIL:-0} != 1 ]] || exit 23','args="$*"','if [[ $args == *length* ]]; then printf "0\n"; elif [[ $args == *list-objects-v2* ]]; then printf "assets/image.txt\t\"etag\"\t4\t2026-12-03T04:05:06Z\nassets/empty/\t\"marker\"\t0\t2026-12-03T07:08:09+00:00\n"; elif [[ $args == *assets/empty/* ]]; then : > "${!#}"; else printf blob > "${!#}"; fi')
     $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim();$unixRepo=(& $Bash -c 'cygpath -u "$1"' -- $repo).Trim()
     $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $payload.Payload)
     $env:TEST_DDL=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'ddl.records')).Trim();$env:TEST_DATA=(& $Bash -c 'cygpath -u "$1"' -- (Join-Path $testRoot 'data.records')).Trim()
+    $env:TEST_EXPECT_SQLCMD_TRUST='1'
     function Invoke-TestLinuxSession($Payload,[string]$LogName){
         # The production root is fixed; tests substitute an isolated output folder.
         & tar.exe -czf $Payload.Archive -C $Payload.Payload .
@@ -406,7 +451,14 @@ if(Test-Path -LiteralPath $Bash){
     }
     $generatedMacro=[IO.File]::ReadAllText($payload.Macro)
     if($generatedMacro -match '__[A-Z_]+__' -or -not $generatedMacro.Contains('MC_CLEANED:'+$payload.RunId) -or -not $generatedMacro.Contains('/tmp/asset-integrity-check/payload.tar.gz')){throw 'Linux macro does not require the session cleanup acknowledgement.'}
-    $bootstrapChunks=@([regex]::Matches($generatedMacro,"(?m)^sendln '([A-Za-z0-9+/=]{1,160})'$")|ForEach-Object{$_.Groups[1].Value}) -join ''
+    $macroLines=$generatedMacro -split '\r?\n'
+    $runId=$payload.RunId
+    $supervisorStart=[Array]::IndexOf($macroLines,"waitln 'MC_BOOT_READY:$runId' 'MC_BOOT_ABORT:$runId' 'MC_LAUNCH_ABORT:v1'")
+    $supervisorEnd=[Array]::IndexOf($macroLines,"sendln 'MC_BOOT_END:$runId'")
+    if($supervisorStart -lt 0 -or $supervisorEnd -le $supervisorStart){throw 'The Linux macro does not identify the supervisor transfer.'}
+    $bootstrapChunks=@($macroLines[($supervisorStart+1)..($supervisorEnd-1)] | ForEach-Object {
+        if($_ -cmatch "^sendln '([A-Za-z0-9+/=]{1,160})'$"){$Matches[1]}
+    }) -join ''
     if([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($bootstrapChunks)) -cne [IO.File]::ReadAllText((Join-Path $carried '4_環境情報の収集/scripts/5_共通処理/linux-session.sh')).Replace("`r`n","`n")){throw 'In-memory Linux bootstrap differs from its source.'}
     $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
     $wire=@(Invoke-TestLinuxSession $payload 'linux.stderr')
@@ -488,13 +540,14 @@ if(Test-Path -LiteralPath $Bash){
     $dbContext=$context.Clone();$dbContext.Config=$context.Config.Clone()
     $dbContext.Config.CollectFILE=$false;$dbContext.Config.CollectS3=$false
     $dbContext.Config.FileRoots=@{};$dbContext.Config.S3Roots=@{}
+    $dbContext.Config.TrustServerCertificate=$false
     $dbScopes=@(Get-TargetScopes $dbContext.Config)
     if(($dbScopes -join ',') -cne 'ddl,data'){throw 'Disabled FILE/S3 settings did not select DB collection only.'}
     $dbInfo=Get-InputMetadata $dbContext.Config $dbContext.Plan $dbScopes
     $dbPayload=New-LinuxPayload $dbContext (Get-CollectionSql $dbContext.Plan) $dbScopes $dbInfo
-    $env:TEST_AWS_FAIL='1';$old=$ErrorActionPreference;$ErrorActionPreference='Continue'
+    $env:TEST_AWS_FAIL='1';$env:TEST_EXPECT_SQLCMD_TRUST='0';$old=$ErrorActionPreference;$ErrorActionPreference='Continue'
     $dbWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db.stderr')
-    $rc=$script:linuxExitCode;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null
+    $rc=$script:linuxExitCode;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null
     if($rc -ne 0 -or $dbWire[-1] -cne 'MC_DONE: IT1'){throw 'DB-only collection accessed FILE or S3.'}
     Test-Compare 0 -Files @($results[0],$archive,$results[2])
     Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar/base64 return'

@@ -10,6 +10,8 @@
     # SQL認証は両方指定。統合認証は両方空文字（LinuxのKerberos設定が必要）。
     Common_DBUser = 'app_user'
     Common_DBPassword = 'REPLACE_WITH_DB_PASSWORD'
+    # SQL Serverの証明書を検証せず信頼する場合は $true（sqlcmd -C）。省略時は $false。
+    Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
     # DB認証とは別のSSH認証。両方設定すれば自動ログインします。

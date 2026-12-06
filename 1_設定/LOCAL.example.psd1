@@ -14,6 +14,8 @@
     # DBの削除・作成と適用SQLに必要な権限を持つアカウントを指定します。
     Common_DBUser = ''
     Common_DBPassword = ''
+    # SQL Serverの証明書を検証せず信頼する場合は $true（sqlcmd -C）。省略時は $false。
+    Common_DBTrustServerCertificate = $false
 
     # ===== 2_Git資材の取得（Git_） =====
     # URLから取得する場合だけ設定。取得の実行.cmdでclone/pullします。
