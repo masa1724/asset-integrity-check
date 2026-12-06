@@ -11,7 +11,9 @@ function Get-ArchiveFileSpecs($Config) {
         if(-not $path -or $path -match '[\\:*?\x00-\x1f\x7f]' -or $path.StartsWith('/') -or $path -notmatch '(?i)\.(jar|zip)$' -or @($path.Split('/')|Where-Object{$_ -in @('','.','..')}).Count){throw 'Archive Path must be a relative .jar/.zip file path using / separators, without wildcards.'}
         $reference=$true
         if($item.Contains('UseReference')){if($item.UseReference -isnot [bool]){throw 'Archive UseReference must be true or false.'};$reference=$item.UseReference}
-        if($reference -and $id -cnotin @($sets|ForEach-Object{$_.Id})){throw 'Archive Id must match a configured local FILE/S3 set when UseReference is true.'}
+        if($reference -and $id -cnotin @($sets|Where-Object{$_ -and ($_.Contains('SourcePath') -or $_.Contains('GitPath'))}|ForEach-Object{$_.Id})){
+            throw 'Archive Id must match a configured local FILE/S3 path when UseReference is true.'
+        }
         $name=$id+'/'+$path;$key=$type+'|'+$name
         if($name.Length -gt 32760){throw 'Archive path is too long for the Excel report.'}
         if($specs.ContainsKey($key)){throw 'Duplicate archive selection.'}
@@ -21,7 +23,7 @@ function Get-ArchiveFileSpecs($Config) {
     return @(foreach($key in $keys){$specs[$key]})
 }
 function Get-InspectionPlan($Config,[string]$ConfigDirectory,[string]$ExpectedDdlCommit) {
-    $plan=@{Schemas=@($Config.Schemas);DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config.Schemas);FileSetIds=@($Config.FileSets|ForEach-Object{$_.Id});S3SetIds=@($Config.S3Sets|ForEach-Object{$_.Id})}
+    $plan=@{Schemas=@($Config.Schemas);DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config.Schemas);FileSetIds=@($Config.FileSets|ForEach-Object{$_.Id});S3SetIds=@($Config.S3Sets|Where-Object{$_ -and ($_.Contains('SourcePath') -or $_.Contains('GitPath'))}|ForEach-Object{$_.Id})}
     if(Test-DdlTableSelectionEnabled $Config){
         if(-not $ConfigDirectory){throw 'ConfigDirectory is required to read DDL targets derived from LocalDb_SqlFiles.DDL.'}
         $plan.DdlTables=@(Read-DdlTableSelection $ConfigDirectory $Config -ExpectedCommit $ExpectedDdlCommit)

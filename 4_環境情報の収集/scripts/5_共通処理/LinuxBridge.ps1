@@ -22,11 +22,25 @@
     }
     foreach($id in $fileIds){$lines+='FILE_'+$id+'='+(Quote-Sh $Info.FileRoots[$id])}
     foreach($id in $s3Ids){$lines+='S3_'+$id+'='+(Quote-Sh $Info.S3Roots[$id])}
-    foreach($scope in @(@{Type='FILE';Ids=$fileIds;Key='FileRecursive'},@{Type='S3';Ids=$s3Ids;Key='S3Recursive'})){
+    foreach($scope in @(@{Type='FILE';Ids=$fileIds;Key='FileRecursive';Roots='FileRoots'},@{Type='S3';Ids=$s3Ids;Key='S3Recursive';Roots='S3Roots'})){
         foreach($id in $scope.Ids){
             $recursive=$true
             if($Info.Contains($scope.Key) -and $Info[$scope.Key].ContainsKey($id)){$recursive=$Info[$scope.Key][$id]}
             $lines+=$scope.Type+'_RECURSIVE_'+$id+'='+$(if($recursive){'1'}else{'0'})
+            $setting=Get-RootCollectionSetting $cfg[$scope.Roots][$id] $scope.Type
+            $patterns=[string[]]@($setting.Aliases.Keys);[Array]::Sort($patterns,[StringComparer]::Ordinal)
+            $destinations=@(foreach($pattern in $patterns){$setting.Aliases[$pattern]})
+            $expressions=@(foreach($pattern in $patterns){'^'+(ConvertTo-AssetPathRegex $pattern)+'$'})
+            $exactPaths=@(foreach($path in $setting.ExcludedPaths){$id+'/'+$path})
+            foreach($list in @(
+                @{Name='EXCLUDE_PATHS';Values=$exactPaths},
+                @{Name='EXCLUDE_TREES';Values=$setting.ExcludedTrees},
+                @{Name='ALIAS_PATTERNS';Values=$expressions},
+                @{Name='ALIAS_PATHS';Values=$destinations}
+            )){
+                $quoted=@(foreach($value in $list.Values){Quote-Sh $value})
+                $lines+=$scope.Type+'_'+$list.Name+'_'+$id+'=('+($quoted -join ' ')+')'
+            }
         }
     }
     Write-Utf8 (Join-Path $payload ('config/'+$cfg.Name+'.env')) $lines

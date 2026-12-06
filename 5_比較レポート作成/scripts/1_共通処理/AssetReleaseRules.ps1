@@ -6,7 +6,7 @@
     $mappings=New-Object 'Collections.Generic.List[object]'
     $bodySources=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $referenceArchives=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-    $archives=@{};$signatureInputs=@{}
+    $archives=@{};$signatureInputs=@{};$hasAliases=$false
     foreach($spec in $ArchiveSpecs){
         $key=$spec.Kind+'|'+(Get-HexKey $spec.Name)
         $archives[$key]=$spec
@@ -17,9 +17,15 @@
             $kind=$group.Kind
             foreach($set in @($Config[$group.Key] | Where-Object {$_})){
                 $prefix=$set.Id+'/'
+                $aliases=Get-AssetPathAliases $set $set.Id
+                foreach($pattern in $aliases.Keys){
+                    $signatureInputs['alias|'+$kind+'|'+(Get-HexKey ($prefix+$pattern))]=$aliases[$pattern]
+                    $hasAliases=$true
+                }
                 foreach($path in $set['Exclude']){
                     $excludeKind=if($kind -ceq 'F' -and $path.EndsWith('/')){'R'}else{$kind}
-                    $key=$excludeKind+'|'+(Get-HexKey ($prefix+$path))
+                    $logical=if($excludeKind -ceq 'R'){$path}else{Get-AliasedAssetPath $aliases $path}
+                    $key=$excludeKind+'|'+(Get-HexKey ($prefix+$logical))
                     [void]$excluded.Add($key);$signatureInputs['exclude|'+$key]=$true
                 }
                 if(-not $set.Contains('PathMapping')){continue}
@@ -27,13 +33,14 @@
                     $names=$set.PathMapping[$environment]
                     foreach($from in $names.Keys){
                         $to=$names[$from]
-                        $sourceName=$prefix+$from;$targetName=$prefix+$to
+                        $sourceName=$prefix+(Get-AliasedAssetPath $aliases $from);$targetName=$prefix+$to
                         $sourceKey=$kind+'|'+(Get-HexKey $sourceName);$targetKey=$kind+'|'+(Get-HexKey $targetName)
-                        [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$sourceKey]=$targetKey
+                        $physicalSource=$prefix+$from
+                        [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$kind+'|'+(Get-HexKey $physicalSource)]=$targetKey
                         $archive=$archives[$targetKey]
                         if($archive -and -not $archive.UseReference){throw "PathMapping and Compare_ArchiveFiles UseReference=false cannot both apply to $targetName."}
                         $readBody=(Test-TextAsset $to) -or [bool]$archive
-                        if($readBody){[void]$bodySources.Add($kind+'|'+$sourceName)}
+                        if($readBody){[void]$bodySources.Add($kind+'|'+$physicalSource)}
                         if($archive -and -not $referenceArchives.ContainsKey($sourceKey)){
                             $referenceArchives.Add($sourceKey,[pscustomobject]@{Kind=$kind;Type=$group.Category;Name=$sourceName;UseReference=$true})
                         }
@@ -69,7 +76,7 @@
     $excluded.UnionWith($sources)
     return @{
         Excluded=$excluded;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
-        BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values)
+        BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values);HasAliases=$hasAliases
         Signature=$(if($signatureInputs.Count){Get-CollectionPlanId $signatureInputs}else{''})
     }
 }
@@ -85,7 +92,7 @@ function Get-AssetParentDirectories([string]$Name) {
 
 function Test-FileDirectoryReference($ReferencePolicies,[string]$Name) {
     $scopeKey='files|'+$Name.Substring(0,$Name.IndexOf('/'))
-    return $ReferencePolicies.ContainsKey($scopeKey) -and $ReferencePolicies[$scopeKey]
+    return $ReferencePolicies.ContainsKey($scopeKey) -and $ReferencePolicies[$scopeKey].Recursive
 }
 
 function Get-PlannedFileDirectories($Reference,$ReleasePlan) {

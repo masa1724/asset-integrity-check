@@ -8,7 +8,7 @@ function ConvertTo-LocalAssetSets($Value,[string]$Setting) {
             if($item -is [string]){$set.SourcePath=$item}
             elseif($item -is [Collections.IDictionary]){
                 foreach($key in $item.Keys){
-                    if($key -cnotin @('Path','Recursive','Markers','Exclude','PathMapping') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "Unknown $Setting field for ${id}: $key"}
+                    if($key -cnotin @('Path','Recursive','Markers','Exclude','PathMapping','PathAliases') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "Unknown $Setting field for ${id}: $key"}
                     if($key -ceq 'Path'){$set.SourcePath=$item[$key]}else{$set[$key]=$item[$key]}
                 }
             }else{throw "$Setting entries must be path strings or dictionaries with Path."}
@@ -28,8 +28,14 @@ function ConvertTo-LocalAssetSets($Value,[string]$Setting) {
         [void](Get-AssetSetRecursive $set)
         if($set.ContainsKey('SourcePath')){
             if($set.ContainsKey('GitPath') -or $set.SourcePath -isnot [string] -or -not $set.SourcePath.Trim()){throw "$Setting requires a non-empty Path."}
-        }elseif(-not $set.ContainsKey('GitPath')){throw "$Setting requires Path."}
+        }elseif(-not $set.ContainsKey('GitPath')){
+            if($Setting -cne 'Compare_S3Sets' -or -not @(Get-ScopedS3Markers $set).Count){throw "$Setting requires Path."}
+            foreach($key in @('PathAliases','PathMapping','Exclude')){
+                if($set.ContainsKey($key)){throw "$Setting.$($set.Id) requires Path when specifying $key."}
+            }
+        }
         Assert-AssetReleaseSettings $set ($Setting+'.'+$set.Id) ($Setting -ceq 'Compare_FileSets')
+        [void](Get-AssetPathAliases $set ($Setting+'.'+$set.Id))
         if($Setting -ceq 'Compare_S3Sets'){[void]@(Get-ScopedS3Markers $set)}
     }
     return $sets.ToArray()

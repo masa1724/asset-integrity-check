@@ -31,7 +31,9 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$L
             $tone=if($hash -in @('（点検対象外）','（比較元なし）','未収集')){' inactive-cell'}
                   elseif($anchor -or ($row.Status -ceq '不一致' -and $hash -cne $row.BasisHash)){' changed-cell'}else{''}
             $Writer.WriteLine('<td class="environment-cell'+$tone+'" data-environment="'+(Get-HtmlReportText $id)+'">')
-            if($hash -cmatch '^[0-9A-F]{64}$'){
+            if($id -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){
+                $Writer.WriteLine('<span class="asset-state">あり（設定）</span>')
+            }elseif($hash -cmatch '^[0-9A-F]{64}$'){
                 $Writer.WriteLine('<code class="hash-prefix">'+$hash.Substring(0,12)+'</code><code class="hash-full" hidden="hidden">'+$hash+'</code>')
             }else{
                 $state=if($display.ContainsKey($hash)){$display[$hash]}else{$hash}
@@ -148,6 +150,9 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         Write-HtmlInputTable $writer 'FILE・S3の起点の対応' $Inputs.RootHeaders $Inputs.RootRows
         if($Inputs.Contains('PathMappingRows') -and $Inputs.PathMappingRows.Count){
             Write-HtmlInputTable $writer '環境別の配置パス' @('区分','比較ID','環境','Git側の相対パス','配置後の相対パス') $Inputs.PathMappingRows
+        }
+        if($Inputs.Contains('AliasRows') -and $Inputs.AliasRows.Count){
+            Write-HtmlInputTable $writer '照合名に読み替えたファイル' @('区分','比較ID','環境','実際の相対パス','照合に使う相対パス') $Inputs.AliasRows
         }
         $writer.Write($sections[7])
         foreach($attachment in $Details.Cache.Values){

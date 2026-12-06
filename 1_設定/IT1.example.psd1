@@ -24,10 +24,21 @@
     # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
+    # ファイル名の * は同じフォルダ内で照合します。照合名は IT2 でも lib/app.jar にそろえます。
+    # ExcludeFiles はファイル単位、ExcludeFolders は配下も含みます。どちらも各起点からの相対パスです。
+    # Collect_FileRoots = @{
+    #     app  = @{ Path='/opt/app'; PathAliases=@{ 'lib/app-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('jobs') }
+    #     jobs = '/opt/app/jobs'
+    # }
     # 比較IDごとに、この環境のバケット・プレフィックスを指定。URIの末尾/は必須。
     # S3の認証は、収集先LinuxのAWS CLI標準設定を使用します。
     # falseでも起点自身と直下の末尾/オブジェクトは対象。下位のオブジェクトは取得しません。
     Collect_S3Roots = @{ assets='s3://example-it1/assets/' }
+    # ExcludeObjects は個別の相対キー、ExcludePrefixes は配下も含みます。logs/ だけの除外は ExcludeObjects で指定します。
+    # Collect_S3Roots = @{
+    #     assets = @{ Path='s3://example-it1/assets/'; PathAliases=@{ 'release-*.zip'='release.zip' }; ExcludeObjects=@('draft.txt'); ExcludePrefixes=@('jobs/') }
+    #     jobs   = 's3://example-it1/assets/jobs/'
+    # }
 
     # ===== 5_比較レポート作成（Compare_） =====
     Compare_ReportOrder = 20 # Excelの環境列を小さい順に並べます。

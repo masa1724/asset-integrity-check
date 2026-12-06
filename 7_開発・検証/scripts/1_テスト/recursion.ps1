@@ -94,9 +94,13 @@ function Test-Report([string]$Case,[int]$Code){
     return (Get-TestComparisonReport $report)
 }
 $report=Test-Report 'per-environment' 1
-foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt','assets/dir/nested/（0byteマーカー）')){
+foreach($name in @('app/dir/deep.txt','assets/dir/deep.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]
     if($row.E -cne '（点検対象外）' -or $row.C -cne $row.F){throw 'Per-environment depth was reported as a missing file or applied to another environment.'}
+}
+$nestedMarker=@(Get-ReportRows $report|Where-Object{$_.B -ceq 'assets/dir/nested/（0byteマーカー）'})[0]
+if($nestedMarker.C -cne 'あり（設定）' -or $nestedMarker.E -cne '（点検対象外）' -or $nestedMarker.F -cnotmatch '^[A-F0-9]{64}$' -or $nestedMarker.Decision -cne '一致'){
+    throw 'Per-environment depth was applied incorrectly to the configured S3 marker.'
 }
 foreach($name in @('only_it1_files/root.txt','only_it1_s3/root.txt')){
     $row=@(Get-ReportRows $report|Where-Object{$_.B -ceq $name})[0]

@@ -233,6 +233,11 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `Path` | 条件付き可 | — | この環境・比較IDの起点。FILEはLinuxの絶対パス、S3はバケット・プレフィックスのURI。値を連想配列で指定する場合は必須。パスだけなら文字列形式を使用可。 | `'/opt/app'`、`'s3://example-it1/assets/'` |
 | `Recursive` | 可 | `$true` | この環境・比較IDで再帰検索するか。falseは直下のみ。ほかの環境・IDへは適用しない。 | `$true`、`$false` |
+| `PathAliases` | 可 | `@{}` | 実際のファイル・オブジェクト名を照合名に読み替える。両側とも起点からの相対パス。左辺はファイル名部分に `*` を使える。[設定例](#collection-path-rules) | `@{ 'lib/app-*.jar'='lib/app.jar' }` |
+| `ExcludeFiles` | 可 | `@()` | FILEで収集しない個別ファイルの相対パス。 | `@('draft.txt')` |
+| `ExcludeFolders` | 可 | `@()` | FILEで収集しないフォルダの相対パス。フォルダと配下の資材が対象。 | `@('jobs')` |
+| `ExcludeObjects` | 可 | `@()` | S3で収集しない個別オブジェクトの相対キー。末尾 `/` のオブジェクトも個別指定できる。 | `@('draft.txt', 'logs/')` |
+| `ExcludePrefixes` | 可 | `@()` | S3で収集しない相対プレフィックス。プレフィックスのマーカーと配下のオブジェクトが対象。 | `@('jobs/')` |
 
 | Collect_DmlTables内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -246,10 +251,10 @@ flowchart LR
 
 | 設定項目 | 記載先（※1） | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- | --- |
-| `Compare_CollectLocal` | LOCAL | 可 | `$true` | 比較時にローカルDB・比較元フォルダも収集するかを指定。`$false` は収集済みの対象環境間で比較。 | `$true`、`$false` |
+| `Compare_CollectLocal` | LOCAL | 可 | `$true` | 比較時にローカルDB・比較元フォルダも収集するかを指定。`$false` でも、設定済みのS3マーカーは各環境の収集結果と照合する。 | `$true`、`$false` |
 | `Compare_DiffMaxLines` | LOCAL | 可 | `200` | 差分のHTMLに表示する行数の上限。1資材・比較先あたりの削除行＋追加行で数え、超過時は参照ファイルを案内。1～2000。 | `200` |
 | `Compare_FileSets` | LOCAL | 可 | 空（比較IDなし） | 比較実行Windows上にあるFILEの比較元フォルダ。比較IDごとにパス文字列、または下表の `Path`・追加項目を持つ連想配列で指定。※6 | `@{ app='C:/source/shell/scripts' }` |
-| `Compare_S3Sets` | LOCAL | 可 | 空（比較IDなし） | 比較IDをキーにしたS3の比較元ローカルフォルダ。追加指定がある場合は下表の形式を使用。※6 | `@{ assets=@{ Path='C:/source/static'; Markers=@('logs/') } }` |
+| `Compare_S3Sets` | LOCAL | 可 | 空（比較IDなし） | 比較IDごとに、S3の比較元ローカルフォルダや、S3に存在してほしいマーカーを指定。※6 | `@{ assets=@{ Markers=@('', 'logs/') } }` |
 | `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference` を持つ連想配列を `@(...)` に列挙 |
 | `Compare_EclipseFolder` | LOCAL | 可 | 自動検索 | JAR内のクラスを逆コンパイルするEclipseのフォルダ。省略時は `PATH` の `eclipse.exe`、次に `%LOCALAPPDATA%/Programs/Eclipse` とその直下を検索し、1つに特定できた配置を使用。※3 | `'C:/tools/eclipse'` |
 | `Compare_ReportOrder` | 対象環境 | 可 | `0` | Excelの環境列の順序。整数で指定し、小さい順。同値なら環境ID順。 | `10`、`20`、`30` |
@@ -257,17 +262,18 @@ flowchart LR
 | Compare_FileSets・Compare_S3Setsの指定方法 | 対象 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- | --- |
 | 比較ID（連想配列のキー） | FILE・S3 | 不可 | — | 環境側の起点と対応付ける比較ID。値の中にIdを重複記載する必要はない。※6 | `'app'`、`'assets'` |
-| `Path` | FILE・S3 | 条件付き可 | — | ローカルの比較元フォルダ。Git管理・コミット済みかに関係なく実ファイルを比較。値を連想配列で指定する場合は必須。パスだけなら文字列形式を使用可。※3 | `'../2_Git資材の取得/outputs/shell/scripts'`、`'C:/source/static'` |
+| `Path` | FILE・S3 | 条件付き可 | — | ローカルの比較元フォルダ。Git管理・コミット済みかに関係なく実ファイルを比較。S3でマーカーの存在だけを照合する場合は省略できる。パスだけなら文字列形式を使用可。※3 | `'../2_Git資材の取得/outputs/shell/scripts'`、`'C:/source/static'` |
 | `Recursive` | FILE・S3 | 可 | `$true` | LOCALの比較元フォルダで再帰検索するか。このIDにだけ適用。対象環境は各 `Collect_FileRoots / Collect_S3Roots` で独立して指定。 | `$true`、`$false` |
 | `Exclude` | FILE・S3 | 可 | `@()` | 配布しないGit側のファイルを相対パスで指定。FILEでは、末尾に `/` を付けるとそのフォルダ自体の有無を点検対象から外す。 | `@('draft.txt')`、FILEの `@('logs/')` |
 | `PathMapping` | FILE・S3 | 可 | `@{}` | 環境IDごとに、Git側と配置後の相対パスを指定。元ファイルは共通の配布予定から自動で外れます。[設定例](#release-paths) | `@{ IT1=@{ 'settings-it1.conf'='settings.conf' } }` |
-| `Markers` | S3 | 可 | `@()`（マーカーなし） | 期待する0byte・末尾 `/` オブジェクトをS3起点からの相対パスで指定。空文字は起点自体。 | `@()`、`@('', 'logs/')` |
+| `PathAliases` | FILE・S3 | 可 | `@{}` | Git側の実ファイル名を照合名に読み替える。対象環境側の設定と同じ書式。[設定例](#collection-path-rules) | `@{ 'lib/app-*.jar'='lib/app.jar' }` |
+| `Markers` | S3 | 可 | `@()`（マーカーなし） | 期待する0byte・末尾 `/` オブジェクトをS3起点からの相対キーで指定。空文字は起点自体。LOCALの実ファイル収集を無効にしても照合する。 | `@()`、`@('', 'logs/')` |
 
 | Compare_ArchiveFiles内の項目 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
 | `Type` | 不可 | — | 配置場所の種別。FILE・S3のいずれか。 | `'FILE'`、`'S3'` |
 | `Id` | 不可 | — | FILE・S3の比較ID。環境間だけで比較する場合は、対象環境の起点に設定したIDを指定し、`UseReference=$false` にする。 | `'app'`、`'assets'` |
-| `Path` | 不可 | — | 各起点からアーカイブ本体までの相対パス。`/` 区切りで `.jar`・`.zip` を指定。ワイルドカードは使用しない。 | `'lib/app.jar'`、`'release.zip'` |
+| `Path` | 不可 | — | アーカイブ本体の照合名。`/` 区切りの相対パスで `.jar`・`.zip` を指定。`PathAliases` を使う場合は右辺の名前を指定する。 | `'lib/app.jar'`、`'release.zip'` |
 | `UseReference` | 可 | `$true` | Git正本と比較するか。Gitに比較元がないJAR等はfalseにして環境間で比較。アーカイブ本体と内部ファイルの両方に適用。 | `$true`、`$false` |
 
 ### 共通の記述ルール
@@ -493,7 +499,7 @@ S3の `release/static` がGitに存在する必要はありません。起点配
 
 各環境では、その環境の `Collect_FileRoots`・`Collect_S3Roots` に設定した起点を収集します。たとえば `logs` というFILEの比較IDをIT1とIT2だけに設定すれば、その2環境で照合します。IT1にだけ設定すれば、IT1の収集内容がExcelに載り、起点を設定していない環境の欄は `（点検対象外）` になります。両方の環境で同じ比較IDを収集し、片方にだけファイルがある場合は `（なし）` として不一致になります。
 
-S3の起点は末尾/を付けます。0byte・末尾/の実在オブジェクトも収集します。LOCALの `Compare_S3Sets.<比較ID>.Markers` で期待するマーカーをプレフィックス相対で指定します。`@()` はマーカーなし、`@('', 'logs/')` はプレフィックス自体とlogs/の存在を期待します。Git上の通常ディレクトリとは別扱いです。
+S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に実在する0byte・末尾 `/` のオブジェクトも取得します。比較時に存在を期待するマーカーは、LOCALの `Compare_S3Sets.<比較ID>.Markers` で指定します。
 
 ### 実行手順
 
@@ -576,7 +582,7 @@ DDLの対象をSQLファイルで指定した場合は、2で生成済みの「D
 
 #### ■ 比較の前提とローカルDBの扱い
 
-比較には、IT1とIT2、またはローカル資材とIT1のように、収集元が2つ以上必要です。1環境でDB・FILE・S3を収集した場合も、その環境を1つの収集元として数えます。`Compare_CollectLocal=$true` の場合は、比較のたびにローカル資材を収集します。
+比較には、IT1とIT2、またはローカル資材とIT1のように、通常は収集元が2つ以上必要です。1環境でDB・FILE・S3を収集した場合も、その環境を1つの収集元として数えます。LOCALで存在を指定したS3マーカーは、収集範囲に含む環境が1つあれば照合できます。`Compare_CollectLocal=$true` の場合は、比較のたびにローカル資材を収集します。
 
 `db-update.json` には、DBに適用したGitコミットと最新化設定のハッシュを記録しています。ローカルDBも収集する場合は、`LocalDb_SqlGitRoot` に指定したリポジトリの現在のHEADと、`LOCAL.psd1` の最新化設定から計算したハッシュを使い、記録と照合します。
 
@@ -602,7 +608,7 @@ Gitのリポジトリ名は `origin` のURLから取得し、URLでエンコー�
 
 ##### ▸ ハッシュと日時の表示
 
-ローカル収集を行った場合は、`Compare_ReportOrder` 順の環境列の前に `LOCAL` を表示します。DBは比較専用DBから取得した定義・登録済みデータ、FILE・S3は `Compare_FileSets`・`Compare_S3Sets` で指定したローカルフォルダにある実ファイルを使います。S3のマーカーは、`Compare_S3Sets` 内の `Markers` で指定したものを使います。
+ローカル収集を行った場合、またはS3マーカーの期待値を設定している場合は、`Compare_ReportOrder` 順の環境列の前に `LOCAL` を表示します。ローカル収集では、DBは比較専用DBから取得した定義・登録済みデータ、FILE・S3は `Compare_FileSets`・`Compare_S3Sets` で指定したローカルフォルダにある実ファイルを使います。
 
 「ハッシュ・状態」欄にはSHA-256の先頭12桁を表示します。全64桁は「比較結果」の右端に環境ごとにまとめ、初期状態では折りたたんでいます。列見出しの上にある「＋」を押すと展開できます。並べ替え時は、折りたたんだハッシュも資材と同じ行で移動します。判定には全64桁を使うため、表示上の先頭12桁が同じ場合も、実際のハッシュが異なれば不一致になります。
 
@@ -612,11 +618,12 @@ Gitのリポジトリ名は `origin` のURLから取得し、URLでエンコー�
 
 「判定」欄は一致が緑、不一致が赤、比較不可が黄です。「比較状況」欄には、行ごとに比較した収集元、比較基準、または比較不可の理由を表示します。ローカル側がその行の比較対象に含まれる場合は、ローカルを基準にします。それ以外の行では、その資材を比較できる収集済み環境のうち、Excelで最も左の環境を基準にします。
 
-- **対象外** は、収集対象外の区分、起点を設定していない比較ID、または `Recursive=false` で対象範囲より下位にある資材です。その環境の欄はグレーで表示し、比較から除外します。
+- **対象外** は、収集対象外の区分、起点を設定していない比較ID、環境の除外キーで除外した資材、または `Recursive=false` で対象範囲より下位にある資材です。その環境の欄はグレーで表示し、比較から除外します。
 - **未収集** は、結果ファイルがない環境や、今回収集していないローカル区分です。比較から除外します。
 - **比較元なし** は、アーカイブの `UseReference=false` を指定した行のLOCAL欄に表示します。収集済み環境同士で比較します。
 - **なし** は、起点を収集済みで、その資材が存在しない状態です。比較対象の片方にだけ資材があれば不一致です。
 - **あり** は、収集先にフォルダがあることを示します。LOCAL欄では、Gitの配布予定に含まれるフォルダに表示します。
+- **あり（設定）** は、LOCALの設定で存在を期待するS3マーカーです。収集範囲内の環境にマーカーがなければ不一致になります。
 - **ハッシュ値** は、ファイルの中身やDBの定義・登録データなどから算出したSHA-256です。
 - **比較不可** は、その行の比較対象が2つ未満の場合や対象アーカイブが全収集元にない場合です。
 
@@ -634,7 +641,7 @@ Git側の比較IDを収集していない場合や、Git側の起点が `Recursi
 
 #### ■ 設定変更後の再収集
 
-収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較IDを追加・削除した場合は、その環境を収集し直してください。`UseReference`・`Exclude`・`PathMapping` だけの変更では、対象環境の収集結果を再利用できます。`Exclude`・`PathMapping` を含む `LOCAL.psd1` を使って新たに環境情報を収集する場合は、設定と一緒に更新版の `6_共通処理` を配置してください。
+収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較ID、`PathAliases`、除外キーを変更した場合は、その環境を収集し直してください。`UseReference`・LOCALの `Exclude`・`PathMapping`・`PathAliases`・`Markers` だけの変更では、対象環境の収集結果を再利用できます。
 
 収集結果に記録されたDBの接続先・DB名、FILEの起点、S3のバケット・プレフィックスが、比較時の環境設定と異なる場合は、コマンドウィンドウに対象環境、設定項目、収集時と現在の値を表示します。比較は配置済みの収集結果で続けます。現在の接続先や起点を点検する場合は、その環境を再収集してください。
 
@@ -666,6 +673,45 @@ Compare_FileSets = @{
 - 既存の設定は `Rename` を `PathMapping` に変更し、元ファイルを `Exclude` から削除してください。
 
 `Compare_S3Sets` でも同じ設定を使えます。JAR・ZIPの内部まで照合する場合は、`Compare_ArchiveFiles.Path` に配置後の相対パスを指定し、`UseReference=$true` にします。内容の置換やテンプレート展開を伴う資材は、加工後のファイルを比較元として用意します。
+
+<a id="collection-path-rules"></a>
+
+#### ■ 照合名の読み替えと、環境ごとの収集除外
+
+`PathAliases` は、同じ比較IDの中で、環境ごとに異なる実ファイル名を共通の照合名にそろえます。左辺と右辺は起点からの相対パスです。左辺のファイル名部分には `*` を使用でき、`/` をまたがず、大文字・小文字を区別します。同じ環境で複数のファイルが同じ照合名になる場合は、該当する実ファイル名を表示して停止します。レポートの「比較に使ったデータ」で、照合名と実ファイル名を確認できます。
+
+```powershell
+# IT1.psd1 の FILE 設定
+Collect_FileRoots = @{
+    app  = @{ Path='/opt/app'; PathAliases=@{ 'lib/app-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('jobs') }
+    jobs = '/opt/app/jobs'
+}
+
+# IT2.psd1 の FILE 設定
+Collect_FileRoots = @{
+    app  = @{ Path='/srv/app'; PathAliases=@{ 'lib/service-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('batch-jobs') }
+    jobs = '/srv/app/batch-jobs'
+}
+
+# LOCAL.psd1 のアーカイブ設定。環境間だけで内部を比較する例
+Compare_ArchiveFiles = @(
+    @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
+)
+```
+
+この例では、`app` の収集からジョブの配置フォルダを外し、同じ `jobs` の比較IDでフォルダの中身を照合します。環境側の除外はその起点にだけ適用し、レポートではその環境の該当範囲を「対象外」と表示します。除外キーはワイルドカードを使わず、フォルダ名やプレフィックスだけで配下全体を指定できます。S3では `ExcludeObjects` と `ExcludePrefixes` を使います。LOCALの `Exclude` に `'logs/'` と指定する場合は、引き続きフォルダ自体の有無だけを対象外にします。
+
+`PathMapping` と併用する場合は、左辺をGit側の実ファイルの相対パス、右辺を対象環境での照合名で指定します。Git側のファイル名も読み替える場合は、LOCALの `Compare_FileSets` または `Compare_S3Sets` に `PathAliases` を指定します。
+
+#### ■ S3マーカーの欠落を設定だけで点検する
+
+```powershell
+# LOCAL.psd1
+Compare_CollectLocal = $false
+Compare_S3Sets = @{ assets=@{ Markers=@('', 'logs/') } }
+```
+
+環境側の `Collect_S3Roots.assets` が `s3://example-it1/assets/` なら、`''` は `assets/` 自体、`'logs/'` は `assets/logs/` を指します。レポートではLOCALに「あり（設定）」と表示し、収集範囲内でマーカーが見つからなかった環境に「なし」と表示します。収集済みの全環境で欠落していても「不一致」になります。
 
 #### ■ 環境・起点ごとの再帰検索
 
@@ -833,6 +879,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 | `7_開発・検証/scripts/1_テスト/ssh-login.ps1` | 1段・二段階SSHの設定、ログイン処理の生成、認証情報の引用符・転送資材への混入防止を検証 |
 | `7_開発・検証/scripts/1_テスト/archives.ps1` | GitのZIP・比較元なしJARの内部比較、CFRとExcelの参照リンク、変更・追加・欠落、LinuxのFILE/S3収集、破損・不正パス・比較不可の検出を検証。CFRの検証に使うEclipseは `-EclipseFolder` で指定可 |
 | `7_開発・検証/scripts/1_テスト/recursion.ps1`・`mock-s3-recursion.sh` | 環境・起点ごとの再帰設定、FILE/S3直下収集、マーカー、権限エラー、対象外表示、再収集の必要性を検証 |
+| `7_開発・検証/scripts/1_テスト/asset-selection.ps1` | FILE・S3の照合名、実ファイル名の表示、環境別の除外、照合名の重複、設定だけで指定したS3マーカーの欠落を検証 |
 | `7_開発・検証/scripts/1_テスト/fixtures.ps1` | 模擬DBデータ・テストconfigの生成と、検証用のExcel読み込み補助 |
 | `7_開発・検証/scripts/2_開発ツール/build-report-template.mjs` | Excelひな形の生成と、比較レポートの検証・プレビュー画像出力 |
 | `7_開発・検証/scripts/2_開発ツール/run-spreadsheet-check.py` | Excel検証ツールをWindowsで実行するための互換処理 |
@@ -864,6 +911,8 @@ pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/archives.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/archives.ps1'
 pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/recursion.ps1'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/recursion.ps1'
+pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/asset-selection.ps1'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/asset-selection.ps1'
 ```
 
 #### ■ Linuxで実行するテスト

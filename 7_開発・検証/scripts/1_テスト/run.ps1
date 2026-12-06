@@ -287,7 +287,8 @@ try{
         throw 'An existing local snapshot was not kept under the new output name.'
     }
 }finally{Move-Item -LiteralPath $legacyLocalPath -Destination $baselinePath}
-Test-Compare 2 -Files @($results[1]) -NoLocal
+Test-Compare 2 -Files @($results[0]) -NoLocal
+Test-Compare 0 -Files @($results[1]) -NoLocal
 $legacyArchive=Join-Path $testRoot 'legacy.zip'
 Write-SnapshotZip $legacyArchive (@('V|2',('P|'+$planId),'E|IT1','C|ddl,data,files,s3',('U|'+[DateTime]::UtcNow.ToString('o'))) + $referenceRecords)
 Test-Compare 2 -Files @($legacyArchive,$results[2]) -NoLocal
@@ -346,8 +347,8 @@ try{
         throw 'The two full hashes with the same visible prefix must produce a mismatch.'
     }
     $hashSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-    $left=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='G$($hashRow.Index)']")
-    $right=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='I$($hashRow.Index)']")
+    $left=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='I$($hashRow.Index)']")
+    $right=$hashSheet.SelectSingleNode("//*[local-name()='c' and @r='K$($hashRow.Index)']")
     if($left.InnerText -cne $sharedPrefix -or $right.InnerText -cne ($sharedPrefix+"`n差分を開く") -or
         $left.GetAttribute('s') -ceq $right.GetAttribute('s')){
         throw 'Matching visible prefixes must still retain mismatch styling and a difference link.'
@@ -443,19 +444,20 @@ if(Test-Path -LiteralPath $Bash){
     }
     $comparisonSheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
     $headers=@($comparisonSheet.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")|ForEach-Object{$_.InnerText}|Where-Object{$_ -and $_ -cne 'SHA-256（全64桁）'})
-    if(($headers -join ',') -cne 'CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='H7']").InnerText -cne '資材日時'){
+    if(($headers -join ',') -cne 'LOCAL,CICD,IT1,IT2' -or $comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='J7']").InnerText -cne '資材日時'){
         throw 'Asset times are not appended in the configured environment order.'
     }
     foreach($check in @(
-        @{Name='table:[dbo].[CodeMaster]';Column='H';Expected=[datetime]'2026-12-01T10:00:00'}
-        @{Name='table:[dbo].[CodeMaster]';Column='J';Expected=[datetime]'2026-12-02T11:00:00'}
-        @{Name='app/app.txt';Column='F';Expected='—'}
-        @{Name='app/app.txt';Column='H';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
-        @{Name='app/app.txt';Column='J';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='H';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/image.txt';Column='J';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='H';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
-        @{Name='assets/empty/（0byteマーカー）';Column='J';Expected='未取得'}
+        @{Name='table:[dbo].[CodeMaster]';Column='J';Expected=[datetime]'2026-12-01T10:00:00'}
+        @{Name='table:[dbo].[CodeMaster]';Column='L';Expected=[datetime]'2026-12-02T11:00:00'}
+        @{Name='app/app.txt';Column='H';Expected='—'}
+        @{Name='app/app.txt';Column='J';Expected=$fixtureFileTime.UtcDateTime.AddHours(9)}
+        @{Name='app/app.txt';Column='L';Expected=$it2FileTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='J';Expected=$fixtureS3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/image.txt';Column='L';Expected=$it2S3Time.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='F';Expected='—'}
+        @{Name='assets/empty/（0byteマーカー）';Column='J';Expected=$fixtureMarkerTime.UtcDateTime.AddHours(9)}
+        @{Name='assets/empty/（0byteマーカー）';Column='L';Expected='未取得'}
     )){
         $assetRow=@(Get-ReportRows $report|Where-Object{$_.B -ceq $check.Name})[0]
         $cell=$comparisonSheet.SelectSingleNode("//*[local-name()='c' and @r='$($check.Column)$($assetRow.Index)']")

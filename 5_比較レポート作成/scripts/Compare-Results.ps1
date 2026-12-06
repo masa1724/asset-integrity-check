@@ -38,12 +38,14 @@ try {
     }
     $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
     $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
+    $localAliases=Get-ReferenceAssetAliases $localConfig
+    $expectedMarkers=Get-ExpectedS3Markers $localConfig
     foreach($mapping in $releasePlan.Mappings){
         if($mapping.Environment -cnotin $known){
             $setting=if($mapping.Kind -ceq 'F'){'Compare_FileSets'}else{'Compare_S3Sets'}
             throw "No environment config matches '$($mapping.Environment)' in $setting.$($mapping.Id).PathMapping. Check the environment ID and its config in '$ConfigDirectory'."
         }
-        if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName)){
+        if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName -Logical)){
             throw "PathMapping destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
         }
     }
@@ -76,10 +78,16 @@ try {
         $document=Read-SnapshotDocument ([IO.File]::ReadAllLines($path))
         $refMeta=$document.Metadata
         if($refMeta.Environment -cne 'LOCAL'){throw 'The local snapshot must identify its environment as LOCAL.'}
-        if($refMeta.PSObject.Properties['ReleaseRulesSHA256'] -and $refMeta.ReleaseRulesSHA256 -cne $releasePlan.Signature){throw 'Exclude or PathMapping settings changed since this LOCAL snapshot. Collect LOCAL again.'}
-        $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources
+        $capturedReleaseRules=if($refMeta.PSObject.Properties['ReleaseRulesSHA256']){$refMeta.ReleaseRulesSHA256}else{''}
+        if(($capturedReleaseRules -or $releasePlan.HasAliases) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'Exclude or PathMapping settings changed, or PathAliases changed since this LOCAL snapshot. Collect LOCAL again.'}
+        $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources $localAliases
         if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'Unexpected Linux directory record in local snapshot.'}
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
+        foreach($key in $localAliases.Keys){
+            if($refPolicies.ContainsKey($key)){$refPolicies[$key].Aliases=$localAliases[$key].Aliases}
+        }
+        Convert-SnapshotAssetAliases $refSnapshot $localAliases 'LOCAL'
+        if($localConfig){Set-ExpectedS3Markers $refSnapshot $expectedMarkers}
         $refSnapshot=Expand-SnapshotArchives $refSnapshot $releasePlan.ReferenceArchives $true
         $rawReference=Get-SnapshotAssets $refSnapshot
         foreach($key in $rawReference.Keys){
@@ -95,6 +103,11 @@ try {
         }
         $planId=[string]$refMeta.PlanId
         $inputs+=@(Get-InputInformation $refSnapshot 'LOCAL')
+    }elseif($expectedMarkers.Count){
+        $refSnapshot=Read-SnapshotRecords @()
+        Set-ExpectedS3Markers $refSnapshot $expectedMarkers
+        $rawReference=Get-SnapshotAssets $refSnapshot
+        foreach($key in $rawReference.Keys){$reference.Add($key,$rawReference[$key])}
     }
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
     foreach($path in $Results){
@@ -111,22 +124,33 @@ try {
         foreach($scope in $scopes){if($scope -notin $profile.Scopes){throw "Collected scope is excluded by current config: $name/$scope"}}
         [IO.File]::WriteAllBytes((Join-Path $snapshotDirectory ($name+'_snapshot.txt')),$archiveBytes)
         $archiveBytes=$null
-        $snapshot=Read-SnapshotRecords $document.RecordLines
+        $configuredPolicies=$profilePolicies[$name]
+        $snapshot=Read-SnapshotRecords $document.RecordLines -AssetPolicies $configuredPolicies
         $policies=Get-SnapshotAssetPolicies $snapshot
-        Assert-SnapshotAssetPolicies $policies $profilePolicies[$name]
+        Assert-SnapshotAssetPolicies $policies $configuredPolicies $name
         foreach($record in $snapshot.Records){
             if($record.Kind -eq 'I'){continue}
             if($scopeFor[$record.Kind] -notin $scopes){throw "Unexpected scope in result: $name"}
             if($record.Kind -ceq 'R' -and -not $fileDirectoriesCollected){throw "Directory records without directory collection metadata: $name"}
-            if(-not (Test-AssetInCollectionScope $policies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured root or Recursive scope: $name / $($record.Name)"}
+            if(-not (Test-AssetInCollectionScope $configuredPolicies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured root or collection scope: $name / $($record.Name)"}
         }
+        Convert-SnapshotAssetAliases $snapshot $configuredPolicies $name
         $modifiedTimes=$snapshot.ModifiedTimes
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
-        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$policies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
+        $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$configuredPolicies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputs+=@(Get-InputInformation $snapshot $profile.Name)
         Write-CollectionDestinationWarnings $snapshot $profile.Config
     }
-    if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){throw 'At least two collected sources are required. A local reference counts as one.'}
+    if($snapshots.Count+[int]($null -ne $refMeta) -lt 2){
+        $canCheckMarker=$false
+        if($snapshots.Count -eq 1 -and $expectedMarkers.Count){
+            $capture=@($snapshots.Values)[0]
+            $canCheckMarker='s3' -in $capture.Scopes -and @($expectedMarkers.Values | Where-Object {
+                Test-AssetInCollectionScope $capture.Policies 's3' $_.Name
+            } | Select-Object -First 1).Count -gt 0
+        }
+        if(-not $canCheckMarker){throw 'At least two collected sources are required, or one collected environment in scope of a configured S3 marker.'}
+    }
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($key in $reference.Keys){[void]$keys.Add($key)};foreach($map in $assets.Values){foreach($key in $map.Keys){[void]$keys.Add($key)}}
     $mappedAssets=Get-PathMappedComparisonAssets $releasePlan $rawReference $archiveOwners
@@ -136,7 +160,7 @@ try {
         $spec=$archiveOwners[$owner];$scope=if($spec.Kind -eq 'F'){'files'}else{'s3'}
         $configuredAssets[$owner]=[pscustomobject]@{Category=$spec.Type;Name=$spec.Name;SourceName=$spec.Name;Scope=$scope}
         if($releasePlan.Sources.Contains($owner)){continue}
-        $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetInCollectionScope $_.Policies $scope $spec.Name)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetInCollectionScope $refPolicies $scope $spec.Name))
+        $applicable=@($snapshots.Values|Where-Object{$scope -in $_.Scopes -and (Test-AssetInCollectionScope $_.Policies $scope $spec.Name -Logical)}).Count -gt 0 -or ($refMeta -and $spec.UseReference -and $scope -in $refMeta.Scopes -and (Test-AssetInCollectionScope $refPolicies $scope $spec.Name -Logical))
         if($applicable){[void]$keys.Add($owner)}
     }
     $directoryPlan=Get-PlannedFileDirectories $reference $releasePlan
@@ -158,11 +182,17 @@ try {
         if($archiveOwners.ContainsKey($key)){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
-        if($directoryRow){
+        $expectedMarker=$expectedMarkers.ContainsKey($key)
+        if($expectedMarker){
+            $refApplicable=$true
+            $hash=$expectedMarkers[$key].Hash
+        }elseif($directoryRow){
             $hash=$item.DirectoryReference
             $refApplicable=$hash -cne '（点検対象外）'
         }else{
-            $inLocalScope=Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName
+            $physicalSource=if($item.ReferenceKey -and $rawReference.ContainsKey($item.ReferenceKey)){Get-AssetPhysicalName $rawReference[$item.ReferenceKey]}
+            $inLocalScope=if($physicalSource){Test-AssetInCollectionScope $refPolicies $asset.Scope $physicalSource}
+                          else{Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName -Logical}
             if(-not $inLocalScope -and $releasePlan.Excluded.Contains((Get-ReleaseAssetOwner $key $asset))){
                 $id=$sourceName.Substring(0,$sourceName.IndexOf('/'))
                 $inLocalScope=$refPolicies.ContainsKey($asset.Scope+'|'+$id)
@@ -176,12 +206,16 @@ try {
         $present=if($refApplicable -and ($item.ReferenceKey -or ($directoryRow -and $hash -ceq '（あり）'))){1}else{0}
         $displayName=$asset.Name+$(if($item.Environment){'（'+$item.Environment+'）'})
         $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;OwnerKey=(Get-ReleaseAssetOwner $key $asset);ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
+        if($expectedMarker){$row.ExpectedMarker=$true}
         $directoryEnvironments=if($directoryRow -and $item.DirectoryEnvironments){,$item.DirectoryEnvironments}
         foreach($profile in $profiles){
             $name=$profile.Name;$scopes=if($snapshots.ContainsKey($name)){$snapshots[$name].Scopes}else{$profile.Scopes}
             if($item.Environment -and $name -cne $item.Environment){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if($directoryEnvironments -and -not $directoryEnvironments.Contains($name)){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
-            if($asset.Scope -notin $scopes -or -not (Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName)){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
+            $physicalTarget=if($assets.ContainsKey($name) -and $assets[$name].ContainsKey($key)){Get-AssetPhysicalName $assets[$name][$key]}
+            $inScope=if($physicalTarget){Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $physicalTarget}
+                     else{Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName -Logical}
+            if($asset.Scope -notin $scopes -or -not $inScope){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
             $value=if(-not $assets[$name].ContainsKey($key)){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
             if($assets[$name].ContainsKey($key)){$present++}
@@ -206,7 +240,11 @@ try {
     $maxLines=200
     if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
-    if($refMeta){$detailSources+=New-DifferenceSource 'LOCAL' 'Git正本' $refSnapshot $rawReference $refMeta.Scopes}
+    if($refSnapshot){
+        $localScopes=if($refMeta){$refMeta.Scopes}else{@('s3')}
+        $localLabel=if($refMeta){'Git正本'}else{'LOCAL設定'}
+        $detailSources+=New-DifferenceSource 'LOCAL' $localLabel $refSnapshot $rawReference $localScopes
+    }
     foreach($profile in $profiles){
         if(-not $snapshots.ContainsKey($profile.Name)){continue}
         $captured=$snapshots[$profile.Name]
@@ -218,8 +256,9 @@ try {
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
     })
+    $reportInputs.AliasRows=@(Get-ComparisonAliasRows $detailSources)
     $reportEnvironments=$profiles
-    if($refMeta){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
+    if($refMeta -or $expectedMarkers.Count){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
     $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
     $createdJst=[DateTime]::UtcNow.AddHours(9)
     $links=Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst

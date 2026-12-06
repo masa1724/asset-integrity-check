@@ -28,7 +28,7 @@ function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
     $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
     return $sorted
 }
-function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@()) {
+function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{}) {
     $paths=@(Get-FolderAssetPaths $Directory $Recursive)
     $prefix=$Directory.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
     $selected=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -50,12 +50,13 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
     foreach ($path in $sorted) {
         $within=$path.Substring($prefix.Length).Replace('\','/')
         if($within -cin $Exclude){continue}
+        $logical=Get-AliasedAssetPath $PathAliases $within
         $before=Get-Item -LiteralPath $path -Force
         $length=$before.Length; $modified=$before.LastWriteTimeUtc.Ticks
         $body=$null
         $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         try {
-            if ((Test-TextAsset $within) -or $within -cin $BodyPaths) {
+            if ((Test-TextAsset $within) -or (Test-TextAsset $logical) -or $within -cin $BodyPaths -or $logical -cin $BodyPaths) {
                 $buffer=New-Object IO.MemoryStream
                 try { $stream.CopyTo($buffer); $body=$buffer.ToArray() } finally { $buffer.Dispose() }
                 $hash=Get-BytesSha $body

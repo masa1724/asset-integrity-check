@@ -24,10 +24,20 @@
     # Recursiveはこの環境・このIdにだけ適用。falseなら直下のみ。省略・文字列指定はtrueです。
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
+    # IT1 の app-*.jar と同じ照合名にします。配置先の異なるジョブは jobs という比較IDで対応させます。
+    # Collect_FileRoots = @{
+    #     app  = @{ Path='/opt/app'; PathAliases=@{ 'lib/service-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('batch-jobs') }
+    #     jobs = '/opt/app/batch-jobs'
+    # }
     # バケット・プレフィックスは環境別。URIの末尾/は必須。
     # S3の認証は、収集先LinuxのAWS CLI標準設定を使用します。
     # falseでも起点自身と直下の末尾/オブジェクトは対象。下位のオブジェクトは取得しません。
     Collect_S3Roots = @{ assets='s3://example-it2/assets/' }
+    # ExcludeObjects は個別の相対キー、ExcludePrefixes は配下も含みます。
+    # Collect_S3Roots = @{
+    #     assets = @{ Path='s3://example-it2/assets/'; PathAliases=@{ 'package-*.zip'='release.zip' }; ExcludeObjects=@('draft.txt'); ExcludePrefixes=@('batch-jobs/') }
+    #     jobs   = 's3://example-it2/assets/batch-jobs/'
+    # }
 
     # ===== 5_比較レポート作成（Compare_） =====
     Compare_ReportOrder = 30 # Excelの環境列を小さい順に並べます。

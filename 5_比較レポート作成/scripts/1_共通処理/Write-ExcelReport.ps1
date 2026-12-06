@@ -226,7 +226,9 @@
                     $style=$styles.Text
                     if($hash -in @('（点検対象外）','（比較元なし）','未収集')){$style=$styles.Excluded}
                     elseif($row.Status -eq '不一致' -and $hash -cne $row.BasisHash){$style=$styles.Mismatch}
-                    if($hash -match '^[0-9A-F]{64}$'){
+                    if($environment -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){
+                        $value='あり（設定）'
+                    }elseif($hash -match '^[0-9A-F]{64}$'){
                         $value=$hash.Substring(0,12)
                         $fullHashColumn=Get-ColumnLetter ($visibleColumns+1+$i)
                         $fullHashes.Add((New-Cell ($fullHashColumn+$index) $styles.Text $hash))
@@ -266,6 +268,10 @@
                 $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
                 Add-InputTable $inputRows '環境別の配置パス' @('区分','比較ID','環境','Git側の相対パス','配置後の相対パス') $Inputs.PathMappingRows @()
             }
+            if($Inputs.Contains('AliasRows') -and $Inputs.AliasRows.Count){
+                $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
+                Add-InputTable $inputRows '照合名に読み替えたファイル' @('区分','比較ID','環境','実際の相対パス','照合に使う相対パス') $Inputs.AliasRows @()
+            }
             $inputRows.Add((New-Row ($inputRows.Count+1) 8 @()))
             $legendRow=$inputRows.Count+1
             $legendMerges=New-Object 'Collections.Generic.List[string]'
@@ -298,6 +304,7 @@
                 @{Label='比較元なし';Style=$styles.Excluded;Use='LOCAL欄は使わない';Text='このJAR・ZIPは収集済みの環境同士で照合します。Gitの比較元を省く設定の場合に、LOCAL欄に表示します。'}
                 @{Label='なし';Style=$styles.Text;Use='使う';Text='収集した範囲やGitの配布予定に、その資材がありません。その資材がある収集元と比べると不一致になります。'}
                 @{Label='あり';Style=$styles.Text;Use='使う';Text='環境の欄では、そのフォルダが収集先にあることを示します。LOCAL欄では、Gitの配布予定にそのフォルダが含まれています。'}
+                @{Label='あり（設定）';Style=$styles.Text;Use='使う';Text='LOCALの設定で存在を期待しているS3マーカーです。'}
                 @{Label='ハッシュ値';Style=$styles.Text;Use='使う';Text=('ファイルの中身やデータベースの定義・登録データから計算したSHA-256です。一覧には先頭12桁を表示します。'+"`n"+'判定は全64桁で行います。全64桁は「比較結果」の右端の「＋」で展開できます。')}
             )
             $descriptionWidth=($inputWidths[2..4] | Measure-Object -Sum).Sum

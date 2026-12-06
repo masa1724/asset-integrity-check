@@ -216,7 +216,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     $cacheKey=$Source.Name+'|'+$fileKey
     if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
     $hintKind=if($kind -eq 'A'){$records[0].ArchiveKind}else{$kind}
-    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind $records[0].Name
+    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind (Get-AssetPhysicalName $records[0])
     if($kind -eq 'D') {
         $text=[AssetIntegrityDiff.Engine]::FormatJson([Text.Encoding]::Unicode.GetString($records[0].Body));$extension='.json';$note='DDLの構造化定義'
     } elseif($kind -eq 'M') {
@@ -235,7 +235,9 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
         for($i=0;$i -lt $sorted.Length;$i++){$lines.Add($sorted[$i]+$(if($i -lt $sorted.Length-1){','}else{''}))};$lines.Add(']}')
         $text=$lines -join "`n";$extension='.json';$note='DMLは行を文字列順に整列。行番号は整列後のJSON上の位置'
     } elseif($kind -eq 'Z') {
-        $text='0byte・末尾 / オブジェクトが存在します。';$note='S3マーカーの存在'
+        if($records[0].PSObject.Properties['ExpectedMarker']){
+            $text='LOCALの設定で、0byte・末尾 / オブジェクトの存在を期待しています。';$note='S3マーカーの存在（設定）'
+        }else{$text='0byte・末尾 / オブジェクトが存在します。';$note='S3マーカーの存在'}
     } elseif($kind -eq 'R') {
         $text='フォルダが存在します。'+"`n"+'収集元: '+$hint;$note='フォルダの有無'
     } elseif($kind -in @('F','S') -and $SourceName -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {

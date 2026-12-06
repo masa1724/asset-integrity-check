@@ -14,24 +14,28 @@ function Get-CollectionContext([string]$Environment,[string]$ConfigDirectory,[st
     return @{Config=$cfg;Plan=$plan;PlanId=(Get-CollectionPlanId $plan);ConfigDirectory=$ConfigDirectory;OutputDirectory=$OutputDirectory}
 }
 function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
-    $roots=@{};$s3=@{};$fileRecursive=@{};$s3Recursive=@{}
+    $roots=@{};$s3=@{};$fileRecursive=@{};$s3Recursive=@{};$fileRules=@{};$s3Rules=@{}
     if('files' -in $Scopes){
         foreach($id in $Config.FileRoots.Keys){
-            $setting=Get-RootCollectionSetting $Config.FileRoots[$id]
+            $setting=Get-RootCollectionSetting $Config.FileRoots[$id] FILE
             if(-not $setting.Path.StartsWith('/') -or $setting.Path -eq '/'){throw "Invalid FILE root: $id"}
             $roots[$id]=$setting.Path
             $fileRecursive[$id]=$setting.Recursive
+            if($setting.RulesHash){$fileRules[$id]=$setting.RulesHash}
         }
     }
     if('s3' -in $Scopes){
         foreach($id in $Config.S3Roots.Keys){
-            $setting=Get-RootCollectionSetting $Config.S3Roots[$id]
+            $setting=Get-RootCollectionSetting $Config.S3Roots[$id] S3
             if($setting.Path -notmatch '^s3://[^/]+/(.*/)?$'){throw "Invalid S3 root: $id"}
             $s3[$id]=$setting.Path
             $s3Recursive[$id]=$setting.Recursive
+            if($setting.RulesHash){$s3Rules[$id]=$setting.RulesHash}
         }
     }
     $info=[ordered]@{Type='Environment';Name=$Config.Name;Server=$Config.Server;Database=$Config.Database;Scopes=$Scopes;Schemas=@($Plan.Schemas);FileRoots=$roots;S3Roots=$s3;FileRecursive=$fileRecursive;S3Recursive=$s3Recursive}
+    if($fileRules.Count){$info.FileRulesSHA256=$fileRules}
+    if($s3Rules.Count){$info.S3RulesSHA256=$s3Rules}
     if($Plan.ContainsKey('DdlTables')){$info.DdlTables=@($Plan.DdlTables)}
     return $info
 }

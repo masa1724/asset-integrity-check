@@ -135,6 +135,7 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
         }elseif($kind -cnotin @('F','S','Z')){continue}
 
         $values=@(foreach($environment in $Environments){
+            if($environment.Name -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){'—';continue}
             $status=if($environment.Name -eq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$environment.Name]}
             if($status -cin @('未収集','（なし）','（点検対象外）','（比較元なし）')){$status;continue}
             if($kind -ceq 'D'){
@@ -152,4 +153,14 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
         $timestamps.Add($row.Key,$values)
     }
     return ,$timestamps
+}
+
+function Get-ComparisonAliasRows([object[]]$Sources) {
+    foreach($source in $Sources){
+        foreach($record in ($source.Snapshot.Records | Where-Object {$_.Kind -cin @('F','S') -and $_.PSObject.Properties['PhysicalName']} | Sort-Object Name)){
+            $slash=$record.Name.IndexOf('/')
+            $kind=if($record.Kind -ceq 'F'){'FILE'}else{'S3'}
+            ,@($kind,$record.Name.Substring(0,$slash),$source.Name,$record.PhysicalName.Substring($slash+1),$record.Name.Substring($slash+1))
+        }
+    }
 }

@@ -1,3 +1,12 @@
+list_file_entries() {
+    local entry file relative
+    find "${find_args[@]}" -printf '%y%p\0' | while IFS= read -r -d '' entry; do
+        file=${entry:1}
+        relative=${file#"${root%/}/"}
+        if [[ ${entry:0:1} == d ]]; then relative+='/'; fi
+        if ! is_excluded FILE "$id" "$relative"; then printf '%s\0' "$entry"; fi
+    done | sort -z
+}
 directory_hash=$(hashfile /dev/null)
 for id in "${FILE_IDS[@]}"; do
     var="FILE_$id"; root=${!var}
@@ -5,8 +14,19 @@ for id in "${FILE_IDS[@]}"; do
     [[ $recursive == 0 || $recursive == 1 ]]
     find_args=("$root" -mindepth 1)
     [[ $recursive == 1 ]] || find_args+=(-maxdepth 1)
+    trees="FILE_EXCLUDE_TREES_$id[@]"
+    for tree in "${!trees-}"; do
+        [[ -n $tree ]] || continue
+        excluded_dir="${root%/}/${tree%/}"
+        # find -path では除外フォルダ名に含まれるパターン文字をリテラルとして扱う。
+        excluded_dir=${excluded_dir//\\/\\\\}
+        excluded_dir=${excluded_dir//\*/\\*}
+        excluded_dir=${excluded_dir//\?/\\?}
+        excluded_dir=${excluded_dir//\[/\\[}
+        find_args+=(-type d -path "$excluded_dir" -prune -o)
+    done
     [[ -d $root && ! -L $root ]]
-    find "${find_args[@]}" -printf '%y%p\0' | sort -z > "$work/entries.before"
+    list_file_entries > "$work/entries.before"
     while IFS= read -r -d '' entry; do
         kind=${entry:0:1}
         file=${entry:1}
@@ -22,7 +42,8 @@ for id in "${FILE_IDS[@]}"; do
         fi
         before=$(stat -c '%Y:%s:%y:%z:%i' -- "$file")
         keyhex=$(hexkey "$id/$relative")
-        if is_text "$relative" || is_archive FILE "$id/$relative"; then
+        comparison_path=$(aliased_path FILE "$id" "$relative")
+        if is_text "$relative" || is_text "$comparison_path" || is_archive FILE "$id/$comparison_path"; then
             cp -- "$file" "$work/asset"
             hash=$(hashfile "$work/asset")
             bodyfile F "$keyhex" "$hash" "$work/asset"
@@ -31,7 +52,7 @@ for id in "${FILE_IDS[@]}"; do
         printf 'F|%s|%s\n' "$keyhex" "$hash" >> "$work/records"
         printf 'U|F|%s|%s\n' "$keyhex" "${before%%:*}" >> "$work/records"
     done < "$work/entries.before"
-    find "${find_args[@]}" -printf '%y%p\0' | sort -z > "$work/entries.after"
+    list_file_entries > "$work/entries.after"
     cmp "$work/entries.before" "$work/entries.after"
 done
 

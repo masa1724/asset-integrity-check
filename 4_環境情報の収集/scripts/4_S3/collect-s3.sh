@@ -1,5 +1,5 @@
 snapshot_s3_objects() {
-    local destination=$1 bad bad_count child relative etag size modified extra
+    local destination=$1 bad bad_count child relative etag size modified extra key row
     local -a list_args=(s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix")
     [[ $recursive == 1 ]] || list_args+=(--delimiter /)
     # Validate row/column separators before reading AWS text output as TSV.
@@ -15,6 +15,7 @@ snapshot_s3_objects() {
             [[ $child == "$prefix"* && $child == */ ]]
             relative=${child#"$prefix"}
             [[ -n $relative && ${relative%/} != */* ]]
+            if is_excluded S3 "$id" "$relative"; then continue; fi
             # Delimiter results hide folder-marker objects inside CommonPrefixes.
             # HEAD the immediate prefix itself, never list its descendants.
             if aws s3api head-object --bucket "$bucket" --key "$child" --query '[ETag,ContentLength,LastModified]' --output text > "$work/s3.marker" 2> "$work/s3.marker.error"; then
@@ -27,7 +28,10 @@ snapshot_s3_objects() {
             fi
         done < "$work/s3.prefixes"
     fi
-    sort "$destination.raw" > "$destination"
+    while IFS= read -r row; do
+        key=${row%%$'\t'*}
+        if ! is_excluded S3 "$id" "${key#"$prefix"}"; then printf '%s\n' "$row"; fi
+    done < "$destination.raw" | sort > "$destination"
 }
 
 for id in "${S3_IDS[@]}"; do
@@ -53,7 +57,12 @@ for id in "${S3_IDS[@]}"; do
         if [[ -n $modified && $modified != None ]] && modified_epoch=$(date -u -d "$modified" +%s 2>/dev/null); then
             printf 'U|%s|%s|%s\n' "$kind" "$keyhex" "$modified_epoch" >> "$work/records"
         fi
-        if [[ $kind == S ]] && { is_text "$key" || is_archive S3 "$id/${key#"$prefix"}"; }; then bodyfile S "$keyhex" "$hash" "$work/object"; fi
+        if [[ $kind == S ]]; then
+            comparison_path=$(aliased_path S3 "$id" "${key#"$prefix"}")
+            if is_text "$key" || is_text "$comparison_path" || is_archive S3 "$id/$comparison_path"; then
+                bodyfile S "$keyhex" "$hash" "$work/object"
+            fi
+        fi
     done < "$work/s3.before"
     snapshot_s3_objects "$work/s3.after"
     cmp "$work/s3.before" "$work/s3.after"

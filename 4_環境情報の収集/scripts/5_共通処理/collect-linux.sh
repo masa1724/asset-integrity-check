@@ -40,6 +40,32 @@ unset SQLCMDINI
 hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
 hashfile() { sha256sum < "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
 is_text() { case "${1,,}" in *.sh|*.json|*.py|*.txt|*.conf|*.env) return 0;; *) return 1;; esac; }
+is_excluded() {
+    local kind=$1 id=$2 relative=$3 entry
+    local paths="${kind}_EXCLUDE_PATHS_${id}[@]" trees="${kind}_EXCLUDE_TREES_${id}[@]"
+    for entry in "${!paths-}"; do [[ $id/$relative != "$entry" ]] || return 0; done
+    for entry in "${!trees-}"; do
+        [[ -z $entry || $relative != "$entry"* ]] || return 0
+    done
+    return 1
+}
+aliased_path() {
+    local kind=$1 id=$2 relative=$3 pattern candidate='' destination='' index=0
+    local patterns="${kind}_ALIAS_PATTERNS_${id}[@]" paths="${kind}_ALIAS_PATHS_${id}[@]"
+    local -a destinations=("${!paths-}")
+    for pattern in "${!patterns-}"; do
+        if [[ -n $pattern && -n $relative && $relative != */ && $relative =~ $pattern ]]; then
+            candidate=${destinations[index]}
+            if [[ -n $destination && $destination != "$candidate" ]]; then
+                printf 'Conflicting PathAliases for %s/%s: %s, %s\n' "$id" "$relative" "$destination" "$candidate" >&2
+                return 2
+            fi
+            destination=$candidate
+        fi
+        index=$((index+1))
+    done
+    printf '%s' "${destination:-$relative}"
+}
 is_archive() {
     local kind=$1 name=$2 selected
     if [[ $kind == FILE ]]; then

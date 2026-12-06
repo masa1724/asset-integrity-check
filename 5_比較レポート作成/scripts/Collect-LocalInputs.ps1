@@ -66,9 +66,10 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     }
     if($localMetadata.ContainsKey('GitSync')){foreach($item in $localMetadata.GitSync){$records.AddRange([string[]]@(New-InfoRecords ('git-sync:'+$item.Folder) ([ordered]@{Type='GitSync';Folder=$item.Folder;SourcePath=$item.Path;Branch=$item.Branch;RequestedCommit=$item.RequestedCommit;Commit=$item.ActualCommit})))}}
     foreach($scope in @(@{Key='FileSets';Kind='F';Scope='files'},@{Key='S3Sets';Kind='S';Scope='s3'})){
-        if(-not @($cfg[$scope.Key]).Count){continue}
+        $sets=@($cfg[$scope.Key] | Where-Object{$_ -and ($_.Contains('SourcePath') -or $_.Contains('GitPath'))})
+        if(-not $sets.Count){continue}
         $scopes+=$scope.Scope;$ids=@{}
-        foreach($set in $cfg[$scope.Key]){
+        foreach($set in $sets){
             if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
             $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
             $git=Get-SourceGitInfo $folder $cfg
@@ -78,7 +79,8 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             $archivePaths=@($archiveSpecs|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id -and $_.UseReference}|ForEach-Object{$_.Path})
             $bodyPaths=$archivePaths+@($mappings|Where-Object{$_.ReadBody}|ForEach-Object{$_.From})
             $recursive=Get-AssetSetRecursive $set
-            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded)){
+            $aliases=Get-AssetPathAliases $set $set.Id
+            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded -PathAliases $aliases)){
                 $key=Get-HexKey ($set.Id+'/'+$file.Within)
                 $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
                 if($null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}

@@ -69,11 +69,13 @@
     # 対象環境は各環境configのCollect_FileRoots / Collect_S3Rootsで別々に指定します。
     # 直下のみの例：@{ python=@{ Path='C:/work/python-repo/src'; Recursive=$false } }
     Compare_FileSets = @{ app='../2_Git資材の取得/outputs/shell/scripts' }
+    # Git側にもバージョン付きファイルがある場合は PathAliases で照合名を指定します。
+    # Compare_FileSets = @{ app=@{ Path='C:/source/app'; PathAliases=@{ 'lib/app-*.jar'='lib/app.jar' } } }
     # 環境ごとに配布するファイルや配置先を指定する場合は、上の Compare_FileSets を次の例に置き換えます。
     # Exclude は配布しない Git 側のファイルを指定します。
     # FILE の Exclude で 'logs/' と書くと、そのフォルダ自体の行を除外します。配下の資材は比較します。
     # PathMapping の元ファイルは共通の配布予定から自動で外れ、指定した環境の配置先と照合します。
-    # 左辺は Path、右辺は各環境の Collect_FileRoots.app からの相対パス。/ 区切りで、左右に同じパスも指定できます。
+    # 左辺は Path からの実ファイルの相対パス、右辺は対象環境での照合名。/ 区切りで、左右に同じパスも指定できます。
     # Compare_FileSets = @{
     #     app = @{
     #         Path='../2_Git資材の取得/outputs/app/config'
@@ -87,22 +89,24 @@
     # LOCALと照合するS3起点のCollect_S3Rootsのキーに合わせます。
     # Markersは期待する0byte・末尾/オブジェクト（プレフィックス相対）。
     # @()ならマーカーなし。@('', 'logs/')ならプレフィックス自体とlogs/の存在を期待します。
-    # Git上の通常ディレクトリとは別に指定します。
+    # Markers だけ指定すればローカルフォルダは不要です。Compare_CollectLocal が false でも欠落を検知します。
     # LOCAL側のRecursive=falseは、この比較元フォルダとMarkersの範囲にだけ適用します。
     # 対象環境のS3は、それぞれのCollect_S3Rootsで再帰検索の有無を設定します。
     # この場合、Markersには''や'logs/'までを指定し、'logs/sub/'のような下位は指定しません。
     # マーカー指定例：@{ assets=@{ Path='C:/source/static'; Markers=@('', 'logs/') } }
+    # マーカーだけの例：@{ assets=@{ Markers=@('', 'logs/') } }
     # S3 の Exclude にはファイルの相対パスを指定します。PathMapping の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
     Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
 
     # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。
-    # TypeはFILE/S3、Idは比較ID、Pathは起点からの相対パス（/区切り）。
+    # TypeはFILE/S3、Idは比較ID、Pathは起点からの相対パス（/区切り）。PathAliasesを使う場合は右辺の照合名を指定します。
     # UseReferenceはGit正本と比較するか。対象環境にだけあるIDはfalseにして環境間で比較します。
     # 例：@{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
     # 例：@{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$true }
     # 対象追加・Path変更時は各環境で再収集してください。UseReferenceだけの変更は再収集不要です。
     # Compare_ArchiveFiles = @(
     #     @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
+    #     @{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$false }
     # )
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====

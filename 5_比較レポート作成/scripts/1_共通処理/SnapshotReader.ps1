@@ -96,7 +96,7 @@ function Read-SnapshotDocument([string[]]$Lines) {
     [Array]::Copy($Lines,$recordStart,$records,0,$records.Length)
     return [pscustomobject]@{Metadata=$metadata;RecordLines=$records}
 }
-function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources) {
+function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPolicies) {
     $records=New-Object 'Collections.Generic.List[object]'
     $byIdentity=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -145,11 +145,16 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources) {
     $emptyHash=Get-ContentHash ([byte[]]@())
     foreach ($r in $records) {
         if ($r.Kind -in @('F','S','Z') -and $modifiedTimes.ContainsKey($r.Kind+'|'+$r.Key)) { $matchedTimes++ }
-        $textAsset=$r.Name -match '(?i)\.(sh|json|py|txt|conf|env)\z'
+        $logical=$r.Name
+        if($AssetPolicies -and $r.Kind -cin @('F','S')){
+            $scope=if($r.Kind -ceq 'F'){'files'}else{'s3'}
+            $logical=Get-AssetLogicalName $AssetPolicies $scope $r.Name
+        }
+        $textAsset=(Test-TextAsset $r.Name) -or (Test-TextAsset $logical)
         $required=$r.Kind -in @('D','M','T','L','I') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
         if ($required -and $null -eq $body) { throw "Required body is missing: $($r.Name)" }
-        $archive=$r.Kind -in @('F','S') -and $r.Name -match '(?i)\.(jar|zip)\z'
+        $archive=$r.Kind -in @('F','S') -and ($r.Name -match '(?i)\.(jar|zip)\z' -or $logical -match '(?i)\.(jar|zip)\z')
         $renamedBody=$AdditionalBodySources -and $AdditionalBodySources.Contains($r.Kind+'|'+$r.Name)
         if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
         $r.Body=$body
@@ -169,18 +174,44 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources) {
     }
     return [pscustomobject]@{ Records=$records.ToArray(); ByIdentity=$byIdentity; ModifiedTimes=$modifiedTimes }
 }
+function Get-ExpectedS3Markers($Config) {
+    $records=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    if($Config){
+        $hash=Get-ContentHash ([byte[]]@())
+        foreach($set in $Config.S3Sets){
+            if($null -eq $set){continue}
+            foreach($marker in @(Get-ScopedS3Markers $set)){
+                $name=$set.Id+'/'+$marker;$key=Get-HexKey $name;$assetKey='Z|'+$key
+                $records.Add($assetKey,[pscustomobject]@{Kind='Z';Key=$key;Name=$name;Hash=$hash;Identity=($assetKey+'|'+$hash);Body=$null;ExpectedMarker=$true})
+            }
+        }
+    }
+    return ,$records
+}
+
+function Set-ExpectedS3Markers($Snapshot,$Markers) {
+    $retained=@(foreach($record in $Snapshot.Records){
+        if($record.Kind -cne 'Z'){$record;continue}
+        [void]$Snapshot.ByIdentity.Remove($record.Identity)
+        [void]$Snapshot.ModifiedTimes.Remove('Z|'+$record.Key)
+    })
+    foreach($record in $Markers.Values){$Snapshot.ByIdentity.Add($record.Identity,$record)}
+    $Snapshot.Records=$retained+@($Markers.Values)
+}
+
 function Get-SnapshotAssets($Snapshot) {
     $assets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($r in $Snapshot.Records) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
         if($r.Kind -eq 'A'){
-            $assets.Add(('A|'+$r.Key),[pscustomobject]@{Category=$r.ArchiveType;Name=$r.Name;SourceName=$r.ArchiveName;Hash=$r.Hash;Scope=$(if($r.ArchiveKind -eq 'F'){'files'}else{'s3'});ArchiveOwner=$r.ArchiveOwner;UseReference=$r.UseReference})
+            $assets.Add(('A|'+$r.Key),[pscustomobject]@{Category=$r.ArchiveType;Name=$r.Name;SourceName=$r.ArchiveName;PhysicalName=$r.PhysicalName;Hash=$r.Hash;Scope=$(if($r.ArchiveKind -eq 'F'){'files'}else{'s3'});ArchiveOwner=$r.ArchiveOwner;UseReference=$r.UseReference})
             continue
         }
         $category=switch ($r.Kind) { 'D' {'DB(DDL)'} 'F' {'FILE'} 'R' {'FILE'} default {'S3'} }
         $name=$r.Name
         if ($r.Kind -eq 'Z') { $name+='（0byteマーカー）' }
-        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})})
+        $physical=if($r.PSObject.Properties['PhysicalName']){$r.PhysicalName}else{$r.Name}
+        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;PhysicalName=$physical;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})})
     }
     $unicode=[Text.Encoding]::Unicode
     foreach ($table in @($Snapshot.Records | Where-Object { $_.Kind -eq 'T' })) {

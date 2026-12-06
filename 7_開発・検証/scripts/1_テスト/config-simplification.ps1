@@ -70,7 +70,7 @@ $snapshot=Read-SnapshotRecords $document.RecordLines
 $assets=Get-SnapshotAssets $snapshot
 if(-not $assets.ContainsKey('F|'+(Get-HexKey 'app/app.txt')) -or $assets.ContainsKey('F|'+(Get-HexKey 'app/nested/deep.txt')) -or -not $assets.ContainsKey('Z|'+(Get-HexKey 'assets/logs/'))){throw 'Normalized paths lost shallow traversal or S3 markers.'}
 $policies=Get-EnvironmentAssetPolicies $t
-if($policies['files|app'] -or -not $policies['s3|assets']){throw 'Comparison policies did not use root-derived scope and per-root recursion.'}
+if($policies['files|app'].Recursive -or -not $policies['s3|assets'].Recursive){throw 'Comparison policies did not use root-derived scope and per-root recursion.'}
 $onlyDb=$target.Clone();$onlyDb.Collect_FileRoots=@{};$onlyDb.Collect_S3Roots=@{};Save-Config IT1 $onlyDb
 $db=Read-EnvironmentConfig $configs IT1
 if((@(Get-TargetScopes $db) -join ',') -cne 'ddl,data' -or (Get-EnvironmentAssetPolicies $db).Count){throw 'Empty roots did not disable FILE/S3 consistently.'}
@@ -92,11 +92,19 @@ foreach($case in @(
     @{Collect_S3Roots=@{Assets='s3://bucket/assets/'}},
     @{Compare_FileSets=@{app=@{Recursive=$false}}},
     @{Compare_S3Sets=@{assets=@{Path='C:/src';Recursive=$false;Markers=@('a/b/')}}},
+    @{Compare_S3Sets=@{assets=@{Markers=@();PathAliases=@{}}}},
+    @{Collect_FileRoots=@{app=@{Path='/opt/app';ExcludeObjects=@('a.txt')}}},
+    @{Collect_S3Roots=@{assets=@{Path='s3://bucket/assets/';ExcludeFolders=@('logs')}}},
+    @{Collect_FileRoots=@{app=@{Path='/opt/app';PathAliases=@{'lib-*/*.jar'='lib/app.jar'}}}},
+    @{Compare_FileSets=@{app=@{Path='C:/src';PathAliases=@{'app-*.jar'='app-*.jar'}}}},
     @{Collect_Schemas=@('dbo','other');Collect_DmlTables=@(@{Table='CodeMaster'})},
     @{Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster';ExludeColumns=@('changed')})},
     @{Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster';ExcludeColumns=$null})}
 )){
-    Assert-Rejected {Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig $case)} 'Invalid/ambiguous simplified config was accepted.'
+    Assert-Rejected {
+        $normalized=Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig $case)
+        [void](Get-EnvironmentAssetPolicies $normalized)
+    } 'Invalid/ambiguous simplified config was accepted.'
 }
 $multi=Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig @{Collect_Schemas=@('dbo','other');Collect_DmlTables=@(@{Schema='other';Table='CodeMaster'})})
 if($multi.DmlTables[0].Schema -cne 'other'){throw 'Explicit DML schema did not work with multiple schemas.'}

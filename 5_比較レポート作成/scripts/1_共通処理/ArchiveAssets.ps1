@@ -10,6 +10,7 @@ function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSour
         $owners=@($Snapshot.Records|Where-Object{$_.Kind -ceq $spec.Kind -and $_.Name -ceq $spec.Name})
         if(-not $owners.Count){continue}
         $owner=$owners[0]
+        $physicalName=if($owner.PSObject.Properties['PhysicalName']){$owner.PhysicalName}else{$owner.Name}
         if($null -eq $owner.Body){throw "Archive body is missing: $($spec.Name). Recollect with the same Compare_ArchiveFiles settings."}
         $memory=[IO.MemoryStream]::new([byte[]]$owner.Body,$false)
         $archive=$null
@@ -47,7 +48,7 @@ function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSour
                 }finally{if($bodyStream){$bodyStream.Dispose()};$sha.Dispose();$input.Dispose()}
                 # A distinct key space prevents collisions with real files named *.jar!/*.
                 $key=$spec.Kind+'|'+$owner.Key+'|'+(Get-HexKey $name)
-                $record=[pscustomobject]@{Kind='A';Key=$key;Identity=('A|'+$key+'|'+$hash);Name=($spec.Name+'!/'+$name);Hash=$hash;Body=$body;ArchiveType=$spec.Type;ArchiveKind=$spec.Kind;ArchiveOwner=($spec.Kind+'|'+$owner.Key);ArchiveName=$spec.Name;UseReference=$spec.UseReference}
+                $record=[pscustomobject]@{Kind='A';Key=$key;Identity=('A|'+$key+'|'+$hash);Name=($spec.Name+'!/'+$name);PhysicalName=$physicalName;Hash=$hash;Body=$body;ArchiveType=$spec.Type;ArchiveKind=$spec.Kind;ArchiveOwner=($spec.Kind+'|'+$owner.Key);ArchiveName=$spec.Name;UseReference=$spec.UseReference}
                 $records.Add($record);$identities.Add($record.Identity,$record)
             }
         }catch{throw "Cannot inspect archive $($spec.Name): $($_.Exception.Message)"}
