@@ -8,79 +8,162 @@
 :root { color-scheme: light; color: #203343; background: #f4f6f8; font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-main { max-width: 1160px; margin: auto; padding: 2.6rem 2rem 25vh; }
+main { max-width: 1680px; margin: auto; padding: 2rem clamp(1rem, 3vw, 3rem) 25vh; }
 h1 { margin: 0 0 .4rem; font-size: 2rem; }
 h2 { margin: 0; font-size: 1.32rem; overflow-wrap: anywhere; }
 a { color: #175783; }
 button, input, select { font: inherit; }
-.subheading { color: #526878; margin: 0 0 1.7rem; }
-.directory, .entry { margin: 0 0 1.35rem; background: #fff; border: 1px solid #d9e1e7; border-radius: .65rem; padding: 1.35rem 1.55rem; }
-.directory h2 { margin-bottom: 1rem; }
-.filters { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.report-notice { display: none; margin-top: 1.45rem; padding: 1rem 1.25rem; border: 1px solid #d9e1e7; border-radius: .65rem; background: #fff; overflow-wrap: anywhere; }
+main[data-report="template"] .template-notice, main[data-report="empty"] .empty-notice { display: block; }
+main:not([data-report="generated"]) .report-layout { display: none; }
+.report-layout { display: grid; grid-template-columns: clamp(15rem, 24vw, 22rem) minmax(0, 1fr); align-items: start; gap: 1.25rem; margin-top: 1.45rem; }
+.directory, .entry { background: #fff; border: 1px solid #d9e1e7; border-radius: .65rem; }
+.directory { position: sticky; top: 1rem; display: flex; flex-direction: column; max-height: calc(100vh - 2rem); }
+.directory-head { flex: none; padding: 1rem 1rem .7rem; }
+.directory h2 { font-size: 1.1rem; margin-bottom: .9rem; }
+.filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.filters label:nth-child(-n+2) { grid-column: 1 / -1; }
 label { display: flex; flex-direction: column; gap: .25rem; font-size: .92rem; }
-label:first-child { flex: 1 1 16rem; }
-input, select { border: 1px solid #a7b8c4; border-radius: .35rem; background: white; color: inherit; min-width: 8rem; padding: .45rem .65rem; }
-.index-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); list-style: none; margin: .85rem 0 0; padding: 0; gap: .3rem .95rem; }
-.index-list li { min-width: 0; border-bottom: 1px solid #e9eef2; }
-.index-list a { display: block; padding: .45rem .1rem; overflow-wrap: anywhere; text-decoration-thickness: .08em; text-underline-offset: .15em; }
+input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-radius: .35rem; background: white; color: inherit; padding: .45rem .6rem; }
+.index-list { overflow: auto; min-height: 0; list-style: none; margin: 0; padding: 0 .5rem .5rem; }
+.index-list ul { list-style: none; margin: .15rem 0 .35rem .65rem; padding-left: .45rem; border-inline-start: 1px solid #d9e1e7; }
+.index-group > details > summary { padding: .45rem .35rem; overflow-wrap: anywhere; color: #203343; font-size: .92rem; font-weight: 600; }
+.index-list li + li { margin-top: .12rem; }
+.index-list a { display: block; border-inline-start: 3px solid transparent; border-radius: .3rem; padding: .55rem .6rem; overflow-wrap: anywhere; text-decoration: none; font-size: .92rem; }
+.index-list a:hover { background: #f0f5f8; }
+.index-list a[aria-current="location"] { color: #143f5f; border-inline-start-color: #226991; background: #e6f1f8; font-weight: 600; }
+.index-list a:focus-visible { outline: 2px solid #226991; outline-offset: -2px; }
 .index-list small { display: block; color: #526878; margin-top: .15rem; }
-.entry { scroll-margin-top: 1rem; }
+.entry { margin-bottom: 1.35rem; padding: 1.2rem 1.35rem; scroll-margin-top: 1rem; }
 .entry:target { border-color: #226991; box-shadow: 0 0 0 2px #bed8e7; }
 .entry header p { color: #526878; margin: .32rem 0 .82rem; }
-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-th:first-child { width: 23%; }
-th, td { border: 1px solid #dce4ea; padding: .66rem; vertical-align: top; text-align: left; }
-th { background: #eef3f7; }
-td:nth-child(2) { background: #fff5f5; }
-td:nth-child(3) { background: #f0f8f4; }
+.diff-table { width: 100%; border-spacing: 0; border: 1px solid #d9e1e7; border-radius: .45rem; table-layout: fixed; }
+.diff-table .line-column { width: 3.7rem; }
+.diff-table th, .diff-table td { vertical-align: top; text-align: left; }
+.diff-table th { position: sticky; top: 0; z-index: 1; padding: .55rem .7rem; background: #eef3f7; border-bottom: 1px solid #c9d6df; font-size: .89rem; }
+.diff-table th span { margin-inline-start: .22rem; color: #526878; font-weight: 400; }
+.diff-table th + th, .diff-table td:nth-child(3), .diff-info td + td { border-inline-start: 1px solid #d9e1e7; }
+.diff-table td { padding: .18rem .6rem; }
+.diff-table .diff-number { color: #526878; text-align: right; user-select: none; font: .9rem/1.45 Consolas, "Yu Gothic UI", monospace; }
+.diff-removed { background: #fff3f3; }
+.diff-added { background: #edf8f0; }
+.diff-blank { background: #f6f8fa; }
+.diff-table .diff-number.diff-removed { background: #fbe8e7; }
+.diff-table .diff-number.diff-added { background: #dff1e5; }
+.context-line { color: #526878; background: #f9fbfc; }
+.block-start > td { border-top: 1px solid #d9e1e7; }
+.context-control > td { padding: .2rem .58rem; border-block: 1px solid #e0e8ee; background: #f3f7fa; }
+.context-control:first-child > td, .block-start:first-child > td { border-top: 0; }
+.context-control button { margin: 0; padding: .1rem .15rem; border: 0; background: transparent; font-size: .85rem; }
+.context-control button::before { content: "▸"; margin-inline-end: .35rem; }
+.context-control button[aria-expanded="true"]::before { content: "▾"; }
+.context-control button:hover { text-decoration: underline; }
+.diff-table .diff-note > td { padding: .6rem .7rem; background: #f3f7fa; }
+.diff-table .diff-info > td { padding: .45rem .7rem; color: #526878; }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.45 Consolas, "Yu Gothic UI", monospace; }
+pre del, pre ins { border-radius: .15em; text-decoration: none; font-weight: 700; }
+pre del { background: #f7c8c5; color: #651e1a; }
+pre ins { background: #b6e4ca; color: #134a2d; }
 .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); align-items: start; gap: .6rem; margin-top: .9rem; }
 .source { min-width: 0; padding: .5rem .65rem; border: 1px solid #dce4ea; border-radius: .35rem; }
 summary { cursor: pointer; color: #175783; }
 .preview pre { margin-top: .65rem; max-height: 28rem; overflow: auto; padding: .6rem; background: #f4f6f8; }
+.numbered-source { display: flex; align-items: flex-start; margin-top: .65rem; max-height: 28rem; overflow: auto; background: #f4f6f8; }
+.numbered-source > pre { flex: none; margin: 0; max-height: none; overflow: visible; white-space: pre; overflow-wrap: normal; }
+.numbered-source > .line-numbers { position: sticky; inset-inline-start: 0; color: #526878; background: #e6edf3; text-align: right; user-select: none; }
 button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; padding: .35rem .6rem; background: #f6fafc; color: #175783; cursor: pointer; }
-.return { display: inline-block; margin-top: .65rem; font-size: .9rem; }
+.return { display: none; margin-top: .65rem; font-size: .9rem; }
 .result-count { margin: .75rem 0 0; color: #526878; font-size: .9rem; }
-@media (max-width: 660px) { main { padding: 1.1rem .65rem 25vh; } .directory, .entry { padding: 1rem .75rem; } th, td { padding: .4rem; } }
+@media (max-width: 760px), (max-height: 450px) {
+    .report-layout { grid-template-columns: minmax(0, 1fr); }
+    .directory { position: static; max-height: none; }
+    .index-list { max-height: 16rem; }
+    .return { display: inline-block; }
+}
+@media (max-width: 550px) {
+    main { padding: 1.1rem .65rem 25vh; }
+    .entry { padding: .85rem .7rem; }
+    .diff-table .line-column { width: 3.1rem; }
+    .diff-table td { padding-inline: .32rem; }
+}
 </style>
 </head>
 <body>
-<main>
+<main data-report="template">
 <h1>資材の差分詳細</h1>
-<p class="subheading">一覧から資材名と比較先環境で差分を探せます。</p>
-<section class="directory" id="index">
-<h2>差分一覧</h2>
+<p class="report-notice template-notice">このファイルは差分詳細HTMLのひな形です。<code>5_比較レポート作成/outputs/&lt;実行日時&gt;/diff.html</code> を開いてください。</p>
+<p class="report-notice empty-notice">表示できる差分明細はありません。同じフォルダの <code>comparison.xlsm</code> で、比較結果と比較不可の有無を確認できます。</p>
+<div class="report-layout">
+<nav class="directory" id="index" aria-labelledby="index-title">
+<div class="directory-head">
+<h2 id="index-title">差分一覧</h2>
 <div class="filters">
 <label>資材名で検索<input id="search" type="search" placeholder="例: settings.conf"/></label>
 <label>比較先環境<select id="environment"><option value="">すべて</option><!-- ENVIRONMENTS --></select></label>
+<label>区分<select id="category"><option value="">すべて</option><!-- CATEGORIES --></select></label>
+<label>差分の種類<select id="difference-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option></select></label>
 </div>
 <p class="result-count" id="result-count" aria-live="polite"></p>
+</div>
 <ul class="index-list"><!-- INDEX --></ul>
-</section>
+</nav>
+<div>
 <!-- DIFFERENCES -->
+</div>
+</div>
 </main>
 <!-- REFERENCES -->
 <script>
 //<![CDATA[
 const normalize = value => value.normalize('NFKC').toLowerCase().trim();
-const items = Array.from(document.querySelectorAll('.index-list li'));
+const index = document.querySelector('.index-list');
+const items = Array.from(index.querySelectorAll('.index-item'));
+const groups = Array.from(index.querySelectorAll('.index-group'), group => ({
+    group, children: Array.from(group.querySelectorAll('.index-item'))
+}));
+const links = new Map(items.map(item => [item.firstElementChild.hash, item.firstElementChild]));
 const search = document.getElementById('search');
 const environment = document.getElementById('environment');
+const category = document.getElementById('category');
+const differenceType = document.getElementById('difference-type');
 const count = document.getElementById('result-count');
+let currentLink;
 
 function filterIndex() {
     const query = normalize(search.value);
+    const filtered = Boolean(query || environment.value || category.value || differenceType.value);
     let matches = 0;
     for (const item of items) {
-        const show = normalize(item.dataset.query).includes(query) && (!environment.value || item.dataset.env === environment.value);
+        const show = normalize(item.dataset.query).includes(query)
+            && (!environment.value || item.dataset.env === environment.value)
+            && (!category.value || item.dataset.category === category.value)
+            && (!differenceType.value || item.dataset.type === differenceType.value);
         item.hidden = !show;
         if (show) matches++;
     }
-    count.textContent = items.length ? matches + '件表示' : '差分はありません。';
+    for (const {group, children} of groups) {
+        group.hidden = children.every(item => item.hidden);
+        if (filtered && !group.hidden) group.firstElementChild.open = true;
+    }
+    count.textContent = matches ? matches + '件表示（全' + items.length + '件）' : '絞り込み条件に一致する差分はありません。';
 }
 search.addEventListener('input', filterIndex);
-environment.addEventListener('change', filterIndex);
+[environment, category, differenceType].forEach(select => select.addEventListener('change', filterIndex));
 filterIndex();
+
+function addPreviewLineNumbers(fragment) {
+    const text = fragment.querySelector('pre[data-line-count]');
+    const lineCount = Number(text?.dataset.lineCount);
+    if (!lineCount) return;
+    const viewer = document.createElement('div');
+    viewer.className = 'numbered-source';
+    const numbers = document.createElement('pre');
+    numbers.className = 'line-numbers';
+    numbers.setAttribute('aria-hidden', 'true');
+    numbers.textContent = Array.from({length: lineCount}, (_, index) => index + 1).join('\n');
+    text.replaceWith(viewer);
+    viewer.append(numbers, text);
+}
 
 document.addEventListener('toggle', event => {
     const section = event.target;
@@ -88,11 +171,22 @@ document.addEventListener('toggle', event => {
     const preview = section.querySelector('.preview');
     if (!preview.hasChildNodes()) {
         const template = document.getElementById('preview-' + section.dataset.ref);
-        preview.append(template.content.cloneNode(true));
+        const fragment = template.content.cloneNode(true);
+        addPreviewLineNumbers(fragment);
+        preview.append(fragment);
     }
 }, true);
 
 document.addEventListener('click', event => {
+    const toggle = event.target.closest('button[data-context-toggle]');
+    if (toggle) {
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        const rows = toggle.closest('tbody').querySelectorAll('[data-context="' + toggle.dataset.contextToggle + '"]');
+        for (const row of rows) row.hidden = expanded;
+        toggle.setAttribute('aria-expanded', String(!expanded));
+        toggle.textContent = expanded ? '前後の行を表示' : '前後の行を隠す';
+        return;
+    }
     const button = event.target.closest('button[data-download]');
     if (!button) return;
     const attachment = document.getElementById(button.dataset.download);
@@ -111,12 +205,24 @@ document.addEventListener('click', event => {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
 });
 
-function setTabTitle() {
+function showCurrentDifference() {
     const entry = document.getElementById(location.hash.slice(1));
     document.title = entry?.dataset.case ? entry.dataset.case + ' | 資材の差分詳細' : '資材の差分詳細';
+    currentLink?.removeAttribute('aria-current');
+    currentLink = links.get(location.hash);
+    if (!currentLink) return;
+    currentLink.setAttribute('aria-current', 'location');
+    if (currentLink.parentElement.hidden) return;
+    for (let group = currentLink.closest('.index-group'); group; group = group.parentElement.closest('.index-group')) {
+        group.firstElementChild.open = true;
+    }
+    const itemBounds = currentLink.getBoundingClientRect();
+    const listBounds = index.getBoundingClientRect();
+    if (itemBounds.top < listBounds.top) index.scrollTop += itemBounds.top - listBounds.top;
+    else if (itemBounds.bottom > listBounds.bottom) index.scrollTop += itemBounds.bottom - listBounds.bottom;
 }
-window.addEventListener('hashchange', setTabTitle);
-setTabTitle();
+window.addEventListener('hashchange', showCurrentDifference);
+showCurrentDifference();
 //]]>
 </script>
 </body>

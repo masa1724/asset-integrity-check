@@ -45,6 +45,8 @@ foreach($side in @('left','right')){
     $records=@(New-FileFixture F 'app/same.txt' (Text-Bytes 'UNCHANGED_FILE'))
     $records+=@(New-InfoRecords 'environment' @{Type='Environment';Server='test-sql';Database='app';FileRoots=@{app='/opt/app'};S3Roots=@{assets='s3://example/assets/'}})
     $records+=@(New-FileFixture F 'app/changed.conf' (Text-Bytes ("before`nMODE="+$(if($side -eq 'left'){'<b>old</b>'}else{'new'})+"`nafter`n")))
+    $context=if($side -eq 'left'){"start`nbefore1`nbefore2`nbefore3`ntimeout=30`nafter1`nafter2`nafter3`nend"}else{"start`nextra`nbefore1`nbefore2`nbefore3`ntimeout=60`nafter1`nafter2`nafter3`nend"}
+    $records+=@(New-FileFixture F 'app/timeout.conf' (Text-Bytes $context))
     $records+=@(New-FileFixture S 'assets/settings.json' (Text-Bytes ('{"enabled":'+$(if($side -eq 'left'){'true'}else{'false'})+'}')))
     foreach($name in $sameLeafNames){$records+=@(New-FileFixture F $name (Text-Bytes ($name+' '+$side)))}
     foreach($name in @($specialName,$longName)){$records+=@(New-FileFixture S $name (Text-Bytes ('{"side":"'+$side+'"}')))}
@@ -97,8 +99,48 @@ if(Compare-Object @('comparison.xlsm','diff.html') @(Get-ChildItem -LiteralPath 
     throw 'The reports must contain only the macro workbook and the single HTML file.'
 }
 $html=$pages[0].Html.OwnerDocument
-$indexIds=@($html.SelectNodes("//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
+if(-not $html.SelectSingleNode('//main[@data-report="generated"]')){
+    throw 'A report with differences must enable the detail view.'
+}
+$index=$html.SelectSingleNode("//nav[@id='index'][@aria-labelledby='index-title']")
+if(-not $index -or -not $index.SelectSingleNode(".//input[@id='search']") -or -not $index.SelectSingleNode(".//select[@id='environment']") -or
+    -not $index.SelectSingleNode(".//select[@id='category']/option[.='FILE']") -or
+    -not $index.SelectSingleNode(".//select[@id='difference-type']/option[@value='presence']")){
+    throw 'The difference filters must be available in the navigation sidebar.'
+}
+$indexIds=@($index.SelectNodes(".//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
 if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index and Excel links point to different sections.'}
+$timeout=@($pages|Where-Object Name -CEQ 'app/timeout.conf')[0]
+if(-not $timeout.Html.SelectSingleNode(".//pre/del[.='3']") -or -not $timeout.Html.SelectSingleNode(".//pre/ins[.='6']")){
+    throw 'Inline changes must highlight the replaced characters.'
+}
+$expectedLineCounts=@{IT1='9';IT2='10'}
+foreach($source in $timeout.Html.SelectNodes('.//details[@data-ref]')){
+    $reference=$source.GetAttribute('data-ref')
+    $expectedCount=$expectedLineCounts[$source.GetAttribute('data-environment')]
+    if(-not $html.SelectSingleNode("//template[@id='preview-$reference']/pre[@data-line-count='$expectedCount']")){
+        throw 'The full text preview must carry the line count used by the diff.'
+    }
+}
+$change=$timeout.Html.SelectSingleNode('./table/tbody/tr[td/pre/del]')
+if($change.ChildNodes[0].InnerText -cne '5' -or $change.ChildNodes[2].InnerText -cne '6'){
+    throw 'Each changed line must display both original line numbers beside its text.'
+}
+$control=$change.SelectSingleNode('preceding-sibling::tr[td/button][1]/td/button[@aria-expanded="false"]')
+if(-not $control){throw 'A change with surrounding lines needs an inline context control.'}
+$contextId=$control.GetAttribute('data-context-toggle')
+$beforeRows=$change.SelectNodes("preceding-sibling::tr[@data-context='$contextId' and @hidden]")
+$afterRows=$change.SelectNodes("following-sibling::tr[@data-context='$contextId' and @hidden]")
+$describeLine={($_.ChildNodes | ForEach-Object InnerText) -join ':'}
+if((($beforeRows | ForEach-Object $describeLine) -join '|') -cne '2:before1:3:before1|3:before2:4:before2|4:before3:5:before3' -or
+    (($afterRows | ForEach-Object $describeLine) -join '|') -cne '6:after1:7:after1|7:after2:8:after2|8:after3:9:after3'){
+    throw 'The shared lines must surround the changed line with both original line numbers.'
+}
+$added=@($pages|Where-Object Name -CEQ 'app/added.txt')[0]
+if(-not $index.SelectSingleNode(".//li[@data-category='FILE' and @data-type='presence']/a[@href='#$($added.Anchor)']") -or
+    -not $index.SelectSingleNode(".//li[@data-category='FILE' and @data-type='modified']/a[@href='#$($timeout.Anchor)']")){
+    throw 'The sidebar must distinguish changed content and assets present in only one environment.'
+}
 $referenceIds=@($html.SelectNodes('//details[@data-ref]') | ForEach-Object {$_.GetAttribute('data-ref')} | Sort-Object -Unique)
 $embeddedIds=@($html.SelectNodes("//script[@type='application/octet-stream']") | ForEach-Object {$_.GetAttribute('id')})
 if(Compare-Object $referenceIds $embeddedIds -CaseSensitive){throw 'Some embedded files are unreferenced or missing.'}
@@ -157,6 +199,16 @@ $pageText=$pages.Text -join "`n"
 if(-not $pageText.Contains('=1+1') -or -not $pageText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
 $literalPage=@($pages|Where-Object{$_.Name -eq 'app/changed.conf'})[0]
 if(-not $literalPage.Text.Contains('<b>old</b>') -or $literalPage.Html.SelectNodes('.//b').Count){throw 'Collected markup was not preserved as literal text.'}
+$oldValue=$literalPage.Html.SelectSingleNode('.//pre/del')
+$newValue=$literalPage.Html.SelectSingleNode('.//pre/ins')
+if(-not $oldValue -or -not $newValue -or $oldValue.InnerText -cne '<b>old</b>' -or $newValue.InnerText -cne 'new' -or
+    $oldValue.ParentNode.FirstChild.Value -cne 'MODE=' -or $newValue.ParentNode.FirstChild.Value -cne 'MODE='){
+    throw 'A large value replacement must highlight both values and keep the shared setting name unmarked.'
+}
+$withSuffix=[AssetIntegrityDiff.Engine]::HighlightLinePair('x=ABCDEFGHIJK;','x=q;')
+if($withSuffix[0] -cne 'x=<del>ABCDEFGHIJK</del>;' -or $withSuffix[1] -cne 'x=<ins>q</ins>;'){
+    throw 'A large replacement must preserve both shared edges.'
+}
 $children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
 if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
 $readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText

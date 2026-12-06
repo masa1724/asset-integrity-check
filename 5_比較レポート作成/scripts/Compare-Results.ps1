@@ -174,7 +174,7 @@ try {
         if($refApplicable){$values.Add($hash);$participants.Add('LOCAL')}
         $present=if($refApplicable -and ($item.ReferenceKey -or ($directoryRow -and $hash -ceq '（あり）'))){1}else{0}
         $displayName=$asset.Name+$(if($item.Environment){'（'+$item.Environment+'）'})
-        $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
+        $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;OwnerKey=(Get-ReleaseAssetOwner $key $asset);ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
         $directoryEnvironments=if($directoryRow -and $item.DirectoryEnvironments){,$item.DirectoryEnvironments}
         foreach($profile in $profiles){
             $name=$profile.Name;$scopes=if($snapshots.ContainsKey($name)){$snapshots[$name].Scopes}else{$profile.Scopes}

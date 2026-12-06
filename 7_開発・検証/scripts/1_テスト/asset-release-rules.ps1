@@ -265,6 +265,12 @@ foreach($name in @('app/conf/app.conf（IT1）','app/variants/app-it2.tmpl','app
 $pages=@(Get-ReportDifferencePages $report)
 $banner=@($pages|Where-Object{$_.Name -ceq 'assets/live/header.txt（IT2）'})[0]
 if(-not $banner.Text.Contains('second banner') -or -not $banner.Text.Contains('different banner')){throw 'The difference page did not compare the Git source and deployed file.'}
+$bannerGroup=$banner.Html.OwnerDocument.SelectSingleNode("//nav//li[@class='index-group']/details[summary='assets/live/header.txt']")
+$otherBanner=@($pages|Where-Object{$_.Name -ceq 'assets/live/header.txt（IT3）'})[0]
+if(-not $bannerGroup -or -not $bannerGroup.SelectSingleNode("./ul/li/a[@href='#$($banner.Anchor)']") -or
+    -not $bannerGroup.SelectSingleNode("./ul/li/a[@href='#$($otherBanner.Anchor)']")){
+    throw 'Environment-specific mappings to the same deployed file must share a sidebar group.'
+}
 $archiveEntry=@($pages|Where-Object{$_.Name -ceq 'app/release/app.zip!/snapshot.txt（IT2）'})[0]
 if(-not $archiveEntry.Text.Contains('archive entry two') -or -not $archiveEntry.Text.Contains('unexpected archive entry')){throw 'The archive entry linked the wrong source.'}
 foreach($path in @('app/variants/app-it2.tmpl','app/draft.txt','app/it1-only.conf（IT2）')){

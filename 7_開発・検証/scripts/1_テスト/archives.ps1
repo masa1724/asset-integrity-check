@@ -119,6 +119,10 @@ if(-not @($rows|Where-Object{$_.B -eq 'assets/remote.zip!/pkg/Main.class' -and $
 if((Test-Path -LiteralPath (Join-Path (Split-Path $report -Parent) 'diff')) -or @(Get-ReportDifferencePages $report).Count){
     throw 'A matching archive comparison must produce an empty difference index in diff.html.'
 }
+[xml]$emptyHtml=[IO.File]::ReadAllText((Join-Path (Split-Path $report -Parent) 'diff.html'))
+if(-not $emptyHtml.SelectSingleNode('//main[@data-report="empty"]')){
+    throw 'A generated report without differences must show the empty-report notice.'
+}
 Write-Host 'PASS: Git ZIP contents and reference-free JAR contents use their own comparison bases'
 
 $changed=@(@{Name='conf/app.json';Value="{`"mode`":`"new`"}`n"},@{Name='pkg/Main.class';Value=$classes[2]},@{Name='new.txt';Value='added'})
@@ -131,6 +135,11 @@ if(-not @($rows|Where-Object{$_.B -eq 'app/service.jar!/empty.txt' -and $_.F -eq
 $details=@(Get-ReportDifferencePages $report)
 $textDifference=@($details|Where-Object{$_.Name -ceq 'app/service.jar!/conf/app.json' -and $_.Environment -ceq 'IT2'})
 if(-not $textDifference.Count -or -not $textDifference[0].Text.Contains('mode') -or -not $textDifference[0].Text.Contains('IT1 → IT2')){throw 'Archive text differences were not included in the difference page.'}
+$archiveIndex=$textDifference[0].Html.OwnerDocument.SelectSingleNode("//nav//li[@class='index-group']/details[summary='app/service.jar']")
+if(-not $archiveIndex -or -not $archiveIndex.SelectSingleNode("./ul/li/details[summary='本体']//a") -or
+    -not $archiveIndex.SelectSingleNode("./ul/li/details[summary='conf/app.json']//a[@href='#$($textDifference[0].Anchor)']")){
+    throw 'A JAR difference and its internal entries must share a sidebar group.'
+}
 $className='app/service.jar!/pkg/Main.class'
 $classRow=@($rows|Where-Object B -ceq $className)[0]
 if($classRow.E -cne (Get-BytesSha $classes[1]) -or $classRow.F -cne (Get-BytesSha $classes[2])){

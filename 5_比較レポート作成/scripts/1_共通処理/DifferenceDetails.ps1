@@ -3,6 +3,8 @@ if (-not ('AssetIntegrityDiff.Engine' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
 using System.Text;
 namespace AssetIntegrityDiff {
     public sealed class Edit {
@@ -13,6 +15,8 @@ namespace AssetIntegrityDiff {
     }
     public sealed class Result {
         public string Reason="";
+        public int CommonPrefix;
+        public int CommonSuffix;
         public List<Edit> Edits=new List<Edit>();
     }
     public static class Engine {
@@ -23,7 +27,9 @@ namespace AssetIntegrityDiff {
             if (left.Length>20000 || right.Length>20000) { result.Reason="総行数が20,000行を超えるため省略。参照ファイルを確認してください。"; return result; }
             int prefix=0, suffix=0;
             while (prefix<left.Length && prefix<right.Length && String.Equals(left[prefix],right[prefix],StringComparison.Ordinal)) prefix++;
+            result.CommonPrefix=prefix;
             while (suffix<left.Length-prefix && suffix<right.Length-prefix && String.Equals(left[left.Length-suffix-1],right[right.Length-suffix-1],StringComparison.Ordinal)) suffix++;
+            result.CommonSuffix=suffix;
             int n=left.Length-prefix-suffix, m=right.Length-prefix-suffix;
             if (Math.Abs(n-m)>limit) { result.Reason="差分行数が上限の"+limit+"行を超えるため省略。参照ファイルを確認してください。"; return result; }
             int offset=limit+1, work=0;
@@ -59,6 +65,50 @@ namespace AssetIntegrityDiff {
             result.Reason="差分行数が上限の"+limit+"行を超えるため省略。参照ファイルを確認してください。";
             return result;
         }
+        public static string[] HighlightLinePair(string left, string right) {
+            var before = TextElements(left);
+            var after = TextElements(right);
+            var changes = Compare(before, after, (before.Length + after.Length) / 2);
+            if (changes.Reason.Length != 0 && changes.CommonPrefix + changes.CommonSuffix == 0)
+                return new[] { WebUtility.HtmlEncode(left), WebUtility.HtmlEncode(right) };
+
+            var removed = new bool[before.Length];
+            var added = new bool[after.Length];
+            if (changes.Reason.Length == 0) {
+                foreach (var edit in changes.Edits) {
+                    if (edit.Kind == '-') removed[edit.LeftLine - 1] = true;
+                    if (edit.Kind == '+') added[edit.RightLine - 1] = true;
+                }
+            } else {
+                // Preserve the shared edges when a fine-grained diff exceeds its limit.
+                for (int i = changes.CommonPrefix; i < removed.Length - changes.CommonSuffix; i++)
+                    removed[i] = true;
+                for (int i = changes.CommonPrefix; i < added.Length - changes.CommonSuffix; i++)
+                    added[i] = true;
+            }
+            return new[] { HighlightRuns(before, removed, "del"), HighlightRuns(after, added, "ins") };
+        }
+
+        private static string[] TextElements(string text) {
+            var elements = new List<string>();
+            var iterator = StringInfo.GetTextElementEnumerator(text);
+            while (iterator.MoveNext()) elements.Add(iterator.GetTextElement());
+            return elements.ToArray();
+        }
+
+        private static string HighlightRuns(string[] elements, bool[] changed, string tag) {
+            var output = new StringBuilder();
+            for (int start = 0; start < elements.Length;) {
+                int end = start + 1;
+                while (end < elements.Length && changed[end] == changed[start]) end++;
+                if (changed[start]) output.Append('<').Append(tag).Append('>');
+                output.Append(WebUtility.HtmlEncode(String.Join("", elements, start, end - start)));
+                if (changed[start]) output.Append("</").Append(tag).Append('>');
+                start = end;
+            }
+            return output.ToString();
+        }
+
         // Format JSON without parsing/re-serializing numbers or changing string escapes.
         public static string FormatJson(string text) {
             var output=new StringBuilder();
@@ -223,6 +273,17 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     return $result
 }
 
+function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart,[int]$Count) {
+    for($i=0;$i -lt $Count;$i++){
+        $line=$Lines[$LeftStart+$i]
+        if($line.Length -gt 200){
+            $length=if([char]::IsHighSurrogate($line[199])){199}else{200}
+            $line=$line.Substring(0,$length)+'…'
+        }
+        [pscustomobject]@{LeftLine=$LeftStart+$i+1;RightLine=$RightStart+$i+1;Text=$line}
+    }
+}
+
 function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200,$EclipseFolder,[string]$ConfigDirectory) {
     if($MaxLines -lt 1 -or $MaxLines -gt 2000){throw 'Compare_DiffMaxLines must be an integer from 1 to 2000.'}
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
@@ -248,6 +309,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 $targetKey=$asset.Key;$referenceKey=$asset.Key
             }
             if($available.Count -lt 2){continue}
+            $ownerKey=if($asset.PSObject.Properties['OwnerKey']){$asset.OwnerKey}else{$targetKey}
             $basis=$available[0]
             $basisKey=if($basis.Name -ceq 'LOCAL'){$referenceKey}else{$targetKey}
             $plannedDirectory=$basis.Name -ceq 'LOCAL' -and $targetKey.StartsWith('R|',[StringComparison]::Ordinal) -and $asset.PSObject.Properties['Participants']
@@ -262,7 +324,13 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     Get-DifferenceContent $details $basis $basisKey $assetName $sourceName
                 }
                 $right=Get-DifferenceContent $details $target $targetKey $assetName $sourceName
-                $common=@{Key=$asset.Key;Category=$asset.Category;Name=$asset.Name;Basis=$basis.DisplayName;Target=$target.DisplayName;BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id}
+                $type=if('（なし）' -cin @($basisHash,$targetHash)){'presence'}else{'modified'}
+                $common=@{
+                    Key=$asset.Key;TargetKey=$targetKey;OwnerKey=$ownerKey;AssetName=$assetName;OwnerName=$sourceName
+                    Category=$asset.Category;Name=$asset.Name;Type=$type;Basis=$basis.DisplayName;Target=$target.DisplayName
+                    BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id
+                    BlockIndex=-1;ShowLineNumbers=$targetKey -cnotmatch '^[RZ]\|'
+                }
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
                 else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。参照ファイルを確認してください。'}}
@@ -276,19 +344,40 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     $row=$common.Clone();$row.Position=$reason;$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
                 }
                 $blocks=New-Object 'Collections.Generic.List[object]';$current=$null
+                $leftLine=$rightLine=$edits.CommonPrefix
                 foreach($edit in $edits.Edits){
-                    if($edit.Kind -eq ' '){$current=$null;continue}
-                    if($null -eq $current){$current=@{Left=(New-Object 'Collections.Generic.List[object]');Right=(New-Object 'Collections.Generic.List[object]')};$blocks.Add($current)}
-                    if($edit.Kind -eq '-'){$current.Left.Add($edit)}else{$current.Right.Add($edit)}
+                    if($edit.Kind -eq ' '){$current=$null;$leftLine++;$rightLine++;continue}
+                    if($null -eq $current){
+                        $current=@{Left=(New-Object 'Collections.Generic.List[object]');Right=(New-Object 'Collections.Generic.List[object]');LeftStart=$leftLine;RightStart=$rightLine}
+                        $blocks.Add($current)
+                    }
+                    if($edit.Kind -eq '-'){$current.Left.Add($edit);$leftLine++}else{$current.Right.Add($edit);$rightLine++}
                 }
-                :detailBlocks foreach($block in $blocks){
+                :detailBlocks for($i=0;$i -lt $blocks.Count;$i++){
+                    $block=$blocks[$i]
                     $count=[Math]::Max($block.Left.Count,$block.Right.Count)
+                    $beforeLines=@();$afterLines=@()
+                    if($type -eq 'modified' -and $common.ShowLineNumbers){
+                        $leftEnd=$block.LeftStart+$block.Left.Count
+                        $rightEnd=$block.RightStart+$block.Right.Count
+                        $previousEnd=if($i -gt 0){$blocks[$i-1].LeftStart+$blocks[$i-1].Left.Count}else{0}
+                        $nextStart=if($i+1 -lt $blocks.Count){$blocks[$i+1].LeftStart}else{$left.Lines.Length}
+                        $beforeCount=[Math]::Min(3,$block.LeftStart-$previousEnd)
+                        $afterCount=[Math]::Min(3,$nextStart-$leftEnd)
+                        $beforeLines=@(Get-DifferenceContext $left.Lines ($block.LeftStart-$beforeCount) ($block.RightStart-$beforeCount) $beforeCount)
+                        $afterLines=@(Get-DifferenceContext $left.Lines $leftEnd $rightEnd $afterCount)
+                    }
                     for($offset=0;$offset -lt $count;$offset+=3){
                         if($details.Rows.Count -ge 2000){$row=$common.Clone();$row.Position='この回の詳細表示が2,000行に達したため省略。参照ファイルを確認してください。';$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);break detailBlocks}
-                        $l=@($block.Left|Select-Object -Skip $offset -First 3);$r=@($block.Right|Select-Object -Skip $offset -First 3)
-                        $leftRange=if($l.Count){([string]$l[0].LeftLine)+'–'+$l[-1].LeftLine}else{'なし'};$rightRange=if($r.Count){([string]$r[0].RightLine)+'–'+$r[-1].RightLine}else{'なし'}
-                        $row=$common.Clone();$row.Position='基準行 '+$leftRange+"`n"+'比較先行 '+$rightRange
-                        $row.Left=if($l.Count){@($l|ForEach-Object{$_.Text}) -join "`n"}else{'（なし）'};$row.Right=if($r.Count){@($r|ForEach-Object{$_.Text}) -join "`n"}else{'（なし）'}
+                        $row=$common.Clone()
+                        $row.BlockIndex=$i
+                        $row.StartBlock=$offset -eq 0
+                        $row.HasContext=$beforeLines.Count -gt 0 -or $afterLines.Count -gt 0
+                        $row.Before=@(if($row.StartBlock){$beforeLines})
+                        $row.After=@(if($offset+3 -ge $count){$afterLines})
+                        $row.LeftEdits=@($block.Left | Select-Object -Skip $offset -First 3)
+                        $row.RightEdits=@($block.Right | Select-Object -Skip $offset -First 3)
+                        $row.PairLines=$type -eq 'modified' -and $common.ShowLineNumbers -and $block.Left.Count -eq $block.Right.Count
                         $details.Rows.Add([pscustomobject]$row)
                     }
                 }
@@ -302,6 +391,65 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
     }
 }
 
+function Write-DifferenceIndexLinks($Writer,$Entries) {
+    foreach($entry in $Entries){
+        $pair=$entry.Pair
+        $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
+        $category=[Net.WebUtility]::HtmlEncode($pair.Category)
+        $comparison=[Net.WebUtility]::HtmlEncode($pair.Basis+' → '+$pair.Target)
+        $Writer.WriteLine('<li class="index-item" data-env="'+$target+'" data-category="'+$category+'" data-type="'+$pair.Type+'" data-query="'+$entry.Title+' '+$entry.Comparison+'"><a href="#'+$entry.Anchor+'">'+$comparison+'<small>'+$category+' · '+$entry.TypeLabel+'</small></a></li>')
+    }
+}
+
+function Write-DifferenceContextHtml($Writer,$Lines,[string]$ContextId) {
+    foreach($line in $Lines){
+        $text=[Net.WebUtility]::HtmlEncode($line.Text)
+        $Writer.WriteLine('<tr class="context-line" data-context="'+$ContextId+'" hidden="hidden"><td class="diff-number">'+$line.LeftLine+'</td><td><pre>'+$text+'</pre></td><td class="diff-number">'+$line.RightLine+'</td><td><pre>'+$text+'</pre></td></tr>')
+    }
+}
+
+function Write-DifferenceHtmlRow($Writer,$Block,[string]$Anchor) {
+    if($Block.BlockIndex -lt 0){
+        $message=[Net.WebUtility]::HtmlEncode($Block.Position)
+        $Writer.WriteLine('<tr class="diff-note"><td colspan="4"><pre>'+$message+'</pre></td></tr>')
+        if($Block.Left -or $Block.Right){
+            $left=[Net.WebUtility]::HtmlEncode($Block.Left)
+            $right=[Net.WebUtility]::HtmlEncode($Block.Right)
+            $Writer.WriteLine('<tr class="diff-info"><td colspan="2"><pre>'+$left+'</pre></td><td colspan="2"><pre>'+$right+'</pre></td></tr>')
+        }
+        return
+    }
+
+    $contextId=$Anchor+'-context-'+$Block.BlockIndex
+    if($Block.StartBlock -and $Block.HasContext){
+        $Writer.WriteLine('<tr class="context-control"><td colspan="4"><button type="button" data-context-toggle="'+$contextId+'" aria-expanded="false">前後の行を表示</button></td></tr>')
+    }
+    Write-DifferenceContextHtml $Writer $Block.Before $contextId
+    $count=[Math]::Max($Block.LeftEdits.Count,$Block.RightEdits.Count)
+    for($i=0;$i -lt $count;$i++){
+        $leftNumber='';$rightNumber='';$leftText='';$rightText=''
+        if($i -lt $Block.LeftEdits.Count){
+            $left=$Block.LeftEdits[$i];$leftText=$left.Text
+            if($Block.ShowLineNumbers){$leftNumber=$left.LeftLine}
+        }
+        if($i -lt $Block.RightEdits.Count){
+            $right=$Block.RightEdits[$i];$rightText=$right.Text
+            if($Block.ShowLineNumbers){$rightNumber=$right.RightLine}
+        }
+        if($Block.StartBlock -and $i -eq 0 -and $Block.Type -eq 'presence'){
+            if(-not $Block.LeftEdits.Count){$leftText='（なし）'}
+            if(-not $Block.RightEdits.Count){$rightText='（なし）'}
+        }
+        if($Block.PairLines){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
+        else{$leftHtml=[Net.WebUtility]::HtmlEncode($leftText);$rightHtml=[Net.WebUtility]::HtmlEncode($rightText)}
+        $leftStyle=if($i -lt $Block.LeftEdits.Count){'diff-removed'}else{'diff-blank'}
+        $rightStyle=if($i -lt $Block.RightEdits.Count){'diff-added'}else{'diff-blank'}
+        $rowStyle=if($i -eq 0 -and $Block.StartBlock -and -not $Block.HasContext){'change-line block-start'}else{'change-line'}
+        $Writer.WriteLine('<tr class="'+$rowStyle+'"><td class="diff-number '+$leftStyle+'">'+$leftNumber+'</td><td class="'+$leftStyle+'"><pre>'+$leftHtml+'</pre></td><td class="diff-number '+$rightStyle+'">'+$rightNumber+'</td><td class="'+$rightStyle+'"><pre>'+$rightHtml+'</pre></td></tr>')
+    }
+    Write-DifferenceContextHtml $Writer $Block.After $contextId
+}
+
 function Write-DifferenceHtml($Details) {
     $links=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
     $anchors=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -313,34 +461,52 @@ function Write-DifferenceHtml($Details) {
         [pscustomobject]@{
             Anchor=$anchor;Pair=$pair;Rows=$group.Group;Title=[Net.WebUtility]::HtmlEncode($pair.Name)
             Comparison=[Net.WebUtility]::HtmlEncode($pair.Category+' '+$pair.Basis+' → '+$pair.Target)
+            TypeLabel=if($pair.Type -eq 'presence'){'片側のみ'}else{'内容変更'}
         }
     })
     $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DifferenceReport.html'))
-    $sections=[regex]::Split($template,'<!-- (?:ENVIRONMENTS|INDEX|DIFFERENCES|REFERENCES) -->')
-    if($sections.Count -ne 5){throw 'The difference HTML template is invalid.'}
+    $sections=[regex]::Split($template,'<!-- (?:ENVIRONMENTS|CATEGORIES|INDEX|DIFFERENCES|REFERENCES) -->')
+    $templateMarker='<main data-report="template">'
+    if($sections.Count -ne 6 -or -not $sections[0].Contains($templateMarker)){throw 'The difference HTML template is invalid.'}
+    $reportState=if($entries.Count){'generated'}else{'empty'}
 
     $file=Join-Path $Details.Root 'diff.html'
     $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     $writer=New-Object IO.StreamWriter ($stream,(New-Object Text.UTF8Encoding $false))
     try{
-        $writer.Write($sections[0])
+        $writer.Write($sections[0].Replace($templateMarker,('<main data-report="'+$reportState+'">')))
         foreach($id in @($entries | ForEach-Object {$_.Pair.TargetId} | Sort-Object -Unique)){
             $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($id)+'</option>')
         }
         $writer.Write($sections[1])
-        foreach($entry in $entries){
-            $target=[Net.WebUtility]::HtmlEncode($entry.Pair.TargetId)
-            $writer.WriteLine('<li data-env="'+$target+'" data-query="'+$entry.Title+' '+$entry.Comparison+'"><a href="#'+$entry.Anchor+'">'+$entry.Title+'<small>'+$entry.Comparison+'</small></a></li>')
+        foreach($category in @($entries | ForEach-Object {$_.Pair.Category} | Sort-Object -Unique)){
+            $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($category)+'</option>')
         }
         $writer.Write($sections[2])
+        foreach($owner in ($entries | Group-Object -CaseSensitive -Property {$_.Pair.OwnerKey})){
+            $pair=$owner.Group[0].Pair
+            $archive=$owner.Group.Where({$_.Pair.TargetKey -cne $_.Pair.OwnerKey},'First').Count -gt 0
+            $groupName=if($archive){$pair.OwnerName}else{$pair.AssetName}
+            $writer.WriteLine('<li class="index-group"><details open="open"><summary>'+[Net.WebUtility]::HtmlEncode($groupName)+'</summary><ul>')
+            if($archive){
+                $assets=@($owner.Group | Group-Object -CaseSensitive -Property {$_.Pair.TargetKey})
+                foreach($asset in $assets | Sort-Object @{Expression={$_.Name -cne $owner.Name}},@{Expression={$_.Group[0].Pair.AssetName}}){
+                    $label=if($asset.Name -ceq $owner.Name){'本体'}else{$asset.Group[0].Pair.AssetName.Substring($groupName.Length+2)}
+                    $writer.WriteLine('<li class="index-group"><details open="open"><summary>'+[Net.WebUtility]::HtmlEncode($label)+'</summary><ul>')
+                    Write-DifferenceIndexLinks $writer $asset.Group
+                    $writer.WriteLine('</ul></details></li>')
+                }
+            }else{Write-DifferenceIndexLinks $writer $owner.Group}
+            $writer.WriteLine('</ul></details></li>')
+        }
+        $writer.Write($sections[3])
         foreach($entry in $entries){
             $pair=$entry.Pair
             $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
-            $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'"><header><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+'</p></header>')
-            $writer.WriteLine('<table><thead><tr><th scope="col">行・案内</th><th scope="col">比較基準</th><th scope="col">比較先</th></tr></thead><tbody>')
+            $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'"><header><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+' · '+$entry.TypeLabel+'</p></header>')
+            $writer.WriteLine('<table class="diff-table"><colgroup><col class="line-column"/><col/></colgroup><colgroup><col class="line-column"/><col/></colgroup><thead><tr><th colspan="2" scope="colgroup">比較基準 <span>'+[Net.WebUtility]::HtmlEncode($pair.Basis)+'</span></th><th colspan="2" scope="colgroup">比較先 <span>'+[Net.WebUtility]::HtmlEncode($pair.Target)+'</span></th></tr></thead><tbody>')
             foreach($block in $entry.Rows){
-                $cells=@($block.Position,$block.Left,$block.Right)|ForEach-Object{'<td><pre>'+[Net.WebUtility]::HtmlEncode($_)+'</pre></td>'}
-                $writer.WriteLine('<tr>'+($cells -join '')+'</tr>')
+                Write-DifferenceHtmlRow $writer $block $entry.Anchor
             }
             $writer.WriteLine('</tbody></table><div class="sources">')
             foreach($side in @(@('比較基準',$pair.BasisId,$pair.LeftReference),@('比較先',$pair.TargetId,$pair.RightReference))){
@@ -350,7 +516,7 @@ function Write-DifferenceHtml($Details) {
             }
             $writer.WriteLine('</div><a class="return" href="#index">差分一覧へ戻る</a></article>')
         }
-        $writer.Write($sections[3])
+        $writer.Write($sections[4])
         foreach($attachment in $Details.Cache.Values){
             $name=[Net.WebUtility]::HtmlEncode($attachment.File)
             $writer.Write('<script type="application/octet-stream" id="'+$attachment.Id+'" data-filename="'+$name+'">')
@@ -360,11 +526,13 @@ function Write-DifferenceHtml($Details) {
             }
             $writer.WriteLine('</script>')
             $preview=if($attachment.Text.Length -le 1048576 -and ($attachment.CanDiff -or $attachment.Text.Length)){
-                '<pre>'+[Net.WebUtility]::HtmlEncode($attachment.Text)+'</pre>'
+                $encodedText=[Net.WebUtility]::HtmlEncode($attachment.Text)
+                if($attachment.CanDiff){'<pre data-line-count="'+$attachment.Lines.Length+'"><span>'+$encodedText+'</span></pre>'}
+                else{'<pre>'+$encodedText+'</pre>'}
             }else{'<p>'+[Net.WebUtility]::HtmlEncode($attachment.Note)+'</p>'}
             $writer.WriteLine('<template id="preview-'+$attachment.Id+'">'+$preview+'</template>')
         }
-        $writer.Write($sections[4])
+        $writer.Write($sections[5])
     }finally{$writer.Dispose()}
     return ,$links
 }
