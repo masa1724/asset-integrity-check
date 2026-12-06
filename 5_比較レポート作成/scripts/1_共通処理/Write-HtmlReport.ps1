@@ -73,6 +73,7 @@ function Write-HtmlInputTable($Writer,[string]$Title,[string[]]$Headers,[object[
 function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inputs,$AssetTimestamps,[DateTime]$CreatedJst) {
     $links=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
     $anchors=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $previewRefs=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $entries=@(foreach($group in ($Details.Rows | Group-Object -CaseSensitive -Property { $_.Key+'|'+$_.TargetId })){
         $pair=$group.Group[0]
         $anchor='diff-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($group.Name))).Substring(0,16).ToLowerInvariant()
@@ -129,18 +130,41 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         foreach($entry in $entries){
             $pair=$entry.Pair
             $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
-            $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'" tabindex="-1"><header><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+' · '+$entry.TypeLabel+'</p></header>')
-            $writer.WriteLine('<table class="diff-table"><colgroup><col class="line-column"/><col/></colgroup><colgroup><col class="line-column"/><col/></colgroup><thead><tr><th colspan="2" scope="colgroup">比較基準 <span>'+[Net.WebUtility]::HtmlEncode($pair.Basis)+'</span></th><th colspan="2" scope="colgroup">比較先 <span>'+[Net.WebUtility]::HtmlEncode($pair.Target)+'</span></th></tr></thead><tbody>')
+            $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'" tabindex="-1">')
+            $writer.WriteLine('<table class="diff-table"><colgroup><col class="line-column"/><col/></colgroup><colgroup><col class="line-column"/><col/></colgroup><thead>')
+            $writer.WriteLine('<tr><td class="entry-title-cell" colspan="4"><header class="entry-title"><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+' · '+$entry.TypeLabel+'</p>')
+            if($entry.Rows.Where({$_.BlockIndex -ge 0 -and ($_.Before -or $_.After)},'First').Count){
+                $writer.WriteLine('<div class="line-view" role="group" aria-label="共通行の表示"><button type="button" data-line-view="near" aria-pressed="false">前後2行を表示</button><button type="button" data-line-view="full" aria-pressed="false">全文を表示</button></div>')
+            }
+            $writer.WriteLine('</header></td></tr><tr>')
+            $sides=@(@('比較基準',$pair.BasisId,$pair.LeftReference,$pair.Basis),@('比較先',$pair.TargetId,$pair.RightReference,$pair.Target))
+            foreach($side in $sides){
+                $environmentLabel=Get-HtmlReportText $side[3]
+                $environmentId=Get-HtmlReportText $side[1]
+                $reference=if($side[2]){' data-ref="'+$side[2]+'"'}else{''}
+                $writer.WriteLine('<th colspan="2" scope="colgroup" data-environment="'+$environmentId+'"'+$reference+'>'+$side[0]+' <span>'+$environmentLabel+'</span></th>')
+            }
+            $writer.WriteLine('</tr></thead><tbody>')
             foreach($block in $entry.Rows){
-                Write-DifferenceHtmlRow $writer $block $entry.Anchor
+                Write-DifferenceHtmlRow $writer $block
             }
-            $writer.WriteLine('</tbody></table><div class="sources">')
-            foreach($side in @(@('比較基準',$pair.BasisId,$pair.LeftReference),@('比較先',$pair.TargetId,$pair.RightReference))){
-                if(-not $side[2]){continue}
-                $environment=[Net.WebUtility]::HtmlEncode($side[1])
-                $writer.WriteLine('<details class="source" data-ref="'+$side[2]+'" data-environment="'+$environment+'"><summary>'+$side[0]+'の全文・参照情報（'+$environment+'）</summary><div class="preview"></div><button type="button" data-download="'+$side[2]+'">参照ファイルを保存</button></details>')
+            if($pair.BlockIndex -lt 0 -and ($pair.LeftReference -or $pair.RightReference)){
+                $previewId=$entry.Anchor+'-sources'
+                $writer.WriteLine('<tr class="context-control"><td colspan="4"><button type="button" data-source-toggle="true" aria-controls="'+$previewId+'" aria-expanded="false">全文・参照情報を表示</button></td></tr>')
+                $writer.WriteLine('<tr class="source-previews" id="'+$previewId+'" hidden="hidden">')
+                foreach($side in $sides){
+                    $environment=Get-HtmlReportText $side[1]
+                    $heading='<h3>'+$side[0]+'（'+$environment+'）</h3>'
+                    if($side[2]){
+                        [void]$previewRefs.Add($side[2])
+                        $writer.WriteLine('<td colspan="2" data-ref="'+$side[2]+'" data-environment="'+$environment+'">'+$heading+'<div class="preview"></div></td>')
+                    }else{
+                        $writer.WriteLine('<td colspan="2">'+$heading+'<p>なし</p></td>')
+                    }
+                }
+                $writer.WriteLine('</tr>')
             }
-            $writer.WriteLine('</div><a class="return" href="#index">差分一覧へ戻る</a></article>')
+            $writer.WriteLine('</tbody></table><a class="return" href="#index">差分一覧へ戻る</a></article>')
         }
         $writer.Write($sections[6])
         $writer.WriteLine('<div class="view-heading"><h1 id="inputs-title">比較に使ったデータ</h1><p class="timestamp">レポート作成日時（JST） <time>'+(Get-HtmlReportText $CreatedJst)+'</time></p></div><div class="input-grid">')
@@ -163,11 +187,16 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
                 $writer.Write([Convert]::ToBase64String($bytes,$offset,[Math]::Min(49152,$bytes.Length-$offset)))
             }
             $writer.WriteLine('</script>')
-            $preview=if($attachment.Text.Length -le 1048576 -and ($attachment.CanDiff -or $attachment.Text.Length)){
+            if(-not $previewRefs.Contains($attachment.Id)){continue}
+            $preview=if($attachment.CanDiff -and -not $attachment.Text.Length){
+                '<p>本文は空です。</p>'
+            }elseif($attachment.Text.Length -le 1048576 -and $attachment.Text.Length){
                 $encodedText=[Net.WebUtility]::HtmlEncode($attachment.Text)
                 if($attachment.CanDiff){'<pre data-line-count="'+$attachment.Lines.Length+'"><span>'+$encodedText+'</span></pre>'}
                 else{'<pre>'+$encodedText+'</pre>'}
-            }else{'<p>'+[Net.WebUtility]::HtmlEncode($attachment.Note)+'</p>'}
+            }else{
+                '<p>'+[Net.WebUtility]::HtmlEncode($attachment.Note)+'</p><button type="button" data-download="'+$attachment.Id+'">元のデータを保存</button>'
+            }
             $writer.WriteLine('<template id="preview-'+$attachment.Id+'">'+$preview+'</template>')
         }
         $writer.Write($sections[8])

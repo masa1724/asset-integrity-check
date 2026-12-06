@@ -24,26 +24,26 @@ namespace AssetIntegrityDiff {
             if(left==null) left=new string[0];
             if(right==null) right=new string[0];
             var result=new Result();
-            if (left.Length>20000 || right.Length>20000) { result.Reason="総行数が20,000行を超えるため省略。参照ファイルを確認してください。"; return result; }
+            if (left.Length>20000 || right.Length>20000) { result.Reason="総行数が20,000行を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
             int prefix=0, suffix=0;
             while (prefix<left.Length && prefix<right.Length && String.Equals(left[prefix],right[prefix],StringComparison.Ordinal)) prefix++;
             result.CommonPrefix=prefix;
             while (suffix<left.Length-prefix && suffix<right.Length-prefix && String.Equals(left[left.Length-suffix-1],right[right.Length-suffix-1],StringComparison.Ordinal)) suffix++;
             result.CommonSuffix=suffix;
             int n=left.Length-prefix-suffix, m=right.Length-prefix-suffix;
-            if (Math.Abs(n-m)>limit) { result.Reason="差分行数が上限の"+limit+"行を超えるため省略。参照ファイルを確認してください。"; return result; }
+            if (Math.Abs(n-m)>limit) { result.Reason="差分行数が上限の"+limit+"行を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
             int offset=limit+1, work=0;
             var v=new int[2*limit+3];
             var trace=new List<int[]>();
             for (int d=0; d<=limit; d++) {
                 trace.Add((int[])v.Clone());
                 for (int k=-d; k<=d; k+=2) {
-                    if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。参照ファイルを確認してください。"; return result; }
+                    if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
                     int x=(k==-d || (k!=d && v[offset+k-1]<v[offset+k+1])) ? v[offset+k+1] : v[offset+k-1]+1;
                     int y=x-k;
                     while (x<n && y<m && String.Equals(left[prefix+x],right[prefix+y],StringComparison.Ordinal)) {
                         x++; y++;
-                        if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。参照ファイルを確認してください。"; return result; }
+                        if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
                     }
                     v[offset+k]=x;
                     if (x<n || y<m) continue;
@@ -62,7 +62,7 @@ namespace AssetIntegrityDiff {
                     return result;
                 }
             }
-            result.Reason="差分行数が上限の"+limit+"行を超えるため省略。参照ファイルを確認してください。";
+            result.Reason="差分行数が上限の"+limit+"行を超えるため省略。「全文・参照情報」を確認してください。";
             return result;
         }
         public static string[] HighlightLinePair(string left, string right) {
@@ -255,16 +255,16 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
         }
     } elseif($null -eq $records[0].Body) {
         $text='本文は収集していません（ハッシュのみ）。元のファイルを直接参照してください。'+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
-        $canDiff=$false;$note='本文未収集（ハッシュのみ）。参照ファイルの案内に従って原本を確認してください。'
+        $canDiff=$false;$note='本文未収集（ハッシュのみ）。「全文・参照情報」にある収集元を確認してください。'
     } else {
         # Keep the .txt suffix for view-only copies, including exported scripts.
         $raw=$records[0].Body
-        if($raw.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えるため省略。参照ファイルを確認してください。'}
-        else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できないため省略。参照ファイルを適切な文字コードで開いてください。'}}
+        if($raw.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えています。「全文・参照情報」から元のデータを保存できます。'}
+        else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できません。「全文・参照情報」から元のデータを保存し、適切な文字コードで開いてください。'}}
     }
     $file=Get-DifferenceFileName $fileKey $records[0].Name $extension 160
     $id='source-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($cacheKey)))
-    if($text.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えるため省略。参照ファイルを確認してください。'}
+    if($text.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えています。「全文・参照情報」から元のデータを保存できます。'}
     $lines=[string[]]@()
     if($canDiff -and $text.Length){$lines=[string[]][regex]::Split($text,"`r`n|`n|`r")}
     if($lines.Length -and ($text.EndsWith("`n") -or $text.EndsWith("`r"))){$lines=[string[]]@($lines|Select-Object -First ($lines.Length-1))}
@@ -275,14 +275,21 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     return $result
 }
 
-function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart,[int]$Count) {
-    for($i=0;$i -lt $Count;$i++){
-        $line=$Lines[$LeftStart+$i]
-        if($line.Length -gt 200){
-            $length=if([char]::IsHighSurrogate($line[199])){199}else{200}
-            $line=$line.Substring(0,$length)+'…'
+function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart,[int]$Count,[int]$Leading,[int]$Trailing) {
+    $head=[Math]::Min($Count,$Leading)
+    $tail=[Math]::Min($Count-$head,$Trailing)
+    $offset=0
+    foreach($part in @(
+        @{Count=$head;Near=$true},
+        @{Count=($Count-$head-$tail);Near=$false},
+        @{Count=$tail;Near=$true}
+    )){
+        if(-not $part.Count){continue}
+        [pscustomobject]@{
+            LeftStart=$LeftStart+$offset+1;RightStart=$RightStart+$offset+1
+            Count=$part.Count;Near=$part.Near;Text=[string]::Join("`n",$Lines,($LeftStart+$offset),$part.Count)
         }
-        [pscustomobject]@{LeftLine=$LeftStart+$i+1;RightLine=$RightStart+$i+1;Text=$line}
+        $offset+=$part.Count
     }
 }
 
@@ -335,13 +342,13 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 }
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
-                else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。参照ファイルを確認してください。'}}
-                if($details.Rows.Count -ge 2000){$reason='この回の詳細表示が2,000行に達したため省略。参照ファイルを確認してください。'}
+                else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。「全文・参照情報」を確認してください。'}}
+                if($details.Rows.Count -ge 2000){$reason='この回の詳細表示が2,000行に達したため省略。「全文・参照情報」を確認してください。'}
                 if($reason -or -not @($edits.Edits|Where-Object{$_.Kind -ne ' '}).Count){
                     if(-not $reason){
-                        $reason=if($left.Missing -or $right.Missing){'資材の有無の差分。存在する側の参照ファイルを確認してください。'}
+                        $reason=if($left.Missing -or $right.Missing){'資材の有無が異なります。'}
                         elseif($left.Decompiled -and $right.Decompiled){'classのハッシュに差分があります。CFRの逆コンパイル結果は一致しています。'}
-                        else{'改行コード・BOM等のバイト列の差分。参照ファイルを確認してください。'}
+                        else{'改行コード・BOM等のバイト列が異なります。'}
                     }
                     $row=$common.Clone();$row.Position=$reason;$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
                 }
@@ -355,28 +362,30 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     }
                     if($edit.Kind -eq '-'){$current.Left.Add($edit);$leftLine++}else{$current.Right.Add($edit);$rightLine++}
                 }
-                :detailBlocks for($i=0;$i -lt $blocks.Count;$i++){
+                $detailCount=0
+                foreach($block in $blocks){$detailCount+=[Math]::Ceiling([Math]::Max($block.Left.Count,$block.Right.Count)/3.0)}
+                if($details.Rows.Count+$detailCount -gt 2000){
+                    $row=$common.Clone();$row.Position='この回の詳細表示が2,000行に達したため省略。「全文・参照情報」を確認してください。'
+                    $row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
+                }
+                $leftEnd=$rightEnd=0
+                for($i=0;$i -lt $blocks.Count;$i++){
                     $block=$blocks[$i]
                     $count=[Math]::Max($block.Left.Count,$block.Right.Count)
-                    $beforeLines=@();$afterLines=@()
+                    $before=$after=$null
                     if($type -eq 'modified' -and $common.ShowLineNumbers){
+                        $leading=if($i -gt 0){2}else{0}
+                        $before=Get-DifferenceContext $left.Lines $leftEnd $rightEnd ($block.LeftStart-$leftEnd) $leading 2
                         $leftEnd=$block.LeftStart+$block.Left.Count
                         $rightEnd=$block.RightStart+$block.Right.Count
-                        $previousEnd=if($i -gt 0){$blocks[$i-1].LeftStart+$blocks[$i-1].Left.Count}else{0}
-                        $nextStart=if($i+1 -lt $blocks.Count){$blocks[$i+1].LeftStart}else{$left.Lines.Length}
-                        $beforeCount=[Math]::Min(3,$block.LeftStart-$previousEnd)
-                        $afterCount=[Math]::Min(3,$nextStart-$leftEnd)
-                        $beforeLines=@(Get-DifferenceContext $left.Lines ($block.LeftStart-$beforeCount) ($block.RightStart-$beforeCount) $beforeCount)
-                        $afterLines=@(Get-DifferenceContext $left.Lines $leftEnd $rightEnd $afterCount)
+                        if($i+1 -eq $blocks.Count){$after=Get-DifferenceContext $left.Lines $leftEnd $rightEnd ($left.Lines.Length-$leftEnd) 2 0}
                     }
                     for($offset=0;$offset -lt $count;$offset+=3){
-                        if($details.Rows.Count -ge 2000){$row=$common.Clone();$row.Position='この回の詳細表示が2,000行に達したため省略。参照ファイルを確認してください。';$row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);break detailBlocks}
                         $row=$common.Clone()
                         $row.BlockIndex=$i
                         $row.StartBlock=$offset -eq 0
-                        $row.HasContext=$beforeLines.Count -gt 0 -or $afterLines.Count -gt 0
-                        $row.Before=@(if($row.StartBlock){$beforeLines})
-                        $row.After=@(if($offset+3 -ge $count){$afterLines})
+                        $row.Before=if($row.StartBlock){$before}
+                        $row.After=if($offset+3 -ge $count){$after}
                         $row.LeftEdits=@($block.Left | Select-Object -Skip $offset -First 3)
                         $row.RightEdits=@($block.Right | Select-Object -Skip $offset -First 3)
                         $row.PairLines=$type -eq 'modified' -and $common.ShowLineNumbers -and $block.Left.Count -eq $block.Right.Count
@@ -403,18 +412,21 @@ function Write-DifferenceIndexLinks($Writer,$Entries) {
     }
 }
 
-function Write-DifferenceContextHtml($Writer,$Lines,[string]$ContextId) {
-    foreach($line in $Lines){
-        $text=[Net.WebUtility]::HtmlEncode($line.Text)
-        $Writer.WriteLine('<tr class="context-line" data-context="'+$ContextId+'" hidden="hidden"><td class="diff-number">'+$line.LeftLine+'</td><td><pre>'+$text+'</pre></td><td class="diff-number">'+$line.RightLine+'</td><td><pre>'+$text+'</pre></td></tr>')
+function Write-DifferenceContextHtml($Writer,$Context) {
+    foreach($part in $Context){
+        $left=$part.LeftStart..($part.LeftStart+$part.Count-1) -join "`n"
+        $right=$part.RightStart..($part.RightStart+$part.Count-1) -join "`n"
+        $text=[Net.WebUtility]::HtmlEncode($part.Text)
+        $near=if($part.Near){' data-context-near="true"'}else{''}
+        $Writer.WriteLine('<tr class="context-line"'+$near+' hidden="hidden"><td class="diff-number"><pre>'+$left+'</pre></td><td><pre><span>'+$text+'</span></pre></td><td class="diff-number"><pre>'+$right+'</pre></td><td><pre><span>'+$text+'</span></pre></td></tr>')
     }
 }
 
-function Write-DifferenceHtmlRow($Writer,$Block,[string]$Anchor) {
+function Write-DifferenceHtmlRow($Writer,$Block) {
     if($Block.BlockIndex -lt 0){
         $message=[Net.WebUtility]::HtmlEncode($Block.Position)
         $Writer.WriteLine('<tr class="diff-note"><td colspan="4"><pre>'+$message+'</pre></td></tr>')
-        if($Block.Left -or $Block.Right){
+        if(($Block.Left -or $Block.Right) -and ($Block.Left -cne $Block.Position -or $Block.Right -cne $Block.Position)){
             $left=[Net.WebUtility]::HtmlEncode($Block.Left)
             $right=[Net.WebUtility]::HtmlEncode($Block.Right)
             $Writer.WriteLine('<tr class="diff-info"><td colspan="2"><pre>'+$left+'</pre></td><td colspan="2"><pre>'+$right+'</pre></td></tr>')
@@ -422,11 +434,7 @@ function Write-DifferenceHtmlRow($Writer,$Block,[string]$Anchor) {
         return
     }
 
-    $contextId=$Anchor+'-context-'+$Block.BlockIndex
-    if($Block.StartBlock -and $Block.HasContext){
-        $Writer.WriteLine('<tr class="context-control"><td colspan="4"><button type="button" data-context-toggle="'+$contextId+'" aria-expanded="false">前後の行を表示</button></td></tr>')
-    }
-    Write-DifferenceContextHtml $Writer $Block.Before $contextId
+    Write-DifferenceContextHtml $Writer $Block.Before
     $count=[Math]::Max($Block.LeftEdits.Count,$Block.RightEdits.Count)
     for($i=0;$i -lt $count;$i++){
         $leftNumber='';$rightNumber='';$leftText='';$rightText=''
@@ -446,10 +454,10 @@ function Write-DifferenceHtmlRow($Writer,$Block,[string]$Anchor) {
         else{$leftHtml=[Net.WebUtility]::HtmlEncode($leftText);$rightHtml=[Net.WebUtility]::HtmlEncode($rightText)}
         $leftStyle=if($i -lt $Block.LeftEdits.Count){'diff-removed'}else{'diff-blank'}
         $rightStyle=if($i -lt $Block.RightEdits.Count){'diff-added'}else{'diff-blank'}
-        $rowStyle=if($i -eq 0 -and $Block.StartBlock -and -not $Block.HasContext){'change-line block-start'}else{'change-line'}
+        $rowStyle=if($i -eq 0 -and $Block.StartBlock -and -not $Block.Before){'change-line block-start'}else{'change-line'}
         $Writer.WriteLine('<tr class="'+$rowStyle+'"><td class="diff-number '+$leftStyle+'">'+$leftNumber+'</td><td class="'+$leftStyle+'"><pre>'+$leftHtml+'</pre></td><td class="diff-number '+$rightStyle+'">'+$rightNumber+'</td><td class="'+$rightStyle+'"><pre>'+$rightHtml+'</pre></td></tr>')
     }
-    Write-DifferenceContextHtml $Writer $Block.After $contextId
+    Write-DifferenceContextHtml $Writer $Block.After
 }
 
 . (Join-Path $PSScriptRoot 'AssetPolicies.ps1')

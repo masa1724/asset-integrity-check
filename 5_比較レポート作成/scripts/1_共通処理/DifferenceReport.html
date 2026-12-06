@@ -37,11 +37,21 @@ input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-rad
 .index-list small { display: block; color: #526878; margin-top: .15rem; }
 .entry { margin-bottom: 1.35rem; padding: 1.2rem 1.35rem; scroll-margin-top: 1rem; }
 .entry:target { border-color: #226991; box-shadow: 0 0 0 2px #bed8e7; }
-.entry header p { color: #526878; margin: .32rem 0 .82rem; }
+.entry-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .8rem; }
+.entry-title p { grid-column: 1; color: #526878; margin: .32rem 0 .82rem; }
+.line-view { grid-column: 2; grid-row: 1 / span 2; align-self: start; display: flex; flex-wrap: wrap; gap: .4rem; }
+.line-view button { margin: 0; white-space: nowrap; }
+.line-view button[aria-pressed="true"] { border-color: #487b9b; background: #deedf7; color: #123c58; }
+@media (max-width: 560px) {
+  .entry-title { grid-template-columns: minmax(0, 1fr); }
+  .line-view { grid-column: 1; grid-row: auto; margin-bottom: .75rem; }
+}
 .diff-table { width: 100%; border-spacing: 0; border: 1px solid #d9e1e7; border-radius: .45rem; table-layout: fixed; }
 .diff-table .line-column { width: 3.7rem; }
+.diff-table thead { position: sticky; top: var(--bar-height); z-index: 2; }
 .diff-table th, .diff-table td { vertical-align: top; text-align: left; }
-.diff-table th { position: sticky; top: 0; z-index: 1; padding: .55rem .7rem; background: #eef3f7; border-bottom: 1px solid #c9d6df; font-size: .89rem; }
+.diff-table .entry-title-cell { padding: .6rem .7rem 0; background: #fff; border-radius: .4rem .4rem 0 0; }
+.diff-table th { padding: .55rem .7rem; background: #eef3f7; border-bottom: 1px solid #c9d6df; font-size: .89rem; }
 .diff-table th span { margin-inline-start: .22rem; color: #526878; font-weight: 400; }
 .diff-table th + th, .diff-table td:nth-child(3), .diff-info td + td { border-inline-start: 1px solid #d9e1e7; }
 .diff-table td { padding: .18rem .6rem; }
@@ -52,6 +62,8 @@ input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-rad
 .diff-table .diff-number.diff-removed { background: #fbe8e7; }
 .diff-table .diff-number.diff-added { background: #dff1e5; }
 .context-line { color: #526878; background: #f9fbfc; }
+.context-line pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.context-line .diff-number pre { overflow: visible; }
 .block-start > td { border-top: 1px solid #d9e1e7; }
 .context-control > td { padding: .2rem .58rem; border-block: 1px solid #e0e8ee; background: #f3f7fa; }
 .context-control:first-child > td, .block-start:first-child > td { border-top: 0; }
@@ -65,8 +77,10 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.4
 pre del, pre ins { border-radius: .15em; text-decoration: none; font-weight: 700; }
 pre del { background: #f7c8c5; color: #651e1a; }
 pre ins { background: #b6e4ca; color: #134a2d; }
-.sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); align-items: start; gap: .6rem; margin-top: .9rem; }
-.source { min-width: 0; padding: .5rem .65rem; border: 1px solid #dce4ea; border-radius: .35rem; }
+.diff-table .source-previews > td { padding: .55rem .6rem .65rem; }
+.source-previews > td + td { border-inline-start: 1px solid #d9e1e7; }
+.source-previews h3 { margin: 0; color: #526878; font-size: .86rem; }
+.source-previews p { margin: .55rem 0 0; }
 summary { cursor: pointer; color: #175783; }
 .preview pre { margin-top: .65rem; max-height: 28rem; overflow: auto; padding: .6rem; background: #f4f6f8; }
 .numbered-source { display: flex; align-items: flex-start; margin-top: .65rem; max-height: 28rem; overflow: auto; background: #f4f6f8; }
@@ -151,7 +165,6 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 #difference-view .report-layout { margin-top:0; }
 #difference-view .directory { top:calc(var(--bar-height) + .7rem); max-height:calc(100vh - var(--bar-height) - 1.4rem); }
 #difference-view .entry { scroll-margin-top:calc(var(--bar-height) + .8rem); }
-#difference-view .diff-table th { top:var(--bar-height); }
 #difference-view .directory { scroll-margin-top:calc(var(--bar-height) + .7rem); }
 :where(a,button,input,select):focus-visible { outline:2px solid #237680; outline-offset:2px; }
 @media (max-width:900px) {
@@ -313,26 +326,36 @@ function addPreviewLineNumbers(fragment) {
     viewer.append(numbers, text);
 }
 
-document.addEventListener('toggle', event => {
-    const section = event.target;
-    if (!section.matches('details.source[open]')) return;
-    const preview = section.querySelector('.preview');
-    if (!preview.hasChildNodes()) {
-        const template = document.getElementById('preview-' + section.dataset.ref);
-        const fragment = template.content.cloneNode(true);
-        addPreviewLineNumbers(fragment);
-        preview.append(fragment);
-    }
-}, true);
-
 document.addEventListener('click', event => {
-    const toggle = event.target.closest('button[data-context-toggle]');
+    const toggle = event.target.closest('button[data-line-view]');
     if (toggle) {
-        const expanded = toggle.getAttribute('aria-expanded') === 'true';
-        const rows = toggle.closest('tbody').querySelectorAll('[data-context="' + toggle.dataset.contextToggle + '"]');
-        for (const row of rows) row.hidden = expanded;
-        toggle.setAttribute('aria-expanded', String(!expanded));
-        toggle.textContent = expanded ? '前後の行を表示' : '前後の行を隠す';
+        const entry = toggle.closest('article');
+        const mode = toggle.getAttribute('aria-pressed') === 'true' ? '' : toggle.dataset.lineView;
+        for (const button of entry.querySelectorAll('button[data-line-view]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.lineView === mode));
+        }
+        for (const row of entry.querySelectorAll('.context-line')) {
+            row.hidden = mode !== 'full' && (mode !== 'near' || !row.hasAttribute('data-context-near'));
+        }
+        return;
+    }
+    const sourceToggle = event.target.closest('button[data-source-toggle]');
+    if (sourceToggle) {
+        const panel = document.getElementById(sourceToggle.getAttribute('aria-controls'));
+        const expanded = panel.hidden;
+        if (expanded) {
+            for (const cell of panel.querySelectorAll('[data-ref]')) {
+                const preview = cell.querySelector('.preview');
+                if (preview.hasChildNodes()) continue;
+                const template = document.getElementById('preview-' + cell.dataset.ref);
+                const fragment = template.content.cloneNode(true);
+                addPreviewLineNumbers(fragment);
+                preview.append(fragment);
+            }
+        }
+        panel.hidden = !expanded;
+        sourceToggle.setAttribute('aria-expanded', String(expanded));
+        sourceToggle.textContent = expanded ? '全文・参照情報を隠す' : '全文・参照情報を表示';
         return;
     }
     const button = event.target.closest('button[data-download]');

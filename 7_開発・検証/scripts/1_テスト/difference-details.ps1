@@ -164,34 +164,50 @@ $timeout=@($pages|Where-Object Name -CEQ 'app/timeout.conf')[0]
 if(-not $timeout.Html.SelectSingleNode(".//pre/del[.='3']") -or -not $timeout.Html.SelectSingleNode(".//pre/ins[.='6']")){
     throw 'Inline changes must highlight the replaced characters.'
 }
-$expectedLineCounts=@{IT1='9';IT2='10'}
-foreach($source in $timeout.Html.SelectNodes('.//details[@data-ref]')){
-    $reference=$source.GetAttribute('data-ref')
-    $expectedCount=$expectedLineCounts[$source.GetAttribute('data-environment')]
-    if(-not $html.SelectSingleNode("//template[@id='preview-$reference']/pre[@data-line-count='$expectedCount']")){
-        throw 'The full text preview must carry the line count used by the diff.'
-    }
+if($timeout.Html.SelectSingleNode('.//button[@data-source-toggle]')){
+    throw 'A rendered text comparison must use one table for changes and shared lines.'
+}
+$stickyHead=$timeout.Html.SelectSingleNode('./table/thead')
+$views=$stickyHead.SelectNodes('tr/td/header/div[@class="line-view"]/button[@data-line-view and @aria-pressed="false"]')
+if(-not $stickyHead.SelectSingleNode('tr[1]/td[@colspan="4"]/header/h2[.="app/timeout.conf"]') -or
+   $stickyHead.SelectNodes('tr[2]/th[@scope="colgroup"]').Count -ne 2 -or
+   $html.SelectSingleNode('//style').InnerText -cnotmatch '\.diff-table thead\s*\{\s*position:\s*sticky;\s*top:\s*var\(--bar-height\)'){
+    throw 'The filename and column headings must share the sticky table header below the report bar.'
+}
+if((($views | ForEach-Object InnerText) -join '|') -cne '前後2行を表示|全文を表示' -or
+   (($views | ForEach-Object {$_.GetAttribute('data-line-view')}) -join '|') -cne 'near|full' -or
+   $timeout.Html.SelectSingleNode(".//tr[@class='context-line' and not(@hidden)]")){
+    throw 'The initial diff needs two inactive view controls and hidden context lines.'
+}
+$textRows=$timeout.Html.SelectNodes("./table/tbody/tr[@class='context-line' or starts-with(@class,'change-line')]")
+$leftNumbers=(@($textRows | ForEach-Object {$_.ChildNodes[0].InnerText} | Where-Object {$_}) -join "`n")
+$rightNumbers=(@($textRows | ForEach-Object {$_.ChildNodes[2].InnerText} | Where-Object {$_}) -join "`n")
+if($leftNumbers -cne ((1..9) -join "`n") -or $rightNumbers -cne ((1..10) -join "`n")){
+    throw 'Expanding the table must show each source line once, with correct line numbers even around an insertion.'
+}
+$nearRows=$timeout.Html.SelectNodes("./table/tbody/tr[@class='context-line' and @data-context-near]")
+$leftNear=(@($nearRows | ForEach-Object {$_.ChildNodes[0].InnerText}) -join "`n")
+$rightNear=(@($nearRows | ForEach-Object {$_.ChildNodes[2].InnerText}) -join "`n")
+if($leftNear -cne "1`n2`n3`n4`n6`n7" -or $rightNear -cne "1`n3`n4`n5`n7`n8"){
+    throw 'The context view must include at most two shared lines per boundary, without duplication between close changes.'
+}
+foreach($row in $nearRows){
+    if($row.ChildNodes[3].InnerText -cne $row.ChildNodes[1].InnerText){throw 'A shared range must display the same text on both sides.'}
 }
 $change=$timeout.Html.SelectSingleNode('./table/tbody/tr[td/pre/del]')
 if($change.ChildNodes[0].InnerText -cne '5' -or $change.ChildNodes[2].InnerText -cne '6'){
     throw 'Each changed line must display both original line numbers beside its text.'
 }
-$control=$change.SelectSingleNode('preceding-sibling::tr[td/button][1]/td/button[@aria-expanded="false"]')
-if(-not $control){throw 'A change with surrounding lines needs an inline context control.'}
-$contextId=$control.GetAttribute('data-context-toggle')
-$beforeRows=$change.SelectNodes("preceding-sibling::tr[@data-context='$contextId' and @hidden]")
-$afterRows=$change.SelectNodes("following-sibling::tr[@data-context='$contextId' and @hidden]")
-$describeLine={($_.ChildNodes | ForEach-Object InnerText) -join ':'}
-if((($beforeRows | ForEach-Object $describeLine) -join '|') -cne '2:before1:3:before1|3:before2:4:before2|4:before3:5:before3' -or
-    (($afterRows | ForEach-Object $describeLine) -join '|') -cne '6:after1:7:after1|7:after2:8:after2|8:after3:9:after3'){
-    throw 'The shared lines must surround the changed line with both original line numbers.'
-}
 $added=@($pages|Where-Object Name -CEQ 'app/added.txt')[0]
+if(-not $added.Html.SelectSingleNode("./table/tbody/tr[starts-with(@class,'change-line')]/td/pre[.='（なし）']") -or
+    $added.Html.SelectSingleNode('.//button[@data-source-toggle or @data-line-view]')){
+    throw 'A fully displayed addition must show the absent side in the same table.'
+}
 if(-not $index.SelectSingleNode(".//li[@data-category='FILE' and @data-type='presence']/a[@href='#$($added.Anchor)']") -or
     -not $index.SelectSingleNode(".//li[@data-category='FILE' and @data-type='modified']/a[@href='#$($timeout.Anchor)']")){
     throw 'The sidebar must distinguish changed content and assets present in only one environment.'
 }
-$referenceIds=@($html.SelectNodes('//details[@data-ref]') | ForEach-Object {$_.GetAttribute('data-ref')} | Sort-Object -Unique)
+$referenceIds=@($html.SelectNodes('//table/thead/tr/th[@data-ref]') | ForEach-Object {$_.GetAttribute('data-ref')} | Sort-Object -Unique)
 $embeddedIds=@($html.SelectNodes("//script[@type='application/octet-stream']") | ForEach-Object {$_.GetAttribute('id')})
 if(Compare-Object $referenceIds $embeddedIds -CaseSensitive){throw 'Some embedded files are unreferenced or missing.'}
 $sameLeafFiles=@($links|Where-Object{$_.Name -cin $sameLeafNames -and $_.Environment -ceq 'IT1'}|Select-Object -ExpandProperty File -Unique)
@@ -211,6 +227,11 @@ if($long.File.Length -gt 160 -or $long.File -cnotmatch '^S-長+-[0-9A-F]{64}\.tx
 }
 $legacy=@($links|Where-Object{$_.Name -eq 'app/legacy.conf' -and $_.Environment -eq 'IT1'})[0]
 if([Convert]::ToBase64String($legacy.Bytes) -cne [Convert]::ToBase64String([byte[]]@(130,160))){throw 'Undecodable original bytes were changed.'}
+$legacyPage=@($pages|Where-Object Name -CEQ 'app/legacy.conf')[0]
+if(-not $legacyPage.Html.SelectSingleNode('.//button[@data-source-toggle]')){throw 'Undecodable text must still offer reference information.'}
+$legacyIds=@($legacyPage.Html.SelectNodes(".//tr[@class='source-previews']/td[@data-ref]") | ForEach-Object {$_.GetAttribute('data-ref')})
+$downloadIds=@($html.SelectNodes('//template/button[@data-download]') | ForEach-Object {$_.GetAttribute('data-download')})
+if(Compare-Object $legacyIds $downloadIds -CaseSensitive){throw 'Only undecodable fixture text should offer a save button.'}
 $assetsByEnvironment=@{IT1=$leftAssets;IT2=$rightAssets}
 foreach($file in @($links|Where-Object{$_.Category -in @('FILE','S3') -and $_.Name -ne 'app/data.bin' -and -not $_.Name.EndsWith('（0byteマーカー）')})){
     $kind=if($file.Category -ceq 'FILE'){'F'}else{'S'}

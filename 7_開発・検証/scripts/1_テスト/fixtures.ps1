@@ -81,7 +81,7 @@ function Get-ReportDifferencePages([string]$Path) {
         $row=$cell -replace '^[A-Z]+',''
         $column=$cell -replace '[0-9]+$',''
         $name=$cells['B'+$row];$environment=$cells[$column+'6']
-        if($section.GetAttribute('data-env') -cne $environment -or $section.SelectSingleNode('header/h2').InnerText -cne $name){
+        if($section.GetAttribute('data-env') -cne $environment -or $section.SelectSingleNode('./table/thead/tr/td/header/h2').InnerText -cne $name){
             throw 'The hyperlink points to the wrong asset or environment.'
         }
         [pscustomobject]@{Category=$cells['A'+$row];Name=$name;Environment=$environment;Anchor=$anchor;Html=$section;Text=$section.InnerText}
@@ -95,9 +95,9 @@ function Get-ReportDifferenceLinks([string]$Path) {
         $references.Add($reference.GetAttribute('id'),$reference)
     }
     foreach($page in $pages){
-        foreach($link in $page.Html.SelectNodes(".//details[@data-ref]")){
+        foreach($link in $page.Html.SelectNodes('./table/thead/tr/th[@data-ref]')){
             $id=$link.GetAttribute('data-ref');$reference=$references[$id]
-            if(-not $reference -or -not $link.SelectSingleNode(".//button[@data-download='$id']")){throw "Missing embedded reference: $id"}
+            if(-not $reference){throw "Missing embedded reference: $id"}
             $file=$reference.GetAttribute('data-filename')
             if($file -cnotmatch '^[^/\\:]+$'){throw "Unsafe filename in embedded reference: $file"}
             $bytes=[Convert]::FromBase64String($reference.InnerText)
