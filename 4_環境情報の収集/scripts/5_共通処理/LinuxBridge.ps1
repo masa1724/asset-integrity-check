@@ -60,19 +60,10 @@
     $macro=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/collect-linux.ttl'))
     $runId=[Guid]::NewGuid().ToString('N')
     $archiveHash=(Get-Sha $archive).ToLowerInvariant()
-    $supervisor=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/linux-session.sh')).Replace("`r`n","`n")
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($supervisor))
-    $delimiter='ASSET_CHECK_'+$runId
     $twoHop=$null -ne $sshSettings.Second
-    $arguments=(@($runId,$cfg.Name,$archiveHash)|ForEach-Object{Quote-Sh $_}) -join ' '
-    # bash -c leaves stdin connected to the final terminal for two-hop uploads.
-    $header=if($twoHop){'bash -c "$(base64 -d <<'+(Quote-Sh $delimiter)}else{'base64 -d <<'+(Quote-Sh $delimiter)+' | bash -s -- '+$arguments}
-    $bootstrap=@('sendln '+(ConvertTo-TtlLiteral $header))
-    for($offset=0;$offset -lt $encoded.Length;$offset+=160){$bootstrap+="sendln '"+$encoded.Substring($offset,[Math]::Min(160,$encoded.Length-$offset))+"'"}
-    $bootstrap+="sendln '$delimiter'"
+    $bootstrap=Get-LinuxBootstrapMacro $runId $cfg.Name $archiveHash $twoHop
     $upload="scpsend archive '/tmp/asset-integrity-check/payload.tar.gz'"
     if($twoHop){
-        $bootstrap+='sendln '+(ConvertTo-TtlLiteral (')" -- '+$arguments+' 3600 600 terminal'))
         $uploadFile=Join-Path ([IO.Path]::GetFullPath($runtime)) 'payload.b64'
         $uploadEncoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($archive))
         $uploadLines=for($offset=0;$offset -lt $uploadEncoded.Length;$offset+=160){$uploadEncoded.Substring($offset,[Math]::Min(160,$uploadEncoded.Length-$offset))}
@@ -80,13 +71,79 @@
         $upload=Get-TerminalUploadMacro $uploadFile $runId
     }
     $finalizeCommand='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "'+$finalizer+'" -ExpectedSHA256 "%s"'
-    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=($bootstrap -join "`n");'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $runId)}
+    $probeId=[Guid]::NewGuid().ToString('N')
+    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=$bootstrap;'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $probeId)}
     # Replace once so a literal value cannot introduce another template expansion.
     $macro=[regex]::Replace($macro,'__[A-Z_]+__',{param($match) if(-not $replacements.ContainsKey($match.Value)){throw 'Unknown Linux macro placeholder.'};$replacements[$match.Value]})
     $macroPath=Join-Path $runtime 'collect-linux.ttl'
     Write-Utf8 $macroPath $macro
     return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
     } catch {Remove-LinuxRuntime $runtime $Context.OutputDirectory;throw}
+}
+function Get-LinuxBootstrapMacro([string]$RunId,[string]$Environment,[string]$ArchiveHash,[bool]$TwoHop) {
+    $scripts=Join-Path $collectionRoot '5_共通処理'
+    $loader=[IO.File]::ReadAllText((Join-Path $scripts 'linux-bootstrap.sh')).Replace("`r`n","`n")
+    $loaderBase64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($loader))
+    $supervisor=[IO.File]::ReadAllText((Join-Path $scripts 'linux-session.sh')).Replace("`r`n","`n")
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($supervisor))
+    $hash=(Get-BytesSha ([Text.Encoding]::ASCII.GetBytes($encoded))).ToLowerInvariant()
+    $uploadLimit=if($TwoHop){'600'}else{'120'}
+    $transport=if($TwoHop){'terminal'}else{'scp'}
+    $loaderHash=(Get-BytesSha ([Text.Encoding]::ASCII.GetBytes($loaderBase64))).ToLowerInvariant()
+    $arguments=@($loaderHash,[string]$loaderBase64.Length,$RunId,$hash,[string]$encoded.Length,$Environment,$ArchiveHash,'3600',$uploadLimit,$transport) -join ' '
+    # Only this fixed command goes to the interactive shell. The settings and scripts are read as data.
+    $receiver=@'
+abort_launch() { printf "MC_%s:v1: %s\n" LAUNCH_ABORT "$1"; exit 2; }
+printf "MC_%s:v1\n" LAUNCH_READY
+IFS=" " read -r -t 30 loader_hash loader_length run_id sha length environment archive_hash time_limit upload_limit transport || abort_launch "could not read launch settings"
+transport=${transport%$'\r'}
+printf "MC_%s:v1\n" LAUNCH_ARGS
+IFS= read -r -t 30 loader || abort_launch "loader transfer interrupted"
+loader=${loader%$'\r'}
+[[ ${#loader} == "$loader_length" ]] || abort_launch "loader transfer incomplete"
+checksum=$(printf "%s" "$loader" | sha256sum) || abort_launch "could not check the loader"
+[[ ${checksum%% *} == "$loader_hash" ]] || abort_launch "loader checksum mismatch"
+program=$(printf "%s" "$loader" | base64 -d) || abort_launch "could not decode the loader"
+bash -n <<< "$program" || abort_launch "invalid loader shell syntax"
+exec bash --noprofile --norc -c "$program" -- "$run_id" "$sha" "$length" "$environment" "$archive_hash" "$time_limit" "$upload_limit" "$transport"
+'@
+    $startup='bash --noprofile --norc -c '+(Quote-Sh (($receiver -split '\r?\n') -join '; '))
+    if([Text.Encoding]::UTF8.GetByteCount($startup) -gt 3072 -or $loaderBase64.Length -gt 3072){
+        throw 'Linux launcher or loader exceeds the terminal input limit.'
+    }
+    $commands=New-Object 'Collections.Generic.List[string]'
+    $commands.AddRange([string[]]@(ConvertTo-TtlSendLine $startup))
+    $commands.Add('timeout = 30')
+    $commands.Add("waitln 'MC_LAUNCH_READY:v1' 'MC_LAUNCH_ABORT:v1'")
+    $commands.Add('if result = 2 goto bootstrapfailed')
+    $commands.Add('if result <> 1 goto receivefailed')
+    $commands.Add('sendln '+(ConvertTo-TtlLiteral $arguments))
+    $commands.Add("waitln 'MC_LAUNCH_ARGS:v1' 'MC_LAUNCH_ABORT:v1'")
+    $commands.Add('if result = 2 goto bootstrapfailed')
+    $commands.Add('if result <> 1 goto receivefailed')
+    $commands.AddRange([string[]]@(ConvertTo-TtlSendLine $loaderBase64))
+    $commands.Add('timeout = 30')
+    $commands.Add("waitln 'MC_BOOT_READY:$RunId' 'MC_BOOT_ABORT:$RunId' 'MC_LAUNCH_ABORT:v1'")
+    $commands.Add('if result >= 2 goto bootstrapfailed')
+    $commands.Add('if result <> 1 goto receivefailed')
+    $sequence=0
+    for($offset=0;$offset -lt $encoded.Length;$offset+=160){
+        $piece=$encoded.Substring($offset,[Math]::Min(160,$encoded.Length-$offset))
+        $sequence++
+        $commands.Add("sendln '$piece'")
+        $commands.Add("waitln 'MC_BOOT_ACK:${RunId}:$sequence' 'MC_BOOT_ABORT:$RunId'")
+        $commands.Add('if result = 2 goto bootstrapfailed')
+        $commands.Add('if result <> 1 goto receivefailed')
+    }
+    $commands.Add("sendln 'MC_BOOT_END:$RunId'")
+    return $commands -join "`n"
+}
+function ConvertTo-TtlSendLine([string]$Line) {
+    for($offset=0;$offset -lt $Line.Length;$offset+=160){
+        $piece=$Line.Substring($offset,[Math]::Min(160,$Line.Length-$offset))
+        $keyword=if($offset+$piece.Length -eq $Line.Length){'sendln'}else{'send'}
+        $keyword+' '+(ConvertTo-TtlLiteral $piece)
+    }
 }
 function ConvertTo-TtlLiteral([string]$Value) {
     if($Value -match '[\x00-\x1f\x7f]' -or [Text.Encoding]::UTF8.GetByteCount($Value) -gt 480){throw 'Tera Term value contains a control character or exceeds the supported length.'}

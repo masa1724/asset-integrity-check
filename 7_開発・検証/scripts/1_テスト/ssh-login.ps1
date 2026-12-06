@@ -43,6 +43,40 @@ foreach($entry in @(@{Name='direct';Config=$base;Transport='scp'},@{Name='two-ho
         if([IO.Path]::GetFileName($payload.Runtime) -cnotmatch '^linux-transfer-[a-f0-9]{32}$'){throw 'Linux transfer folder name is incorrect.'}
         $rendered=[IO.File]::ReadAllText($payload.Macro)
         if($rendered -match '__[A-Z_]+__' -or $payload.Transport -ne $entry.Transport){throw 'SSH macro rendering did not preserve the selected route.'}
+        $runId=$payload.RunId
+        $macroLines=$rendered -split '\r?\n'
+        $launchReady=[Array]::IndexOf($macroLines,"waitln 'MC_LAUNCH_READY:v1' 'MC_LAUNCH_ABORT:v1'")
+        $launchArgs=[Array]::IndexOf($macroLines,"waitln 'MC_LAUNCH_ARGS:v1' 'MC_LAUNCH_ABORT:v1'")
+        $ready=[Array]::IndexOf($macroLines,"waitln 'MC_BOOT_READY:$runId' 'MC_BOOT_ABORT:$runId' 'MC_LAUNCH_ABORT:v1'")
+        $end=[Array]::IndexOf($macroLines,"sendln 'MC_BOOT_END:$runId'")
+        if($launchReady -lt 0 -or $launchArgs -le $launchReady -or $ready -le $launchArgs -or $end -le $ready+3){
+            throw 'The rendered macro does not start the receiver before sending the settings and scripts.'
+        }
+        $startupEnd=$launchReady-2
+        $startupStart=$startupEnd
+        while($startupStart -gt 0 -and $macroLines[$startupStart-1].StartsWith('send ')){$startupStart--}
+        $startup=($macroLines[$startupStart..$startupEnd] -join "`n")
+        if(-not $startup.Contains('bash --noprofile --norc -c') -or $startup.Contains($runId) -or $startup.Contains($entry.Transport)){
+            throw 'Only the fixed, non-interactive launch command may be sent to the interactive shell.'
+        }
+        if(($macroLines[0..($startupStart-1)] -join "`n").Contains($runId)){
+            throw 'The SSH login probe must use a separate ID so the collection run ID stays out of the interactive commands.'
+        }
+        $sequence=0
+        $chunks=@(for($i=$ready+3;$i -lt $end;$i+=4){
+            $sequence++
+            if($macroLines[$i] -cnotmatch "^sendln '([A-Za-z0-9+/=]{1,160})'$" -or
+               $macroLines[$i+1] -cne "waitln 'MC_BOOT_ACK:${runId}:$sequence' 'MC_BOOT_ABORT:$runId'" -or
+               $macroLines[$i+2] -cne 'if result = 2 goto bootstrapfailed' -or
+               $macroLines[$i+3] -cne 'if result <> 1 goto receivefailed'){
+                throw 'The rendered macro must wait for the acknowledgement of each chunk before sending the next one.'
+            }
+            $Matches[1]
+        })
+        $supervisor=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/linux-session.sh')).Replace("`r`n","`n")
+        if([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($chunks -join '')) -cne $supervisor){
+            throw 'The rendered transfer does not contain the complete supervisor.'
+        }
         $environmentText=[IO.File]::ReadAllText((Join-Path $payload.Payload 'config/IT1.env'))
         if($environmentText.Contains('EXPECTED_HOST=') -or $environmentText.Contains('AWS_PROFILE_NAME=')){throw 'Removed configuration was included in the Linux payload.'}
         if($environmentText.Contains('unique-ssh-') -or $environmentText.Contains('second-ssh-') -or $environmentText.Contains('ssh_operator') -or $environmentText.Contains('final_operator')){throw 'SSH credentials were included in the Linux payload.'}

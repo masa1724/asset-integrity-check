@@ -24,8 +24,8 @@ function Get-LinuxSshSettings($Config) {
     return @{First=$hops[0];Second=$(if($hops.Count -eq 2){$hops[1]}else{$null})}
 }
 function Quote-TeraTermOption([string]$Value) { '"'+$Value.Replace('"','""')+'"' }
-function Get-SshShellProbe([string]$RunId,[int]$Hop,[string]$Prompt) {
-    $token='LOGIN'+$Hop+':'+$RunId
+function Get-SshShellProbe([string]$ProbeId,[int]$Hop,[string]$Prompt) {
+    $token='LOGIN'+$Hop+':'+$ProbeId
     return @(
         ('sendln '+(ConvertTo-TtlLiteral ("printf 'MC_%s\n' "+(Quote-Sh $token)))),
         'timeout = 30',
@@ -35,7 +35,7 @@ function Get-SshShellProbe([string]$RunId,[int]$Hop,[string]$Prompt) {
         'if result <> 1 goto loginfailed'
     )
 }
-function New-SshLoginMacro($Settings,[string]$RunId) {
+function New-SshLoginMacro($Settings,[string]$ProbeId) {
     $first=$Settings.First
     $target=if($first.Host.Contains(':')){'['+$first.Host+']'}else{$first.Host}
     $connection=$target+':'+$first.Port+' /ssh /2 /timeout=30'
@@ -50,7 +50,7 @@ function New-SshLoginMacro($Settings,[string]$RunId) {
         ('waitregex '+(ConvertTo-TtlLiteral $first.Prompt)),
         'if result <> 1 goto loginfailed'
     )
-    $lines+=@(Get-SshShellProbe $RunId 1 $first.Prompt)
+    $lines+=@(Get-SshShellProbe $ProbeId 1 $first.Prompt)
     if($Settings.Second){
         $second=$Settings.Second
         $command='ssh -tt -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=30'
@@ -74,7 +74,7 @@ function New-SshLoginMacro($Settings,[string]$RunId) {
         }else{
             $lines+=@(('waitregex '+(ConvertTo-TtlLiteral $second.Prompt)+' '+(ConvertTo-TtlLiteral $errors)),'if result <> 1 goto loginfailed')
         }
-        $lines+=@(Get-SshShellProbe $RunId 2 $second.Prompt)
+        $lines+=@(Get-SshShellProbe $ProbeId 2 $second.Prompt)
     }
     return $lines -join "`n"
 }

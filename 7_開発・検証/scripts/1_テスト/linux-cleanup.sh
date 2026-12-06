@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 export LC_ALL=C
 source_script=$1
+bootstrap=$(dirname -- "$source_script")/linux-bootstrap.sh
 fixture=$2
 mkdir -p -- "$fixture"
 fixture=$(cd "$fixture" && pwd -P)
@@ -33,21 +34,37 @@ wait_removed() {
 start_session() {
     local hash=$1 limit=${2:-60} upload=${3:-20}
     : > "$log"
-    # Exercise the same in-memory base64 -> bash -s bootstrap used by Tera Term.
+    # Exercise the cleanup supervisor directly.
     base64 "$script" | base64 -d | bash -s -- "$run_id" "$environment" "$hash" "$limit" "$upload" > "$log" 2>&1 &
     parent=$!
     wait_for "^MC_READY:$run_id"
 }
-start_terminal_session() {
-    local hash=$1 limit=${2:-60} upload=${3:-20}
+start_bootstrap() {
+    local hash=$1 limit=$2 upload=$3 transport=$4 mode=${5:-complete}
+    local encoded checksum length offset sequence=0
     : > "$log"
     rm -f -- "$fixture/upload.pipe"
     mkfifo "$fixture/upload.pipe"
-    # bash -c keeps stdin available for terminal upload after in-memory startup.
-    bash -c "$(cat "$script")" -- "$run_id" "$environment" "$hash" "$limit" "$upload" terminal < "$fixture/upload.pipe" > "$log" 2>&1 &
+    encoded=$(base64 -w0 "$script")
+    length=${#encoded}
+    checksum=$(printf '%s' "$encoded" | sha256sum | cut -d' ' -f1)
+    if [[ $mode == truncated ]]; then encoded=${encoded:0:length-160}; fi
+    if [[ $mode == corrupt ]]; then encoded="A${encoded:1}"; fi
+    bash -c "$(cat "$bootstrap")" -- "$run_id" "$checksum" "$length" "$environment" "$hash" "$limit" "$upload" "$transport" < "$fixture/upload.pipe" > "$log" 2>&1 &
     parent=$!
     exec {upload_fd}> "$fixture/upload.pipe"
+    wait_for "^MC_BOOT_READY:$run_id$"
+    for ((offset=0; offset<${#encoded}; offset+=160)); do
+        printf '%s\n' "${encoded:offset:160}" >&"$upload_fd"
+        sequence=$((sequence+1))
+        wait_for "^MC_BOOT_ACK:$run_id:$sequence$"
+    done
+    printf 'MC_BOOT_END:%s\n' "$run_id" >&"$upload_fd"
+    [[ $mode == complete ]] || return 0
     wait_for "^MC_READY:$run_id"
+}
+start_terminal_session() {
+    start_bootstrap "$1" "${2:-60}" "${3:-20}" terminal
 }
 send_payload() {
     local payload=$1 line sequence=0
@@ -98,12 +115,25 @@ WORKER
 tar -czf "$fixture/payload.tar.gz" -C "$fixture/payload" .
 hash=$(sha256sum "$fixture/payload.tar.gz" | cut -d' ' -f1)
 
-start_session "$hash"
+start_bootstrap "$hash" 60 20 scp
+exec {upload_fd}>&-; upload_fd=''
 cp "$fixture/payload.tar.gz" "$root/payload.tar.gz"
 wait "$parent"; parent=''
 [[ ! -e $root && ! -L $root ]]
 [[ $(tail -n 2 "$log") == "MC_CLEANED:$run_id"$'\nMC_DONE: IT1' ]]
 printf 'PASS: successful collection removes the entire root before completion\n'
+
+for mode in truncated corrupt; do
+    start_bootstrap "$hash" 60 20 terminal "$mode"
+    exec {upload_fd}>&-; upload_fd=''
+    await_failure
+    [[ ! -e $root && ! -L $root ]]
+    ! grep -q '^MC_READY:' "$log"
+    reason='supervisor transfer incomplete'
+    if [[ $mode == corrupt ]]; then reason='supervisor checksum mismatch'; fi
+    grep -Fxq "MC_BOOT_ABORT:$run_id: $reason" "$log"
+    printf 'PASS: %s supervisor transfer is rejected before creating Linux work files\n' "$mode"
+done
 
 export TEST_SESSION_ACTION=failure
 start_session "$hash"
