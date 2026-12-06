@@ -57,7 +57,7 @@ if(-not (Collect-LocalInputs $configs $reference)){throw 'The LOCAL fixture must
 $localSnapshot=Read-SnapshotDocument ([IO.File]::ReadAllLines((Join-Path $reference 'LOCAL_snapshot.txt')))
 if($localSnapshot.Metadata.Scopes -ccontains 's3'){throw 'A marker-only set must not collect a LOCAL folder.'}
 
-Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','while (($#)); do case "$1" in -o) out=$2; shift 2;; *) shift;; esac; done',': > "$out"')
+Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','exit 0')
 Write-Utf8 (Join-Path $bin 'aws') @'
 #!/usr/bin/env bash
 set -euo pipefail

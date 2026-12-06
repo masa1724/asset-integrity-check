@@ -34,7 +34,7 @@ foreach($name in @('CICD','IT1','IT2')){$cfg=Import-EnvironmentConfigData (Join-
 if(-not (Test-Path -LiteralPath $Bash)){throw 'This integration check needs Git Bash or Bash.'}
 $bin=Join-Path $output 'bin';[void][IO.Directory]::CreateDirectory($bin)
 Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
-Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','while (($#)); do case "$1" in -o) out=$2; shift 2;; *) shift;; esac; done',': > "$out"')
+Write-Utf8 (Join-Path $bin 'sqlcmd') @('#!/usr/bin/env bash','exit 0')
 Write-Utf8 (Join-Path $bin 'find') @('#!/usr/bin/env bash','printf "%s\n" "$*" >> "$TEST_FIND_TRACE"','exec /usr/bin/find "$@"')
 Write-Utf8 (Join-Path $bin 'aws') ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mock-s3-recursion.sh')).Replace("`r`n","`n"))
 $unixBin=(& $Bash -c 'cygpath -u "$1"' -- $bin).Trim()

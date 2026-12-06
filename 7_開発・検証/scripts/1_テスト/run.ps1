@@ -416,18 +416,25 @@ set -euo pipefail
 trust=0
 while (($#)); do
     case "$1" in
-        -o) output=$2; shift 2;;
+        -o) exit 21;;
         -i) input=$2; shift 2;;
         -h) headers=$2; shift 2;;
         -y) width=$2; shift 2;;
+        -r) errors=$2; shift 2;;
         -C) trust=1; shift;;
         *) shift;;
     esac
 done
-[[ $headers == -1 && $width == 8000 && $trust == "$TEST_EXPECT_SQLCMD_TRUST" ]]
+[[ $headers == -1 && $width == 8000 && $errors == 1 && $trust == "$TEST_EXPECT_SQLCMD_TRUST" ]]
 case "$input" in
-    */ddl.sql) cat "$TEST_DDL" > "$output";;
-    *) cat "$TEST_DATA" > "$output";;
+    */ddl.sql) cat "$TEST_DDL";;
+    *)
+        if [[ ${TEST_SQLCMD_FAIL:-0} == 1 ]]; then
+            printf 'PARTIAL_DB_RESULT\n'
+            printf 'Msg 51000, Level 16: mock SQL error\n' >&2
+            exit 17
+        fi
+        cat "$TEST_DATA";;
 esac
 '@
     Write-Utf8 (Join-Path $bin 'hostname') @('#!/usr/bin/env bash','printf "hostname must not be called\n" >&2','exit 99')
@@ -549,6 +556,16 @@ esac
     $dbWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db.stderr')
     $rc=$script:linuxExitCode;$ErrorActionPreference=$old;$env:TEST_AWS_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null
     if($rc -ne 0 -or $dbWire[-1] -cne 'MC_DONE: IT1'){throw 'DB-only collection accessed FILE or S3.'}
+    $env:TEST_EXPECT_SQLCMD_TRUST='0';$env:TEST_SQLCMD_FAIL='1'
+    try{
+        $failureWire=@(Invoke-TestLinuxSession $dbPayload 'linux-db-error.stderr')
+        if($script:linuxExitCode -ne 17 -or 'Msg 51000, Level 16: mock SQL error' -cnotin $failureWire -or
+            'MC_ERROR: sqlcmd failed while collecting data (exit 17)' -cnotin $failureWire -or
+            -not ($failureWire -cmatch '^MC_CLEANED:') -or ($failureWire -cmatch '^MC_HASH:|PARTIAL_DB_RESULT')){
+            throw 'Linux SQL failure did not preserve the diagnostic and stop collection safely.'
+        }
+    }finally{$env:TEST_SQLCMD_FAIL=$null;$env:TEST_EXPECT_SQLCMD_TRUST=$null}
+    Write-Host 'PASS: Linux reports the failed SQL phase and client diagnostic separately from collection records'
     Test-Compare 0 -Files @($results[0],$archive,$results[2])
     Write-Host 'PASS: Linux config-driven scopes, FILE/S3 independent settings, disabled-scope exclusion, metadata and tar/base64 return'
 }

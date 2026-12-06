@@ -90,11 +90,17 @@ bodyfile() {
     done
 }
 collect_sql() {
-    local name=$1
+    local name=$1 status
     printf 'Collecting %s...\n' "$name" >&2
     # -h cannot be combined with -y 0. The hex key and body chunk from Emit-Snapshot.sql fit within 8000 characters.
-    sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" -o "$work/sql.raw"
-    sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$work/sql.raw" > "$work/$name"
+    # Redirect only records to the work file so -r can send SQL diagnostics to the terminal.
+    if sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" > "$work/sql.raw"; then
+        sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' "$work/sql.raw" > "$work/$name"
+    else
+        status=$?
+        printf 'MC_ERROR: sqlcmd failed while collecting %s (exit %s)\n' "$name" "$status" >&2
+        exit "$status"
+    fi
     if grep -Ev '^([DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}|B\|[DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|([0-9A-F]{2})*)$' "$work/$name"; then
         printf 'MC_ERROR: invalid SQL output\n' >&2; exit 2
     fi
