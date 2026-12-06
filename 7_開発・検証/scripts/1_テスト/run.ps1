@@ -65,6 +65,9 @@ function global:sqlcmd {
         elseif($query.Contains('LOCAL_DML')){if($global:testDb.Rows){throw 'Duplicate INSERT'};$global:testDb.Rows=2}
         $global:LASTEXITCODE=if($global:testFail -and $query.Contains('LOCAL_DML')){1}else{0};return
     }
+    if($query -cnotmatch '\ASET QUOTED_IDENTIFIER ON;\r?\n'){
+        throw 'DB collection SQL must enable QUOTED_IDENTIFIER before running queries.'
+    }
     $headers=[Array]::IndexOf($args,'-h')
     $width=[Array]::IndexOf($args,'-y')
     if($headers -lt 0 -or $args[$headers+1] -ne '-1' -or $width -lt 0 -or $args[$width+1] -ne '8000'){
@@ -426,6 +429,10 @@ while (($#)); do
     esac
 done
 [[ $headers == -1 && $width == 8000 && $errors == 1 && $trust == "$TEST_EXPECT_SQLCMD_TRUST" ]]
+[[ $(iconv -f UTF-16 -t UTF-8 "$input" | sed -n '1p') == 'SET QUOTED_IDENTIFIER ON;' ]] || {
+    printf 'DB collection SQL did not enable QUOTED_IDENTIFIER before running queries.\n' >&2
+    exit 22
+}
 case "$input" in
     */ddl.sql) cat "$TEST_DDL";;
     *)
