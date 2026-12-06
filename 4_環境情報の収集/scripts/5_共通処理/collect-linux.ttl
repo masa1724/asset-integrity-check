@@ -2,18 +2,15 @@
 archive = __ARCHIVE__
 statusfile = __STATUS__
 progressfile = __PROGRESS__
+receivelog = __RECEIVE_LOG__
 finalfile = __OUTPUT__
 cleaned = 0
-handleopen = 0
+logactive = 0
 uploadopen = 0
 progressmessage = 'SSH connection and authentication...'
 call writeprogress
 __LOGIN__
-sprintf2 partialfile '%s.b64.partial' finalfile
 archiveHash = ''
-fileopen handle partialfile 0
-if handle = -1 goto failed
-handleopen = 1
 flushrecv
 ; Start cleanup supervisor in memory BEFORE any files are transferred.
 progressmessage = 'Preparing Linux collection session...'
@@ -26,6 +23,11 @@ if result <> 1 goto receivefailed
 ; The result can start arriving as soon as the upload completes.
 ; Pause terminal reception while the macro buffer is full.
 setsync 1
+; Start native binary logging before upload can trigger collection or result output.
+; Authentication and the existing terminal screen are not included in this file.
+logopen receivelog 1 0 0 0 1 0
+if result <> 0 goto receivefailed
+logactive = 1
 progressmessage = 'Uploading collection files to Linux...'
 call writeprogress
 __UPLOAD__
@@ -33,41 +35,36 @@ progressmessage = 'Collecting on Linux...'
 call writeprogress
 timeout = 3600
 :receive
-waitln 'MC_PART:' 'MC_HASH:' 'MC_DONE:' 'MC_CLEANED:' 'MC_ABORT:' 'MC_CLEANUP_FAILED:' 'Collecting ' 'collection result' 'S3 [' 'FILE ['
+; Bulk MC_PART lines go directly to the native log, without a MACRO loop per line.
+waitln 'MC_HASH:' 'MC_DONE:' 'MC_CLEANED:' 'MC_ABORT:' 'MC_CLEANUP_FAILED:' 'Collecting ' 'collection result' 'S3 [' 'FILE ['
 if result = 0 goto receivefailed
-if result >= 7 then
+if result >= 6 then
     strtrim inputstr #13#10
     progressmessage = inputstr
     call writeprogress
     goto receive
 endif
-if result = 6 goto cleanupfailed
-if result = 5 goto receivefailed
-if result = 4 then
+if result = 5 goto cleanupfailed
+if result = 4 goto receivefailed
+if result = 3 then
     strtrim inputstr #13#10
     strcompare inputstr 'MC_CLEANED:__RUN_ID__'
     if result = 0 cleaned = 1
     goto receive
 endif
-if result = 3 goto finished
-if result = 2 then
+if result = 2 goto finished
+if result = 1 then
     strscan inputstr 'MC_HASH:'
     offset = result + 8
     strcopy inputstr offset 64 archiveHash
     strtrim archiveHash #13#10
     goto receive
 endif
-strscan inputstr 'MC_PART:'
-offset = result + 8
-strcopy inputstr offset 160 piece
-strtrim piece #13#10
-filewriteln handle piece
 goto receive
 :finished
 testlink
 if result = 2 setsync 0
-fileclose handle
-handleopen = 0
+call closereceivelog
 if cleaned <> 1 goto failed
 strlen archiveHash
 if result <> 64 goto failed
@@ -81,6 +78,10 @@ filewriteln statehandle 'OK'
 fileclose statehandle
 messagebox finalfile 'SUCCESS - Linux temporary directory removed'
 end
+:closereceivelog
+if logactive = 1 logclose
+logactive = 0
+return
 :writeprogress
 ; fileopen with flag 0 seeks to the start but does not truncate old content.
 filetruncate progressfile 0
@@ -90,14 +91,10 @@ filewriteln progresshandle progressmessage
 fileclose progresshandle
 return
 :bootstrapfailed
-if handleopen = 1 fileclose handle
-handleopen = 0
 goto failed
 :receivefailed
 if uploadopen = 1 fileclose uploadhandle
 uploadopen = 0
-if handleopen = 1 fileclose handle
-handleopen = 0
 if cleaned = 1 goto failed
 testlink
 if result <> 2 goto cleanupfailed
@@ -113,8 +110,7 @@ testlink
 if result = 2 setsync 0
 if uploadopen = 1 fileclose uploadhandle
 uploadopen = 0
-if handleopen = 1 fileclose handle
-handleopen = 0
+call closereceivelog
 fileopen statehandle statusfile 0
 filewriteln statehandle 'CLEANUP_UNCONFIRMED'
 fileclose statehandle
@@ -123,12 +119,14 @@ end
 :failed
 testlink
 if result = 2 setsync 0
+call closereceivelog
 fileopen statehandle statusfile 0
 filewriteln statehandle 'FAILED'
 fileclose statehandle
 messagebox 'Collection failed. Do not use partial files. Check the terminal error.' 'Collection failed'
 end
 :loginfailed
+call closereceivelog
 fileopen statehandle statusfile 0
 filewriteln statehandle 'FAILED'
 fileclose statehandle

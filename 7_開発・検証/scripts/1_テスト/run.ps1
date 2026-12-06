@@ -496,9 +496,9 @@ while IFS= read -r record; do printf '%-8000s\n' "$record"; done < "$fixture"
         if($stepIndex -le $lastStep){throw "Linux collection did not report the expected progress: $step"}
         $lastStep=$stepIndex
     }
-    $encoded=Join-Path $testRoot 'linux.b64.partial';[IO.File]::WriteAllText($encoded,(@($wire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
+    $encoded=Join-Path $testRoot 'linux.receive.log.partial';[IO.File]::WriteAllText($encoded,($wire -join "`r`n"))
     $archive=Join-Path $testRoot 'IT1.tar.gz';$hash=@($wire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $encoded -OutputPath $archive -ExpectedSHA256 $hash
+    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -TranscriptPath $encoded -OutputPath $archive -ExpectedSHA256 $hash -ExpectedRunId '1234567890abcdef1234567890abcdef' -ExpectedEnvironment IT1
     if($LASTEXITCODE){throw 'Tera Term archive decoding failed.'}
     $linuxBytes=$null
     $captured=Read-SnapshotDocument (Read-ArchiveSnapshot $archive -SnapshotBytes ([ref]$linuxBytes))
@@ -557,9 +557,9 @@ while IFS= read -r record; do printf '%-8000s\n' "$record"; done < "$fixture"
     $cfgFile=Join-Path $twoHopPayload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh ($unixRepo+'/deploy/linux'))));[void](Write-PackageChecksums $twoHopPayload.Payload)
     $twoHopWire=@(Invoke-TestLinuxSession $twoHopPayload 'linux-two-hop.stderr')
     if($script:linuxExitCode -ne 0 -or $twoHopWire[-1] -cne 'MC_DONE: IT1'){throw "Two-hop terminal collection failed. See $testRoot/linux-two-hop.stderr"}
-    $twoHopBody=Join-Path $testRoot 'linux-two-hop.b64.partial';[IO.File]::WriteAllText($twoHopBody,(@($twoHopWire|Where-Object{$_.StartsWith('MC_PART:')}|ForEach-Object{$_.Substring(8)}) -join "`n"))
+    $twoHopBody=Join-Path $testRoot 'linux-two-hop.receive.log.partial';[IO.File]::WriteAllText($twoHopBody,($twoHopWire -join "`r`n"))
     $twoHopArchive=Join-Path $testRoot 'IT1-two-hop.tar.gz';$twoHopHash=@($twoHopWire|Where-Object{$_.StartsWith('MC_HASH:')})[0].Substring(8)
-    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -EncodedPath $twoHopBody -OutputPath $twoHopArchive -ExpectedSHA256 $twoHopHash
+    & (Join-Path $scripts '4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1') -TranscriptPath $twoHopBody -OutputPath $twoHopArchive -ExpectedSHA256 $twoHopHash -ExpectedRunId '1234567890abcdef1234567890abcdef' -ExpectedEnvironment IT1
     if($LASTEXITCODE){throw 'Two-hop collection archive decoding failed.'}
     $twoHopDocument=Read-SnapshotDocument (Read-ArchiveSnapshot $twoHopArchive)
     $twoHopAssets=Get-SnapshotAssets (Read-SnapshotRecords $twoHopDocument.RecordLines)

@@ -55,12 +55,13 @@
     $output=Join-Path ([IO.Path]::GetFullPath($Context.OutputDirectory)) ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.tar.gz')
     $status=Join-Path ([IO.Path]::GetFullPath($runtime)) 'status.txt'
     $progress=Join-Path ([IO.Path]::GetFullPath($runtime)) 'progress.txt'
+    $receiveLog=$output+'.receive.log.partial'
+    $runId=[Guid]::NewGuid().ToString('N')
     $finalizer=Join-Path ([IO.Path]::GetFullPath($runtime)) 'finalize.ps1'
     $quote={param([string]$value) "'"+$value.Replace("'","''")+"'"}
-    $finalizeCode='param([string]$ExpectedSHA256)'+"`n"+'& '+(& $quote ([IO.Path]::GetFullPath((Join-Path $collectionRoot '5_共通処理/Finalize-Result.ps1'))))+' -EncodedPath '+(& $quote ($output+'.b64.partial'))+' -OutputPath '+(& $quote $output)+' -ExpectedSHA256 $ExpectedSHA256'+"`n"+'exit $LASTEXITCODE'
+    $finalizeCode='param([string]$ExpectedSHA256)'+"`n"+'& '+(& $quote ([IO.Path]::GetFullPath((Join-Path $collectionRoot '5_共通処理/Finalize-Result.ps1'))))+' -TranscriptPath '+(& $quote $receiveLog)+' -OutputPath '+(& $quote $output)+' -ExpectedRunId '+(& $quote $runId)+' -ExpectedEnvironment '+(& $quote $cfg.Name)+' -ExpectedSHA256 $ExpectedSHA256'+"`n"+'exit $LASTEXITCODE'
     [IO.File]::WriteAllText($finalizer,$finalizeCode,(New-Object Text.UTF8Encoding $true))
     $macro=[IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/collect-linux.ttl'))
-    $runId=[Guid]::NewGuid().ToString('N')
     $archiveHash=(Get-Sha $archive).ToLowerInvariant()
     $twoHop=$null -ne $sshSettings.Second
     $bootstrap=Get-LinuxBootstrapMacro $runId $cfg.Name $archiveHash $twoHop
@@ -74,12 +75,12 @@
     }
     $finalizeCommand='powershell.exe -NoProfile -ExecutionPolicy Bypass -File "'+$finalizer+'" -ExpectedSHA256 "%s"'
     $probeId=[Guid]::NewGuid().ToString('N')
-    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__PROGRESS__'=(ConvertTo-TtlLiteral $progress);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=$bootstrap;'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $probeId)}
+    $replacements=@{'__ARCHIVE__'=(ConvertTo-TtlLiteral ([IO.Path]::GetFullPath($archive)));'__OUTPUT__'=(ConvertTo-TtlLiteral $output);'__STATUS__'=(ConvertTo-TtlLiteral $status);'__PROGRESS__'=(ConvertTo-TtlLiteral $progress);'__RECEIVE_LOG__'=(ConvertTo-TtlLiteral $receiveLog);'__FINALIZE_COMMAND__'=(ConvertTo-TtlLiteral $finalizeCommand);'__BOOTSTRAP__'=$bootstrap;'__UPLOAD__'=$upload;'__RUN_ID__'=$runId;'__LOGIN__'=(New-SshLoginMacro $sshSettings $probeId)}
     # Replace once so a literal value cannot introduce another template expansion.
     $macro=[regex]::Replace($macro,'__[A-Z_]+__',{param($match) if(-not $replacements.ContainsKey($match.Value)){throw 'Unknown Linux macro placeholder.'};$replacements[$match.Value]})
     $macroPath=Join-Path $runtime 'collect-linux.ttl'
     Write-Utf8 $macroPath $macro
-    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;Progress=$progress;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
+    return @{Runtime=$runtime;Payload=$payload;Archive=$archive;Macro=[IO.Path]::GetFullPath($macroPath);Output=$output;Status=$status;Progress=$progress;ReceiveLog=$receiveLog;RunId=$runId;Transport=$(if($twoHop){'terminal'}else{'scp'})}
     } catch {Remove-LinuxRuntime $runtime $Context.OutputDirectory;throw}
 }
 function Get-LinuxBootstrapMacro([string]$RunId,[string]$Environment,[string]$ArchiveHash,[bool]$TwoHop) {

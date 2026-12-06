@@ -144,5 +144,5 @@ tar --format=ustar -czf "$work/result.tar.gz" -C "$work" snapshot.txt
 # The macro decodes one archive and validates its SHA-256 before finalizing it.
 printf 'Sending collection result to Windows...\n' >&2
 printf 'MC_HASH:%s\n' "$(hashfile "$work/result.tar.gz")"
-base64 -w160 "$work/result.tar.gz" | while IFS= read -r part; do printf 'MC_PART:%s\n' "$part"; done
+base64 -w500 "$work/result.tar.gz" | sed 's/^/MC_PART:/'
 # linux-session.sh acknowledges completion only after removing the whole session.

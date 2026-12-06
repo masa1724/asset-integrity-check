@@ -152,7 +152,8 @@ flowchart LR
 | 4のcollect-linux.sh<br>（収集先Linux） | 収集結果（Windows送信用） | `/tmp/asset-integrity-check/work/result.tar.gz` | 「収集結果の明細」を格納したtar.gzです。踏み台WindowsがSSH端末経由で受信し、日時付きの「環境の収集結果ファイル」として保存します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較処理のロックファイル | `5_比較レポート作成/outputs/.comparison.lock` | 同じ出力先での比較の二重実行を防ぐファイルです。ローカル資材の収集前に取得し、「比較レポート」の作成が終わるまで保持します。終了時に自動削除します。 |
 | 3・4・5のSQL実行処理<br>（Windows） | SQL実行用一時ファイル（Windows） | Windowsの一時フォルダ（`[IO.Path]::GetTempPath()`）内に `GetTempFileName()` で作成するファイル | sqlcmdの入力SQLと実行結果を一時保存するファイルです。各SQL実行処理の終了時に削除します。 |
-| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial`・`*.tar.gz.b64.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
+| 4のcollect-linux.ttl<br>（踏み台Windows） | 結果受信用ログ | `4_環境情報の収集/outputs/<環境ID>/<環境ID>-yyyyMMdd-HHmmss-fff.tar.gz.receive.log.partial` | 認証完了後にTera Termの自動バイナリログで保存する受信データです。Windows側でストリーム復元し、SHA-256・実行ID・環境ID・Linuxの削除完了を確認した後に結果を確定してログを削除します。失敗時は調査用に残します。 |
+| 2・3・4の各出力処理 | 確定前の出力ファイル | `2_Git資材の取得/outputs/git-sync.json.partial`<br>`3_ローカルDB最新化/outputs/db-update.json.partial`<br>`1_設定/ddl-targets.json.partial`<br>`4_環境情報の収集/outputs/<環境ID>/` 内の `*.zip.partial`・`*.tar.gz.partial` | 「Git取得記録」「DB最新化記録」「DDL比較対象テーブル一覧」「環境の収集結果ファイル」の書き出し途中のファイルです。完了後に正式名へ切り替えるか削除します。比較では確定したファイルを参照します。 |
 | 5のCompare-Results.ps1<br>（比較実行Windows） | 比較レポート作成中のフォルダ | `5_比較レポート作成/outputs/<実行日時>.partial/` | 「比較レポート」「統合HTML」と、比較に使用した収集データを書き出す作業フォルダです。完了時に `.partial` を外して確定します。途中でエラーが発生した場合は削除します。 |
 | 5のJavaClassDetails.ps1<br>（比較実行Windows） | CFR実行用の一時ファイル | `5_比較レポート作成/outputs/<実行日時>.partial/` 内の `.cfr.jar`・`.cfr.class` | Eclipseプラグインから取り出したCFRのJARと、逆コンパイルするクラスの一時コピーです。「統合HTML」に収録する逆コンパイル結果を作る際に使います。クラスは処理ごとに、CFRは逆コンパイルの完了後に削除します。 |
 
@@ -480,6 +481,14 @@ SSHのユーザー名・パスワードは `Collect_SshUser / Collect_SshPasswor
 
 二段階SSHでは、1段目LinuxにOpenSSHクライアントが必要です。2段目のホスト鍵は1段目Linuxのknown_hostsへ登録済みであることが必要です。SSH認証情報はWindowsの生成マクロで使用し、Linuxへの収集用アーカイブやExcelには含めません。
 
+#### ■ LinuxからWindowsへの結果受信
+
+1段・二段階SSHとも、結果の受信はTera Termの自動ログ保存を使います。認証とLinuxの起動確認が終わった後、収集資材の送信前にバイナリログを開くため、結果の出力がすぐ始まっても受信できます。認証中の画面や既存のスクロール履歴はログに含めません。
+
+結果データはBase64の500文字単位で送り、マクロによる行ごとの切り出し・書き込みを行いません。Windows側の `ResultDecoder.cs` がログを固定サイズのバッファで読み、復元とSHA-256の計算を同時に行います。アーカイブ全体を一括してメモリへ読み込む処理もありません。
+
+ログを閉じた後に、ハッシュ、今回の実行ID・環境ID、Linuxの削除完了と収集完了の通知を照合します。すべて一致した場合だけtar.gzを確定し、受信ログを削除します。途中で切れたログや異常終了のログからは結果を確定しません。1段目の中継Linuxにファイルを置く必要はありません。
+
 #### ■ Linuxへの転送と後片付け
 
 ##### ▸ 転送するファイルと送り方
@@ -588,7 +597,7 @@ S3の起点は末尾に `/` を付けます。収集時は、収集範囲内に�
 | `4_環境情報の収集/scripts/5_共通処理/linux-bootstrap.sh` | メモリ上で起動し、`linux-session.sh` を受信・検証して実行 |
 | `4_環境情報の収集/scripts/5_共通処理/linux-session.sh` | `/tmp/asset-integrity-check/` 内で転送待ち・展開・収集を管理。終了処理と独立した監視プロセスで収集プロセスを停止し、一時フォルダを削除 |
 | `4_環境情報の収集/scripts/5_共通処理/collect-linux.sh` | Linuxで収集結果を作成し、踏み台Windowsへ送信。作業ファイルは管理された一時フォルダのwork配下に作成 |
-| `4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1` | 受信データの復元・ハッシュ検査と結果ファイルの確定。正常終了時に受信用の一時ファイルを削除 |
+| `4_環境情報の収集/scripts/5_共通処理/Finalize-Result.ps1`・`ResultDecoder.cs` | 受信ログのストリーム復元・ハッシュと完了通知の検査・結果ファイルの確定。正常終了時に受信用の一時ファイルを削除。旧Base64ファイルの復元にも対応 |
 
 <a id="compare"></a>
 
@@ -945,6 +954,14 @@ pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/asset-selection.p
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/asset-selection.ps1'
 ```
 
+#### ■ 結果ファイル受信の検証
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/result-transfer.ps1'
+```
+
+正常受信、160・500文字の行と復元バッファの境界、破損・途中切れ・実行ID不一致・削除失敗、既存ファイルの保護、1段・二段階SSHのマクロ生成を検証します。`-BenchmarkMiB 32` を追加すると、32MiBのローカル受信ログを復元して所要時間を測定します。この測定にはTera Term本体やSSH回線の時間は含みません。
+
 #### ■ DBエクスポートの検証
 
 NULL・空白を含むDMLの保存・読み込み・ハッシュ判定・差分表示を検証します。
@@ -1108,8 +1125,8 @@ flowchart TB
         SESSION["scripts/5_共通処理/linux-session.sh<br/>監視・終了処理のひな形"]
         PACK["outputs/環境ID/linux-transfer-GUID/<br/>payload.tar.gz・生成マクロ・finalize.ps1"]
         TT["Tera Term / ttermpro.exe"]
-        PART["outputs/IT1/<br/>IT1-20261204-153500-123.tar.gz.b64.partial<br/>受信中のファイル名例"]
-        FINAL["scripts/5_共通処理/Finalize-Result.ps1"]
+        PART["outputs/IT1/<br/>IT1-20261204-153500-123.tar.gz.receive.log.partial<br/>自動ログのファイル名例"]
+        FINAL["scripts/5_共通処理/Finalize-Result.ps1<br/>ResultDecoder.cs"]
         ARCHIVE["outputs/IT1/<br/>IT1-20261204-153500-123.tar.gz<br/>ファイル名は例"]
         LB -->|ひな形を読む| TTL
         LB -->|SSH設定からログイン処理を生成| AUTH
@@ -1117,7 +1134,7 @@ flowchart TB
         LB -->|SQL・設定・shをまとめる| PACK
         LB -->|マクロ付きで起動| TT
         PACK -->|生成マクロ・転送資材| TT
-        TT -->|受信データを書き込む| PART
+        TT -->|受信データを自動ログへ保存| PART
         TT -->|生成finalize.ps1経由で呼出| FINAL
         PART -->|Base64復元・SHA-256検証| FINAL
         FINAL -->|正式な結果ファイルを作成| ARCHIVE
