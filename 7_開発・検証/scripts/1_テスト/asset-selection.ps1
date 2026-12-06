@@ -205,10 +205,9 @@ try{
     foreach($name in @('app/draft.txt','assets/skip.txt','assets/tmp/sub/note.txt')){
         if(@($rows|Where-Object B -CEQ $name)[0].E -cne '（点検対象外）'){throw "An excluded asset was treated as missing: $name"}
     }
-    $bookInputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
     [xml]$html=[IO.File]::ReadAllText((Join-Path (Split-Path $report -Parent) 'diff.html'))
     foreach($label in @('lib/source-1.jar','lib/service-[stable]-2.jar','lib/worker-2.jar','packages/remote-IT1.zip')){
-        if(-not $bookInputs.DocumentElement.InnerText.Contains($label) -or -not $html.SelectSingleNode('//section[@id="inputs-view"]').InnerText.Contains($label)){
+        if(-not $html.SelectSingleNode('//section[@id="inputs-view"]').InnerText.Contains($label)){
             throw "The reports lost the actual filename: $label"
         }
     }
@@ -229,16 +228,28 @@ try{
     $singleRoot=@(Get-ReportRows $singleReport|Where-Object B -CEQ 'assets/（0byteマーカー）')[0]
     if($singleRoot.Decision -cne '不一致' -or $singleRoot.ComparisonDetail -cne 'LOCAL・IT1で比較'){throw 'One S3 capture should be enough to check an expected marker.'}
 
+    $before=Join-Path $output 'IT1/lib/service-[stable]-2.jar'
+    $after=Join-Path $output 'IT1/lib/service.jar'
+    [IO.File]::Move($before,$after)
+    try {
+        $aliased=Collect-TestArchive IT1 'already-aliased'
+        $aliasedReport=Compare-Selection 'alias-destination-present' @($aliased,$results[1]) 1
+        $aliasedLog=[IO.File]::ReadAllText((Join-Path $output 'reports/alias-destination-present/comparison.log'))
+        if(-not $aliasedReport -or -not $aliasedLog.Contains("後の名前 'app/lib/service.jar' が存在します")){
+            throw 'An existing PathAliases destination did not produce a report and a warning.'
+        }
+    } finally { [IO.File]::Move($after,$before) }
+
     $cfg=Read-EnvironmentConfig $configs IT1
     $cfg.FileRoots.app.ExcludeFiles=@('draft.txt','another.txt')
     Save-Config $cfg
-    Compare-Selection 'stale-exclusion' $results 2 -ExpectedError @('PathAliases or exclusions changed','Recollect IT1')
+    Compare-Selection 'stale-exclusion' $results 2 -ExpectedError @('PathAliases または除外設定が変更されています','IT1 を現在の設定で再収集')
     $cfg.FileRoots.app.ExcludeFiles=@('draft.txt')
     Save-Config $cfg
     Write-Asset (Join-Path $output 'IT1') 'lib/service-[stable]-3.jar' 'another version' -Archive
     $conflict=Collect-TestArchive IT1 'conflict'
     Compare-Selection 'alias-collision' @($conflict,$results[1]) 2 -ExpectedError @(
-        "PathAliases collision in IT1 for 'app/lib/service.jar'",'app/lib/service-[stable]-2.jar','app/lib/service-[stable]-3.jar'
+        "IT1 の PathAliases で照合名 'app/lib/service.jar' が重複",'app/lib/service-[stable]-2.jar','app/lib/service-[stable]-3.jar'
     )
 }finally{
     $env:TEST_OBJECT_ROOT=$oldObjectRoot

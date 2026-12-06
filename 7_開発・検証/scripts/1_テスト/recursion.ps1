@@ -59,7 +59,7 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure,[switch]$ListingC
         if($HeadFailure){if($code -eq 0 -or @($wire|Where-Object{$_.StartsWith('MC_DONE:')}).Count){throw 'An S3 HEAD permission error was ignored.'};if(Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check')){throw 'A failed collection left temporary files.'};return}
         if($ListingChanged){
             if($code -eq 0 -or ($wire -cmatch '^MC_(RESULT|DONE):') -or
-                'MC_ERROR: S3 [assets] object list changed or could not be compared' -cnotin $wire -or
+                'MC_ERROR: S3 [assets] の一覧が収集中に変わったか、照合できませんでした。' -cnotin $wire -or
                 (Test-Path -LiteralPath (Join-Path $fixture 'asset-integrity-check'))){throw 'An S3 change during bulk collection was not rejected and cleaned up.'}
             return
         }
@@ -135,8 +135,8 @@ foreach($name in @('both_files/root.txt','both_s3/root.txt')){
         throw "An asset shared by IT1 and IT2 could not be compared without a LOCAL root: $name"
     }
 }
-$inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
-if(-not $inputs.DocumentElement.InnerText.Contains('直下のみ') -or -not $inputs.DocumentElement.InnerText.Contains('設定なし')){throw 'The root mapping omitted a captured depth policy or an unconfigured root.'}
+$inputs=(Read-TestHtmlReport $report).SelectSingleNode('//section[@id="inputs-view"]')
+if(-not $inputs.InnerText.Contains('直下のみ') -or -not $inputs.InnerText.Contains('設定なし')){throw 'The root mapping omitted a captured depth policy or an unconfigured root.'}
 $reportRows=@(Get-ReportRows $report)
 $missingFolder=@($reportRows|Where-Object{$_.B -ceq 'folders/cache/'})[0]
 if($missingFolder.A -cne 'FILE' -or $missingFolder.C -cne '（点検対象外）' -or $missingFolder.D -cne '（点検対象外）' -or $missingFolder.E -cne '（あり）' -or $missingFolder.F -cne '（なし）'){throw 'The empty directory difference did not appear in the comparison sheet.'}

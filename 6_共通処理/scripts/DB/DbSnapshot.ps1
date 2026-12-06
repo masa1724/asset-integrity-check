@@ -1,4 +1,4 @@
-$dbSnapshotRoot=$PSScriptRoot
+﻿$dbSnapshotRoot=$PSScriptRoot
 . (Join-Path $dbSnapshotRoot '../Common.ps1')
 . (Join-Path $dbSnapshotRoot 'New-DataSql.ps1')
 
@@ -9,7 +9,7 @@ function Get-CollectionSql($Plan,[switch]$ShowDataProgress) {
     $schemas=@($Plan.Schemas|ForEach-Object{'('+(Literal-Sql $_)+')'}) -join ','
     $selection="DECLARE @ddlAll bit=1;`nDECLARE @ddlTargets TABLE (schema_name sysname, table_name sysname);"
     if($Plan.ContainsKey('DdlTables')){
-        if(-not @($Plan.DdlTables).Count){throw 'DDL table selection must not be empty.'}
+        if(-not @($Plan.DdlTables).Count){throw 'DDLの対象テーブル一覧が空です。'}
         $values=@($Plan.DdlTables|ForEach-Object{'('+(Literal-Sql $_.Schema)+','+(Literal-Sql $_.Table)+')'}) -join ','
         $selection="DECLARE @ddlAll bit=0;`nDECLARE @ddlTargets TABLE (schema_name sysname, table_name sysname);`nINSERT INTO @ddlTargets SELECT schema_name,table_name FROM (VALUES $values) AS selected(schema_name,table_name);"
     }

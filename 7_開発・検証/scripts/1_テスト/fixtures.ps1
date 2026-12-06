@@ -16,75 +16,62 @@ function Replace-FileRecord([string[]]$Records,[string]$Kind,[string]$Name,[byte
     $hash=Get-BytesSha $Bytes
     return $keep+@("$Kind|$key|$hash")+@(Get-BodyRecords $Kind $key $hash $Bytes)
 }
-function Read-XlsxXml([string]$Path,[string]$Entry) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip=[IO.Compression.ZipFile]::OpenRead($Path)
-    try { $reader=New-Object IO.StreamReader ($zip.GetEntry($Entry).Open()); try { $doc=New-Object Xml.XmlDocument; $doc.LoadXml($reader.ReadToEnd()); return ,$doc } finally { $reader.Dispose() } } finally { $zip.Dispose() }
+function Read-TestHtmlReport([string]$Path) {
+    [xml]$report=[IO.File]::ReadAllText($Path)
+    return ,$report
 }
 function Get-TestComparisonReport([string]$OutputDirectory) {
     foreach($run in Get-ChildItem -LiteralPath $OutputDirectory -Directory | Sort-Object CreationTimeUtc -Descending){
         if($run.Name -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?$'){continue}
-        $path=Join-Path $run.FullName 'comparison.xlsm'
+        $path=Join-Path $run.FullName 'diff.html'
         if(Test-Path -LiteralPath $path -PathType Leaf){return $path}
     }
 }
 function Get-ReportRows([string]$Path) {
-    $doc=Read-XlsxXml $Path 'xl/worksheets/sheet1.xml'
-    $columns=@{}
-    foreach($cell in $doc.SelectNodes("//*[local-name()='row' and @r='6']/*[local-name()='c']")){
-        if($cell.InnerText){$columns[$cell.InnerText]=$cell.GetAttribute('r') -replace '\d',''}
-    }
-    $fullHashColumns=@{}
-    foreach($cell in $doc.SelectNodes("//*[local-name()='row' and @r='7']/*[local-name()='c']")){
-        if($columns.ContainsKey($cell.InnerText)){$fullHashColumns[$cell.InnerText]=$cell.GetAttribute('r') -replace '\d',''}
-    }
+    $doc=Read-TestHtmlReport $Path
     $status=@{対象外='（点検対象外）';なし='（なし）';あり='（あり）';比較元なし='（比較元なし）'}
-    foreach ($row in $doc.SelectNodes("//*[local-name()='row' and number(@r)>7]")) {
-        $values=@{}
-        foreach ($cell in $row.SelectNodes("*[local-name()='c']")) {
-            $column=$cell.GetAttribute('r') -replace '[0-9]',''
-            $values[$column]=$cell.InnerText
-        }
-        $hashes=@{}
-        foreach($env in @('LOCAL','CICD','IT1','IT2')){
-            $value=if($columns.ContainsKey($env)){($values[$columns[$env]] -split "`n",2)[0]}else{'未収集'}
-            if($value -cmatch '^[A-F0-9]{12}$'){
-                $fullHash=if($fullHashColumns.ContainsKey($env)){$values[$fullHashColumns[$env]]}
-                if($fullHash -cnotmatch '^[A-F0-9]{64}$' -or -not $fullHash.StartsWith($value,[StringComparison]::Ordinal)){
-                    throw "The shortened hash does not match the full hash for $env in row $($row.GetAttribute('r'))."
+    $index=0
+    foreach($row in $doc.SelectNodes('//table[@id="results"]/tbody/tr')){
+        $index++
+        $hashes=@{LOCAL='未収集';CICD='未収集';IT1='未収集';IT2='未収集'}
+        $times=@{}
+        foreach($cell in $row.SelectNodes('./td[@data-environment]')){
+            $env=$cell.GetAttribute('data-environment')
+            $full=$cell.SelectSingleNode('./code[@class="hash-full"]')
+            if($full){
+                $value=$full.InnerText
+                $prefix=$cell.SelectSingleNode('./code[@class="hash-prefix"]').InnerText
+                if($value -cnotmatch '^[A-F0-9]{64}$' -or $prefix -cne $value.Substring(0,12)){
+                    throw "Invalid displayed hash for $env in row $index."
                 }
-                $value=$fullHash
-            }
+            }else{$value=$cell.SelectSingleNode('./span[@class="asset-state"]').InnerText}
             $hashes[$env]=if($status.ContainsKey($value)){$status[$value]}else{$value}
+            $times[$env]=$cell.SelectSingleNode('./span[@class="asset-date"]').InnerText
         }
-        [pscustomobject]@{Index=[int]$row.GetAttribute('r');A=$values['A'];B=$values['B'];C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2;Decision=$values['C'];ComparisonDetail=$values['D']}
+        [pscustomobject]@{
+            Index=$index;A=$row.GetAttribute('data-category');B=$row.GetAttribute('data-asset')
+            C=$hashes.LOCAL;D=$hashes.CICD;E=$hashes.IT1;F=$hashes.IT2
+            Decision=$row.GetAttribute('data-verdict'); ComparisonDetail=$row.SelectSingleNode('./td[@class="comparison-status"]').InnerText
+            Timestamps=$times; Element=$row
+        }
     }
 }
-
 function Get-ReportDifferencePages([string]$Path) {
-    $sheet=Read-XlsxXml $Path 'xl/worksheets/sheet1.xml'
-    $nodes=$sheet.SelectNodes("//*[local-name()='hyperlink' and @tooltip]")
-    [xml]$html=[IO.File]::ReadAllText((Join-Path (Split-Path $Path -Parent) 'diff.html'))
+    $html=Read-TestHtmlReport $Path
     $sections=@{}
     foreach($section in $html.SelectNodes('//article')){$sections.Add($section.GetAttribute('id'),$section)}
-    if($sections.Count -ne $nodes.Count){throw 'Excel and diff.html contain different numbers of differences.'}
-    $cells=@{}
-    foreach($cell in $sheet.SelectNodes("//*[local-name()='c']")){$cells[$cell.GetAttribute('r')]=$cell.InnerText}
+    $links=$html.SelectNodes('//table[@id="results"]//a[@class="open-diff"]')
+    if($sections.Count -ne $links.Count){throw 'The report has a different number of anchors and difference links.'}
     $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach($link in $nodes){
-        $cell=$link.GetAttribute('ref')
-        if($cell -cnotmatch '^[A-Z]+[0-9]+$' -or -not $cells[$cell].EndsWith("`n差分を開く") -or
-            $link.GetAttribute('location') -cne ("'比較結果'!"+$cell) -or
-            $link.GetAttribute('tooltip') -cnotmatch '\[(diff-[0-9a-f]{16})\]$'){throw "Invalid macro difference hyperlink in $cell."}
-        $anchor=$Matches[1];$section=$sections[$anchor]
-        if(-not $section -or -not $seen.Add($anchor)){throw "Missing or repeated HTML difference in $cell."}
-        $row=$cell -replace '^[A-Z]+',''
-        $column=$cell -replace '[0-9]+$',''
-        $name=$cells['B'+$row];$environment=$cells[$column+'6']
-        if($section.GetAttribute('data-env') -cne $environment -or $section.SelectSingleNode('./table/thead/tr/td/header/h2').InnerText -cne $name){
-            throw 'The hyperlink points to the wrong asset or environment.'
+    foreach($link in $links){
+        $row=$link.ParentNode.ParentNode
+        $anchor=$link.GetAttribute('href').TrimStart('#');$section=$sections[$anchor]
+        $name=$row.GetAttribute('data-asset');$environment=$link.ParentNode.GetAttribute('data-environment')
+        if(-not $section -or -not $seen.Add($anchor) -or $section.GetAttribute('data-env') -cne $environment -or
+            $section.SelectSingleNode('./table/thead/tr/td/header/h2').InnerText -cne $name){
+            throw "The difference link points to the wrong asset or environment: $name / $environment"
         }
-        [pscustomobject]@{Category=$cells['A'+$row];Name=$name;Environment=$environment;Anchor=$anchor;Html=$section;Text=$section.InnerText}
+        [pscustomobject]@{Category=$row.GetAttribute('data-category');Name=$name;Environment=$environment;Anchor=$anchor;Html=$section;Text=$section.InnerText}
     }
 }
 function Get-ReportDifferenceLinks([string]$Path) {
@@ -122,7 +109,7 @@ function ConvertTo-EnvironmentConfigText([Collections.IDictionary]$Config) {
         @{Prefix='Git_';Title='2_Git資材の取得';Help=@('Git_SourcesにURL・取得フォルダ・ブランチを指定。Commit未指定・空・HEADなら最新。')},
         @{Prefix='LocalDb_';Title='3_ローカルDB最新化';Help=@('SQL資材のGitルートと適用順。専用DBを削除・再作成しDDL→DMLの順に適用します。')},
         @{Prefix='Collect_';Title='4_環境情報の収集';Help=@('Collect_FileRoots / Collect_S3Rootsに起点があれば収集し、空なら点検対象外です。','Collect_FileRootsは比較IDごとのLinux絶対パス。Collect_S3Rootsはs3://bucket/prefix/（末尾/必須）。','Collect_SshHostは必須のSSH接続先。SSHパスワードは起動時に入力します。AWS認証は収集先のAWS CLI標準設定を使用します。')},
-        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('Excelの環境名はCommon_EnvironmentId、列順はCompare_ReportOrderで指定します。','Compare_FileSets / Compare_S3Setsの比較IDで環境側の起点と対応付けます。')}
+        @{Prefix='Compare_';Title='5_比較レポート作成';Help=@('レポートの環境名はCommon_EnvironmentId、列順はCompare_ReportOrderで指定します。','Compare_FileSets / Compare_S3Setsの比較IDで環境側の起点と対応付けます。')}
     )
     $lines=@('@{')
     foreach($section in $sections){

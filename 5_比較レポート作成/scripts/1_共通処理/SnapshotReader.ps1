@@ -3,7 +3,7 @@
     try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','') } finally { $sha.Dispose() }
 }
 function Convert-HexBytes([string]$Hex) {
-    if ($Hex.Length % 2 -or $Hex -cnotmatch '^[0-9A-F]*$') { throw 'Invalid hexadecimal content.' }
+    if ($Hex.Length % 2 -or $Hex -cnotmatch '^[0-9A-F]*$') { throw '16進数のデータ形式が無効です。' }
     $bytes=New-Object byte[] ($Hex.Length/2)
     for ($i=0; $i -lt $bytes.Length; $i++) { $bytes[$i]=[Convert]::ToByte($Hex.Substring($i*2,2),16) }
     return ,$bytes
@@ -13,22 +13,29 @@ function Read-ExactBytes($Stream,[int]$Count) {
     $offset=0
     while ($offset -lt $Count) {
         $read=$Stream.Read($bytes,$offset,$Count-$offset)
-        if (-not $read) { throw 'Truncated result archive.' }
+        if (-not $read) { throw '収集結果アーカイブが途中で切れています。' }
         $offset+=$read
     }
     return ,$bytes
 }
-function Read-ArchiveSnapshot([string]$Path,[ref]$SnapshotBytes) {
+function Read-ArchiveSnapshot([string]$Path,[ref]$SnapshotBytes,[switch]$MetadataOnly) {
     $limit=536870912L
+    $headerLimit=65536
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){throw "収集結果ファイルが見つかりません: $Path"}
     $full=(Resolve-Path -LiteralPath $Path).Path
     if ($full.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase)) {
         $zip=[IO.Compression.ZipFile]::OpenRead($full)
         try {
-            if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -cne 'snapshot.txt' -or $zip.Entries[0].Length -gt $limit) { throw 'A result ZIP must contain only snapshot.txt (at most 512 MiB).' }
+            if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -cne 'snapshot.txt' -or $zip.Entries[0].Length -gt $limit) { throw 'ZIP形式の収集結果には、512 MiB 以下の snapshot.txt を1つ格納してください。' }
             $stream=$zip.Entries[0].Open()
-            try { $bytes=Read-ExactBytes $stream ([int]$zip.Entries[0].Length); if ($stream.ReadByte() -ne -1) { throw 'Invalid ZIP entry length.' } } finally { $stream.Dispose() }
+            try {
+                $length=[int]$zip.Entries[0].Length
+                if($MetadataOnly){$length=[Math]::Min($length,$headerLimit)}
+                $bytes=Read-ExactBytes $stream $length
+                if (-not $MetadataOnly -and $stream.ReadByte() -ne -1) { throw 'ZIP内のファイルの長さが無効です。' }
+            } finally { $stream.Dispose() }
         } finally { $zip.Dispose() }
     } elseif ($full.EndsWith('.tar.gz',[StringComparison]::OrdinalIgnoreCase)) {
         $file=[IO.File]::OpenRead($full)
@@ -37,59 +44,98 @@ function Read-ArchiveSnapshot([string]$Path,[ref]$SnapshotBytes) {
             $header=Read-ExactBytes $gzip 512
             $name=[Text.Encoding]::ASCII.GetString($header,0,100).TrimEnd([char]0)
             $prefix=[Text.Encoding]::ASCII.GetString($header,345,155).TrimEnd([char]0)
-            if ($name -cne 'snapshot.txt' -or $prefix -or $header[156] -notin @(0,48)) { throw 'Unexpected TAR member. Only snapshot.txt is accepted.' }
+            if ($name -cne 'snapshot.txt' -or $prefix -or $header[156] -notin @(0,48)) { throw 'TAR内に想定外の項目があります。snapshot.txt を1つ格納してください。' }
             $sizeText=[Text.Encoding]::ASCII.GetString($header,124,12).Trim([char]0,' ')
-            if ($sizeText -notmatch '^[0-7]+$') { throw 'Invalid TAR size.' }
+            if ($sizeText -notmatch '^[0-7]+$') { throw 'TARのサイズ情報が無効です。' }
             $size=[Convert]::ToInt64($sizeText,8)
-            if ($size -gt $limit) { throw 'snapshot.txt exceeds 512 MiB.' }
+            if ($size -gt $limit) { throw 'snapshot.txt が 512 MiB を超えています。' }
             $checksumText=[Text.Encoding]::ASCII.GetString($header,148,8).Trim([char]0,' ')
             $sum=0
             for ($i=0; $i -lt 512; $i++) { if ($i -ge 148 -and $i -lt 156) { $sum+=32 } else { $sum+=$header[$i] } }
-            if ($sum -ne [Convert]::ToInt64($checksumText,8)) { throw 'Invalid TAR header checksum.' }
-            $bytes=Read-ExactBytes $gzip ([int]$size)
-            $padding=[int]((512-($size%512))%512)
-            if ($padding) { [void](Read-ExactBytes $gzip $padding) }
-            $zeros=Read-ExactBytes $gzip 1024
-            if (@($zeros | Where-Object { $_ -ne 0 }).Count) { throw 'Unexpected extra TAR member.' }
-            $buffer=New-Object byte[] 8192
-            while (($n=$gzip.Read($buffer,0,$buffer.Length)) -gt 0) {
-                for ($i=0; $i -lt $n; $i++) { if ($buffer[$i] -ne 0) { throw 'Unexpected trailing TAR data.' } }
+            if ($sum -ne [Convert]::ToInt64($checksumText,8)) { throw 'TARヘッダーのチェックサムが一致しません。' }
+            if($MetadataOnly){
+                $bytes=Read-ExactBytes $gzip ([int][Math]::Min($size,$headerLimit))
+            }else{
+                $bytes=Read-ExactBytes $gzip ([int]$size)
+                $padding=[int]((512-($size%512))%512)
+                if ($padding) { [void](Read-ExactBytes $gzip $padding) }
+                $zeros=Read-ExactBytes $gzip 1024
+                if (@($zeros | Where-Object { $_ -ne 0 }).Count) { throw 'TAR内に余分な項目があります。' }
+                $buffer=New-Object byte[] 8192
+                while (($n=$gzip.Read($buffer,0,$buffer.Length)) -gt 0) {
+                    for ($i=0; $i -lt $n; $i++) { if ($buffer[$i] -ne 0) { throw 'TARの末尾に想定外のデータがあります。' } }
+                }
             }
         } finally { $gzip.Dispose(); $file.Dispose() }
-    } else { throw 'Return one .zip or .tar.gz archive per environment; plain txt is not accepted.' }
+    } else { throw '収集結果は ZIP または tar.gz を指定してください。' }
+    if($MetadataOnly){
+        $header=[regex]::Match([Text.Encoding]::UTF8.GetString($bytes),'\A---\r?\n(?s:.*?)\r?\n---\r?\nV\|2(?=\r?\n|\z)')
+        if($header.Success){return (Read-SnapshotDocument ($header.Value -split '\r?\n')).Metadata}
+        return (Read-SnapshotDocument (Read-ArchiveSnapshot $Path)).Metadata
+    }
     $utf8=New-Object Text.UTF8Encoding $false,$true
     $lines=@($utf8.GetString($bytes).Split("`n") | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ -ne '' })
     if($null -ne $SnapshotBytes){$SnapshotBytes.Value=$bytes}
     return ,$lines
 }
+
+function Get-SnapshotCollectionTime($Metadata) {
+    if($Metadata.CollectedUTC -is [DateTime]){
+        $time=$Metadata.CollectedUTC
+        if($time.Kind -eq [DateTimeKind]::Unspecified){$time=[DateTime]::SpecifyKind($time,[DateTimeKind]::Utc)}
+        return [DateTimeOffset]::new($time)
+    }
+    return [DateTimeOffset]::Parse($Metadata.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::AssumeUniversal)
+}
+
+function Select-LatestEnvironmentResults([string[]]$Paths,[string[]]$Environments) {
+    $selected=@{}
+    foreach($path in $Paths){
+        $metadata=Read-ArchiveSnapshot $path -MetadataOnly
+        $name=$metadata.Environment
+        if($name -cnotin $Environments){throw "比較対象に指定されていない環境の収集結果です: $name / $path"}
+        $time=Get-SnapshotCollectionTime $metadata
+        $current=$selected[$name]
+        if(-not $current -or $time -gt $current.Time -or
+            ($time -eq $current.Time -and [string]::CompareOrdinal($path,$current.Path) -gt 0)){
+            $selected[$name]=[pscustomobject]@{Environment=$name;Path=$path;Time=$time}
+        }
+    }
+    foreach($name in ($Environments | Select-Object -Unique)){
+        if($selected.ContainsKey($name)){ $selected[$name] }
+    }
+}
 function Read-SnapshotDocument([string[]]$Lines) {
     if ($Lines.Count -lt 4 -or $Lines[0] -cne '---') {
-        throw 'Snapshot must begin with JSON front matter. Recollect with the current tool version.'
+        throw '収集結果の先頭にJSONヘッダーがありません。現在のツールで再収集してください。'
     }
     $end = [Array]::IndexOf($Lines,'---',1)
     if ($end -lt 2 -or $end + 1 -ge $Lines.Count -or $Lines[$end + 1] -cne 'V|2') {
-        throw 'Invalid snapshot front matter or record version.'
+        throw '収集結果のヘッダーまたはレコードの形式が無効です。'
     }
     $json = ($Lines[1..($end - 1)] -join "`n").Trim()
-    if (-not $json.StartsWith('{')) { throw 'Snapshot front matter must be a JSON object.' }
+    if (-not $json.StartsWith('{')) { throw '収集結果のヘッダーにはJSONオブジェクトが必要です。' }
     $metadata = ConvertFrom-Json -InputObject $json -ErrorAction Stop
     if ($metadata.Environment -isnot [string] -or $metadata.Environment -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*\z' -or
         $metadata.PlanId -isnot [string] -or $metadata.PlanId -cnotmatch '^[0-9A-F]{64}\z') {
-        throw 'Invalid snapshot environment or collection plan ID.'
+        throw '収集結果の環境IDまたは収集条件IDが無効です。'
     }
     if ($metadata.Scopes -isnot [array] -or @($metadata.Scopes | Where-Object { $_ -cnotin @('ddl','data','files','s3') }).Count) {
-        throw 'Invalid snapshot collection scopes.'
+        throw '収集結果の対象範囲が無効です。'
     }
     $scopePattern = if ($metadata.Environment -ceq 'LOCAL') { '^(?:ddl,data(?:,files)?(?:,s3)?|files(?:,s3)?|s3)$' } else { '^ddl,data(?:,files)?(?:,s3)?$' }
-    if (($metadata.Scopes -join ',') -cnotmatch $scopePattern) { throw 'Invalid snapshot collection scopes.' }
+    if (($metadata.Scopes -join ',') -cnotmatch $scopePattern) { throw '収集結果の対象範囲が無効です。' }
     if ($metadata.PSObject.Properties['FileDirectoriesCollected']) {
         if ($metadata.FileDirectoriesCollected -isnot [bool] -or ($metadata.FileDirectoriesCollected -and ($metadata.Environment -ceq 'LOCAL' -or 'files' -notin $metadata.Scopes))) {
-            throw 'Invalid directory collection metadata.'
+            throw 'フォルダ収集の記録が無効です。'
         }
     }
     if ($metadata.CollectedUTC -isnot [DateTime]) {
-        if ($metadata.CollectedUTC -isnot [string] -or -not $metadata.CollectedUTC.Trim()) { throw 'Missing snapshot collection timestamp.' }
-        [void][DateTimeOffset]::Parse($metadata.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture)
+        if ($metadata.CollectedUTC -isnot [string] -or -not $metadata.CollectedUTC.Trim()) { throw '収集日時の記録がありません。' }
+        $time=[DateTimeOffset]::MinValue
+        if(-not [DateTimeOffset]::TryParse($metadata.CollectedUTC,[Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal,[ref]$time)){throw '収集日時の形式が無効です。'}
     }
     $recordStart = $end + 2
     $records = New-Object string[] ($Lines.Count - $recordStart)
@@ -105,40 +151,40 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
     $unicode=New-Object Text.UnicodeEncoding $false,$false,$true
     foreach ($line in $Lines) {
         if ($line.StartsWith('U|',[StringComparison]::Ordinal)) {
-            if ($line -cnotmatch '\AU\|([FSZ]\|(?:[0-9A-F]{4})+)\|(-?[0-9]{1,12})\z') { throw 'Malformed asset timestamp record.' }
+            if ($line -cnotmatch '\AU\|([FSZ]\|(?:[0-9A-F]{4})+)\|(-?[0-9]{1,12})\z') { throw '資材日時のレコード形式が無効です。' }
             $modifiedTimes.Add($Matches[1],[long]$Matches[2])
             continue
         }
         if ($line.StartsWith('B|')) {
-            if ($line -cnotmatch '^B\|[DMTLFSI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw 'Malformed body chunk.' }
+            if ($line -cnotmatch '^B\|[DMTLFSI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw '本文の分割データの形式が無効です。' }
             $p=$line.Split('|'); $id=$p[1]+'|'+$p[2]+'|'+$p[3]; $sequence=[int]::Parse($p[4])
             if (-not $chunks.ContainsKey($id)) { $chunks[$id]=New-Object 'Collections.Generic.SortedDictionary[int,string]' }
             if ($chunks[$id].ContainsKey($sequence)) {
-                if ($chunks[$id][$sequence] -cne $p[5]) { throw 'Conflicting duplicate body chunks.' }
+                if ($chunks[$id][$sequence] -cne $p[5]) { throw '本文の分割データが重複し、内容が一致しません。' }
             } else { $chunks[$id].Add($sequence,$p[5]) }
             continue
         }
-        if ($line -cnotmatch '^[DMTLFRSZI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw 'Malformed snapshot record.' }
+        if ($line -cnotmatch '^[DMTLFRSZI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw '収集結果のレコード形式が無効です。' }
         $p=$line.Split('|'); $id=$line
         $name=$unicode.GetString((Convert-HexBytes $p[1]))
         if ($p[0] -ne 'M') {
             $uid=if ($p[0] -in @('S','Z')) { 'S3|'+$p[1] } else { $p[0]+'|'+$p[1] }
-            if (-not $unique.Add($uid)) { throw "Duplicate object record: $name" }
+            if (-not $unique.Add($uid)) { throw "資材のレコードが重複しています: $name" }
         }
         $r=[pscustomobject]@{ Kind=$p[0]; Key=$p[1]; Name=$name; Hash=$p[2]; Identity=$id; Body=$null }
         $records.Add($r)
         if (-not $byIdentity.ContainsKey($id)) { $byIdentity[$id]=$r }
     }
     foreach ($id in $chunks.Keys) {
-        if (-not $byIdentity.ContainsKey($id)) { throw 'Body without a manifest record.' }
+        if (-not $byIdentity.ContainsKey($id)) { throw '本文に対応する資材のレコードがありません。' }
         $text=New-Object Text.StringBuilder
         $expected=1
         foreach ($part in $chunks[$id].GetEnumerator()) {
-            if ($part.Key -ne $expected) { throw 'Missing body chunk.' }
+            if ($part.Key -ne $expected) { throw '本文の分割データの一部がありません。' }
             [void]$text.Append($part.Value); $expected++
         }
         $body=Convert-HexBytes $text.ToString()
-        if ((Get-ContentHash $body) -cne $byIdentity[$id].Hash) { throw "Body checksum mismatch: $($byIdentity[$id].Name)" }
+        if ((Get-ContentHash $body) -cne $byIdentity[$id].Hash) { throw "本文のチェックサムが一致しません: $($byIdentity[$id].Name)" }
         $byIdentity[$id].Body=$body
     }
     $matchedTimes=0
@@ -153,24 +199,24 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
         $textAsset=(Test-TextAsset $r.Name) -or (Test-TextAsset $logical)
         $required=$r.Kind -in @('D','M','T','L','I') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
-        if ($required -and $null -eq $body) { throw "Required body is missing: $($r.Name)" }
+        if ($required -and $null -eq $body) { throw "必要な本文がありません: $($r.Name)" }
         $archive=$r.Kind -in @('F','S') -and ($r.Name -match '(?i)\.(jar|zip)\z' -or $logical -match '(?i)\.(jar|zip)\z')
         $renamedBody=$AdditionalBodySources -and $AdditionalBodySources.Contains($r.Kind+'|'+$r.Name)
-        if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "Unexpected body for a hash-only asset: $($r.Name)" }
+        if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "ハッシュのみ収集する資材に本文が含まれています: $($r.Name)" }
         $r.Body=$body
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
-        if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw 'Invalid 0-byte S3 marker.' }
-        if ($r.Kind -eq 'R' -and ($r.Name -cnotmatch '\A[a-z][a-z0-9_]*/[\s\S]+/\z' -or $r.Hash -cne $emptyHash)) { throw 'Invalid FILE directory record.' }
+        if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw '0バイトのS3マーカーの形式が無効です。' }
+        if ($r.Kind -eq 'R' -and ($r.Name -cnotmatch '\A[a-z][a-z0-9_]*/[\s\S]+/\z' -or $r.Hash -cne $emptyHash)) { throw 'FILEのフォルダレコードが無効です。' }
     }
-    if ($matchedTimes -ne $modifiedTimes.Count) { throw 'Asset timestamp without a matching file or object.' }
+    if ($matchedTimes -ne $modifiedTimes.Count) { throw '資材日時に対応するファイルまたはオブジェクトがありません。' }
     $tables=@($records | Where-Object { $_.Kind -in @('M','T','L') } | Select-Object -ExpandProperty Key -Unique)
     foreach ($key in $tables) {
         $counts=@($records | Where-Object { $_.Key -ceq $key -and $_.Kind -eq 'T' })
         $metadata=@($records | Where-Object { $_.Key -ceq $key -and $_.Kind -eq 'L' })
         $rows=@($records | Where-Object { $_.Key -ceq $key -and $_.Kind -eq 'M' })
-        if ($counts.Count -ne 1 -or $metadata.Count -ne 1) { throw 'A DML table needs exactly one row count and column map.' }
+        if ($counts.Count -ne 1 -or $metadata.Count -ne 1) { throw 'DMLのテーブルには行数と列情報のレコードが1つずつ必要です。' }
         $countText=$unicode.GetString($counts[0].Body)
-        if ($countText -notmatch '^[0-9]+$' -or [long]::Parse($countText) -ne $rows.Count) { throw 'DML row count does not match collected rows.' }
+        if ($countText -notmatch '^[0-9]+$' -or [long]::Parse($countText) -ne $rows.Count) { throw 'DMLの行数が収集したレコード数と一致しません。' }
     }
     return [pscustomobject]@{ Records=$records.ToArray(); ByIdentity=$byIdentity; ModifiedTimes=$modifiedTimes }
 }

@@ -144,7 +144,7 @@ function Compare-Case([string]$Name,[int]$Code,[string[]]$Files,[switch]$Without
     Get-TestComparisonReport $reports
 }
 $report=Compare-Case 'equal' 0 $equal
-if((Get-Content -Raw -LiteralPath (Join-Path $output 'equal/run.log')).Contains('collection destination differs')){
+if((Get-Content -Raw -LiteralPath (Join-Path $output 'equal/run.log')).Contains('の収集先が')){
     throw 'Matching collection destinations produced a warning.'
 }
 $savedReference=Join-Path (Split-Path $report -Parent) 'snapshots'
@@ -173,19 +173,14 @@ if($commonFolder.C -cne '（あり）' -or $commonFolder.E -cne '（あり）' -
 $it1=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT1）'})[0]
 $it2=@($rows|Where-Object{$_.B -ceq 'app/conf/app.conf（IT2）'})[0]
 if($it1.C -ceq $it2.C -or $it1.F -cne '（点検対象外）' -or $it2.E -cne '（点検対象外）'){throw 'Different release expectations were not isolated by environment.'}
-$sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-if($sheet.SelectSingleNode("//*[local-name()='c' and @r='K6']").InnerText -cne 'IT3'){
-    throw 'The configured IT3 environment was omitted from the report.'
-}
-$timestamp=$sheet.SelectSingleNode("//*[local-name()='c' and @r='H$($it1.Index)']")
-$expectedDate=[DateTimeOffset]::FromUnixTimeSeconds(1760000000).UtcDateTime.AddHours(9)
-if($timestamp.InnerText -notmatch '^[0-9]+([.][0-9]+)?$' -or [Math]::Abs(([DateTime]::FromOADate([double]$timestamp.InnerText)-$expectedDate).TotalSeconds) -gt 1){throw 'The mapped row lost the deployed file timestamp.'}
-$inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
-if(-not $inputs.DocumentElement.InnerText.Contains('環境別の配置パス') -or -not $inputs.DocumentElement.InnerText.Contains('variants/app-it1.tmpl')){throw 'The report omitted the source-to-destination mapping.'}
-$samePaths=@($inputs.SelectNodes("//*[local-name()='row']")|Where-Object{
-    @($_.SelectNodes("*[local-name()='c']")|Where-Object{$_.InnerText -ceq 'it1-only.conf'}).Count -eq 2
-})
-if($samePaths.Count -ne 1){throw 'The input sheet omitted the same-path mapping.'}
+$releaseReport=Read-TestHtmlReport $report
+if(-not $releaseReport.SelectSingleNode('//th[@data-environment="IT3"]')){throw 'The configured IT3 environment was omitted from the report.'}
+$expectedDate=[DateTimeOffset]::FromUnixTimeSeconds(1760000000).UtcDateTime.AddHours(9).ToString('yyyy-MM-dd HH:mm:ss')
+if($it1.Timestamps.IT1 -cne $expectedDate){throw 'The mapped row lost the deployed file timestamp.'}
+$inputs=$releaseReport.SelectSingleNode('//section[@id="inputs-view"]')
+if(-not $inputs.InnerText.Contains('環境別の配置パス') -or -not $inputs.InnerText.Contains('variants/app-it1.tmpl')){throw 'The report omitted the source-to-destination mapping.'}
+$samePaths=@($inputs.SelectNodes('.//tr') | Where-Object {$_.SelectNodes('./td[.="it1-only.conf"]').Count -eq 2})
+if($samePaths.Count -ne 1){throw 'The report omitted the same-path mapping.'}
 
 $directoryReport=Compare-Case 'git-directory-presence' 1 $directoryChanges
 $directoryRows=@(Get-ReportRows $directoryReport)
@@ -222,29 +217,29 @@ $changedIt2.Collect_FileRoots=@{app=@{Path='/srv/app-new';Recursive=$true}}
 $changedIt2.Collect_S3Roots=@{assets='s3://new-bucket/next-release/'}
 Save-Config $changedIt2
 $warningReport=Compare-Case 'changed-destinations' 0 $equal
-if(-not $warningReport){throw 'Collection destination warnings prevented Excel output.'}
+if(-not $warningReport){throw 'Collection destination warnings prevented HTML output.'}
 $warningLog=Get-Content -Raw -LiteralPath (Join-Path $output 'changed-destinations/run.log')
 $expectedWarnings=@(
-    "Common_DBServer. Collected: 'sql'. Configured: 'sql-new'."
-    "Common_DBName. Collected: 'app'. Configured: 'app-new'."
-    "Collect_FileRoots.app. Collected: '/srv/app'. Configured: '/srv/app-new'."
-    "Collect_S3Roots.assets. Collected: 's3://sample-bucket/releases/'. Configured: 's3://new-bucket/next-release/'."
+    "Common_DBServer の設定と異なります。収集時: 'sql'。現在: 'sql-new'。"
+    "Common_DBName の設定と異なります。収集時: 'app'。現在: 'app-new'。"
+    "Collect_FileRoots.app の設定と異なります。収集時: '/srv/app'。現在: '/srv/app-new'。"
+    "Collect_S3Roots.assets の設定と異なります。収集時: 's3://sample-bucket/releases/'。現在: 's3://new-bucket/next-release/'。"
 )
 foreach($warning in $expectedWarnings){
-    if(-not $warningLog.Contains("IT2 collection destination differs for $warning") -or -not $warningLog.Contains('Recollect IT2')){
+    if(-not $warningLog.Contains("IT2 の収集先が $warning") -or -not $warningLog.Contains('IT2 を再収集してください')){
         throw "Missing collection destination warning: $warning"
     }
 }
-if($warningLog -match '(IT1|IT3) collection destination differs'){throw 'A warning was attributed to an unchanged environment.'}
-$warningInput=Read-XlsxXml $warningReport 'xl/worksheets/sheet2.xml'
-if($warningInput.DocumentElement.InnerText -match 'app-new|new-bucket'){throw 'The report replaced the captured source with the configured destination.'}
+if($warningLog -match '(IT1|IT3) の収集先が'){throw 'A warning was attributed to an unchanged environment.'}
+$warningInput=(Read-TestHtmlReport $warningReport).SelectSingleNode('//section[@id="inputs-view"]')
+if($warningInput.InnerText -match 'app-new|new-bucket'){throw 'The report replaced the captured source with the configured destination.'}
 Save-Config $originalIt2
 
 $local.Compare_FileSets.app.PathMapping['ITT2']=@{'not-collected.conf'='conf/typo.conf'}
 Save-Config $local
 $invalidReport=Compare-Case 'unknown-mapping-environment' 2 $equal
 $invalidLog=(Get-Content -Raw -LiteralPath (Join-Path $output 'unknown-mapping-environment/run.log')) -replace '\r?\n',''
-if($invalidReport -or -not $invalidLog.Contains("No environment config matches 'ITT2' in Compare_FileSets.app.PathMapping")){
+if($invalidReport -or -not $invalidLog.Contains("Compare_FileSets.app.PathMapping の環境 'ITT2' に対応する設定がありません")){
     throw 'An unknown PathMapping environment was not rejected before local collection.'
 }
 $local.Compare_FileSets.app.PathMapping.Remove('ITT2')
@@ -291,7 +286,7 @@ $local.Compare_FileSets.app.Remove('Recursive')
 $local.Compare_FileSets.app.Exclude+=@('another-draft.txt')
 Save-Config $local
 Compare-Case 'stale-local' 2 $equal -ReferenceDirectory $savedReference
-if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'stale-local/run.log')) -replace '\r?\n','').Contains('Exclude or PathMapping settings changed')){
+if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'stale-local/run.log')) -replace '\r?\n','').Contains('Exclude、PathMapping、PathAliases の設定が変更')){
     throw 'A snapshot captured with different release rules was accepted.'
 }
 foreach($invalid in @(
@@ -315,7 +310,7 @@ $local.Compare_FileSets.app.PathMapping.IT1['variants/app-it1.tmpl']='conf/renam
 $local.Compare_FileSets.app.PathMapping.IT1['variants/missing.conf']='conf/app.conf'
 Save-Config $local
 Compare-Case 'missing-source' 2 $equal
-if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'missing-source/run.log')) -replace '\r?\n','').Contains('PathMapping source not found')){
+if(-not ((Get-Content -Raw -LiteralPath (Join-Path $output 'missing-source/run.log')) -replace '\r?\n','').Contains('PathMapping の元ファイルが起点配下にありません')){
     throw 'A missing Git source was not diagnosed.'
 }
 Write-Host "PASS: FILE directory presence against Git, exact directory exclusion, FILE/S3 PathMapping, archive comparisons, capture reuse and config validation. Fixtures: $output"

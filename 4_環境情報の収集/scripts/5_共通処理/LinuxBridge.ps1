@@ -2,7 +2,7 @@
     $cfg=$Context.Config
     $sqlcmdPath=[string]$cfg['SqlcmdPath']
     if($sqlcmdPath -and -not $sqlcmdPath.StartsWith('/')){
-        throw 'Collect_SqlcmdPath must be an absolute path on the collection host.'
+        throw 'Collect_SqlcmdPath には収集先Linux上の絶対パスを指定してください。'
     }
     $runtime=Join-Path $Context.OutputDirectory ('linux-transfer-'+[Guid]::NewGuid().ToString('N'))
     $payload=Join-Path $runtime 'payload'
@@ -55,7 +55,7 @@
     [void](Write-PackageChecksums $payload)
     $archive=Join-Path $runtime 'payload.tar.gz'
     & tar.exe -czf $archive -C $payload .
-    if($LASTEXITCODE){throw 'Payload tar creation failed.'}
+    if($LASTEXITCODE){throw '収集用のtar.gzを作成できませんでした。'}
     $output=Join-Path ([IO.Path]::GetFullPath($Context.OutputDirectory)) ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.tar.gz')
     $runId=[Guid]::NewGuid().ToString('N')
     return @{

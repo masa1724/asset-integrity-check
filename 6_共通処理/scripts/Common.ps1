@@ -24,7 +24,7 @@ function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SH
 function Quote-Sql([string]$Value) { '[' + $Value.Replace(']', ']]') + ']' }
 function Literal-Sql([string]$Value) { "N'" + $Value.Replace("'", "''") + "'" }
 function Quote-Sh([string]$Value) {
-    if ($Value -match "[\r\n\x00]") { throw 'Control character in shell configuration.' }
+    if ($Value -match "[\r\n\x00]") { throw 'シェル用の設定に制御文字が含まれています。' }
     "'" + $Value.Replace("'", "'`"'`"'") + "'"
 }
 function Invoke-CheckSql([string]$Query, [string]$Server, [string]$Database, [string]$UserName = '', [string]$Password = '', [bool]$TrustServerCertificate = $false) {
@@ -37,10 +37,10 @@ function Invoke-CheckSql([string]$Query, [string]$Server, [string]$Database, [st
         $sqlArgs = @('-S', $Server, '-d', $Database, '-b', '-r', '1', '-h', '-1', '-y', '8000', '-w', '65535', '-x', '-f', '65001', '-l', '30', '-t', '600', '-i', $tmp, '-o', $out)
         if ($UserName) { $sqlArgs += @('-U', $UserName) } else { $sqlArgs += '-E' }
         Invoke-SqlCommand $sqlArgs $UserName $Password -TrustServerCertificate $TrustServerCertificate
-        if ($LASTEXITCODE -ne 0) { throw "sqlcmd failed ($LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) { throw "sqlcmd の実行に失敗しました（終了コード $LASTEXITCODE）。" }
         $lines = @([IO.File]::ReadAllLines($out, [Text.Encoding]::UTF8) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         foreach ($line in $lines) {
-            if ($line -cnotmatch '^[DMTLI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$' -and $line -cnotmatch '^B\|[DMTLI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw "Invalid SQL result: $line" }
+            if ($line -cnotmatch '^[DMTLI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$' -and $line -cnotmatch '^B\|[DMTLI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw "SQLの出力形式が無効です: $line" }
         }
         return $lines
     } finally { Remove-Item -LiteralPath $tmp, $out -Force -ErrorAction SilentlyContinue }
@@ -73,7 +73,7 @@ function Write-SnapshotZip([string]$Path, [string[]]$Lines) {
     } finally { $zip.Dispose() }
 }
 function Invoke-SqlCommand([string[]]$SqlArgs, [string]$UserName, [string]$Password, [bool]$TrustServerCertificate = $false) {
-    if ($UserName -and -not $Password) { throw 'SQL authentication requires Password in the selected environment config.' }
+    if ($UserName -and -not $Password) { throw 'SQL認証には対象環境の設定でパスワードを指定してください。' }
     if ($TrustServerCertificate) { $SqlArgs += '-C' }
     $oldPassword = $env:SQLCMDPASSWORD
     $oldStartup = $env:SQLCMDINI
@@ -81,7 +81,7 @@ function Invoke-SqlCommand([string[]]$SqlArgs, [string]$UserName, [string]$Passw
         $env:SQLCMDPASSWORD = if ($UserName) { $Password } else { $null }
         $env:SQLCMDINI = $null
         & sqlcmd @SqlArgs
-        if ($LASTEXITCODE -ne 0) { throw "sqlcmd failed ($LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) { throw "sqlcmd の実行に失敗しました（終了コード $LASTEXITCODE）。" }
     } finally { $env:SQLCMDPASSWORD = $oldPassword; $env:SQLCMDINI = $oldStartup }
 }
 function Get-ConfigKeyMap {
@@ -119,8 +119,8 @@ function ConvertFrom-EnvironmentConfig([Collections.IDictionary]$Data) {
     }
     foreach($key in $map.Keys){$public[$map[$key]]=$key}
     foreach($key in $Data.Keys){
-        $internal=if($public.ContainsKey($key)){$public[$key]}elseif($map.Contains($key)){$key}elseif($legacyAliases.ContainsKey($key)){$legacyAliases[$key]}else{throw "Unknown config key: $key"}
-        if($normalized.ContainsKey($internal)){throw "Conflicting config keys for $($map[$internal]). Keep only $($map[$internal])."}
+        $internal=if($public.ContainsKey($key)){$public[$key]}elseif($map.Contains($key)){$key}elseif($legacyAliases.ContainsKey($key)){$legacyAliases[$key]}else{throw "設定に不明なキーがあります: $key"}
+        if($normalized.ContainsKey($internal)){throw "$($map[$internal]) の設定が重複しています。$($map[$internal]) だけを指定してください。"}
         $normalized[$internal]=$Data[$key]
     }
     return $normalized
@@ -129,16 +129,16 @@ function Import-EnvironmentConfigData([string]$Path) {
     Normalize-EnvironmentConfig (ConvertFrom-EnvironmentConfig (Import-PowerShellDataFile $Path))
 }
 function Read-EnvironmentConfig([string]$Directory, [string]$Environment) {
-    if ($Environment -notmatch '^[A-Za-z][A-Za-z0-9_-]*$') { throw 'Invalid environment name.' }
+    if ($Environment -notmatch '^[A-Za-z][A-Za-z0-9_-]*$') { throw '環境名が無効です。' }
     $path = Join-Path $Directory ($Environment + '.psd1')
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Config not found: $path. Copy and edit the corresponding .example.psd1." }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "設定ファイルが見つかりません: $path。対応する .example.psd1 をコピーして設定してください。" }
     $cfg = Import-EnvironmentConfigData $path
-    if ($cfg.Name -cne $Environment) { throw 'Environment does not match config Common_EnvironmentId.' }
+    if ($cfg.Name -cne $Environment) { throw '環境名と設定の Common_EnvironmentId が一致しません。' }
     foreach ($key in @('Server','Database','User','Password')) {
-        if (-not $cfg.ContainsKey($key)) { throw "Required config entry is missing: $((Get-ConfigKeyMap)[$key])" }
+        if (-not $cfg.ContainsKey($key)) { throw "必須の設定がありません: $((Get-ConfigKeyMap)[$key])" }
     }
-    if (-not $cfg.Server -or -not $cfg.Database) { throw 'Common_DBServer and Common_DBName are required.' }
-    if ($cfg.User -and -not $cfg.Password) { throw 'Common_DBPassword is required when Common_DBUser is set.' }
+    if (-not $cfg.Server -or -not $cfg.Database) { throw 'Common_DBServer と Common_DBName を設定してください。' }
+    if ($cfg.User -and -not $cfg.Password) { throw 'Common_DBUser を指定する場合は Common_DBPassword も設定してください。' }
     return $cfg
 }
 function Resolve-ConfigPath([string]$Directory, [string]$Path) {
@@ -149,15 +149,15 @@ function Get-TargetScopes($Config) {
     $scopes=@('ddl','data')
     foreach($item in @(@{Flag='CollectFILE';Root='FileRoots';Scope='files'},@{Flag='CollectS3';Root='S3Roots';Scope='s3'})){
         $roots=if($Config.ContainsKey($item.Root)){$Config[$item.Root]}else{@{}}
-        if($roots -isnot [Collections.IDictionary]){throw "$((Get-ConfigKeyMap)[$item.Root]) must be a dictionary."}
+        if($roots -isnot [Collections.IDictionary]){throw "$((Get-ConfigKeyMap)[$item.Root]) はハッシュテーブルで指定してください。"}
         if($Config.ContainsKey($item.Flag)){
             # Legacy flags take precedence so existing disabled roots stay disabled.
-            if($Config[$item.Flag] -isnot [bool]){throw "$((Get-ConfigKeyMap)[$item.Flag]) must be true or false."}
+            if($Config[$item.Flag] -isnot [bool]){throw "$((Get-ConfigKeyMap)[$item.Flag]) は真偽値で指定してください。"}
             $enabled=$Config[$item.Flag]
         }else{$enabled=$roots.Count -gt 0}
         if($enabled){$scopes+=$item.Scope}
     }
-    if($Config.Platform -eq 'Windows' -and $scopes.Count -gt 2){throw 'The Windows collector supports DB collection only. Use empty Collect_FileRoots/Collect_S3Roots, or a Linux collector.'}
+    if($Config.Platform -eq 'Windows' -and $scopes.Count -gt 2){throw 'Windowsでの収集対象はDBです。Collect_FileRoots・Collect_S3Roots を空にするか、Linuxで収集してください。'}
     return $scopes
 }
 function Get-BytesSha([byte[]]$Bytes) {
@@ -187,13 +187,13 @@ function Get-LocalPlanId($Config) {
 }
 function Assert-Package([string]$Directory) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Directory 'checksums.txt'))) {
-        if ($line -notmatch '^([0-9A-F]{64})  ((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+)$') { throw 'Invalid package checksum list.' }
+        if ($line -notmatch '^([0-9A-F]{64})  ((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+)$') { throw '収集パッケージのチェックサム一覧が無効です。' }
         $expectedHash=$Matches[1]; $relative=$Matches[2]
-        if (@($relative.Split('/') | Where-Object { $_ -in @('.','..') }).Count) { throw 'Invalid package checksum path.' }
-        if ((Get-Sha (Join-Path $Directory $relative)) -ne $expectedHash) { throw "Package file changed: $relative" }
+        if (@($relative.Split('/') | Where-Object { $_ -in @('.','..') }).Count) { throw '収集パッケージのチェックサム一覧に無効なパスがあります。' }
+        if ((Get-Sha (Join-Path $Directory $relative)) -ne $expectedHash) { throw "収集パッケージ内のファイルが変更されています: $relative" }
     }
     $id = [IO.File]::ReadAllText((Join-Path $Directory 'package.id')).Trim()
-    if ((Get-Sha (Join-Path $Directory 'checksums.txt')) -ne $id) { throw 'Package identity mismatch.' }
+    if ((Get-Sha (Join-Path $Directory 'checksums.txt')) -ne $id) { throw '収集パッケージの識別値が一致しません。' }
     return $id
 }
 function Write-PackageChecksums([string]$Directory) {

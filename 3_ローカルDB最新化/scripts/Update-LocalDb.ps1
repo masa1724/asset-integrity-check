@@ -14,12 +14,12 @@ $oldEncoding = [Console]::OutputEncoding
 $temp = $null
 try {
     Write-TaskProgress 'ローカルDB最新化' '設定とGitコミットを確認しています' 1 5
-    if ($Environment -cne 'LOCAL') { throw 'DB updates are allowed only for -Environment LOCAL.' }
+    if ($Environment -cne 'LOCAL') { throw 'DB最新化は -Environment LOCAL でのみ実行できます。' }
     $cfg = Read-EnvironmentConfig $ConfigDirectory $Environment
-    if ($cfg.Platform -ne 'Windows' -or $cfg.Role -ne 'Reference') { throw 'LOCAL must be a Windows reference database.' }
+    if ($cfg.Platform -ne 'Windows' -or $cfg.Role -ne 'Reference') { throw 'LOCAL にはWindows上の比較専用DBを設定してください。' }
     $hostName = ($cfg.Server -replace '^(tcp:|lpc:)', '').Split('\')[0].Split(',')[0]
     $allowed = @('.', '(local)', '(localdb)', 'localhost', '127.0.0.1', '::1', '[::1]', [Environment]::MachineName)
-    if ($hostName -notin $allowed) { throw 'LOCAL Server must refer to this Windows machine.' }
+    if ($hostName -notin $allowed) { throw 'LOCAL の接続先は、このWindowsを指す必要があります。' }
     $rebuildSql = New-RebuildSql $cfg
     $git = Get-GitContext (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
     $scripts = @(Resolve-LocalDbUpdateScripts $git.Root $git.Commit $cfg.UpdateScripts)
@@ -34,7 +34,7 @@ try {
         $reader = New-Object IO.StreamReader (New-Object IO.MemoryStream (,$bytes)), ([Text.Encoding]::UTF8), $true
         try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
         # Scripts are trusted application SQL; switching connections / databases is unsupported.
-        if ($text -match '(?im)^\s*(?::|!!|USE\b)') { throw "SQLCMD directives and USE are unsupported in local updates: $path" }
+        if ($text -match '(?im)^\s*(?::|!!|USE\b)') { throw "ローカルDBの最新化SQLには SQLCMD ディレクティブや USE を指定できません: $path" }
         $prepared += [pscustomobject]@{ Path=$path; Bytes=$bytes }
     }
     Set-LocalMetadata $ConfigDirectory 'DbUpdate' @{Status='Updating';GitCommit=$git.Commit;ResolvedScripts=@($prepared|ForEach-Object{$_.Path})}
@@ -56,7 +56,7 @@ try {
     }
     Write-TaskProgress 'ローカルDB最新化' '適用結果を確認・記録しています' 5 5
     $endGit = Get-GitContext $git.Root
-    if ($endGit.Commit -cne $git.Commit) { throw 'Git commit changed during update.' }
+    if ($endGit.Commit -cne $git.Commit) { throw 'DB最新化の途中でGitのコミットが変更されました。' }
     $state = @{Status='Success';GitCommit=$git.Commit;PlanSHA256=(Get-LocalPlanId $cfg);UpdatedUTC=[DateTime]::UtcNow.ToString('o');AppliedScripts=@($prepared|ForEach-Object{$_.Path})}
     Set-LocalMetadata $ConfigDirectory 'DbUpdate' $state
     Write-TaskProgress 'ローカルDB最新化' '完了しました' 5 5

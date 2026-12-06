@@ -5,21 +5,21 @@ export LC_ALL=C
 export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
-trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
+trap 'printf "MC_ERROR: Linux収集に失敗しました（%s 行目）。\n" "$LINENO" >&2' ERR
 for tool in sha256sum iconv od tr find sort cmp stat mktemp sed grep cut date cp mv tar gzip; do
-    command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
+    command -v "$tool" >/dev/null || { printf 'MC_ERROR: 必要なコマンドが見つかりません: %s\n' "$tool"; exit 2; }
 done
 sha256sum --status -c checksums.txt
 package_id=$(tr -d '\r\n' < package.id)
 [[ $(sha256sum checksums.txt | cut -d' ' -f1) == "${package_id,,}" ]]
-environment=${1:?Specify environment, for example IT1}
+environment=${1:?環境IDを指定してください（例 IT1）}
 [[ $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ && $environment != LOCAL ]]
 source "./config/$environment.env"
 [[ $ENV_NAME == "$environment" ]]
 sqlcmd_bin=${COLLECT_SQLCMD_PATH:-}
 if [[ -n $sqlcmd_bin ]]; then
     if [[ $sqlcmd_bin != /* || ! -f $sqlcmd_bin || ! -x $sqlcmd_bin ]]; then
-        printf 'MC_ERROR: Collect_SqlcmdPath must identify an executable file on Linux: %s\n' "$sqlcmd_bin" >&2
+        printf 'MC_ERROR: Collect_SqlcmdPath に収集先Linux上の実行可能なファイルを指定してください: %s\n' "$sqlcmd_bin" >&2
         exit 2
     fi
 elif command -v sqlcmd >/dev/null 2>&1; then
@@ -32,15 +32,15 @@ else
         fi
     done
     if [[ -z $sqlcmd_bin ]]; then
-        printf 'MC_ERROR: missing sqlcmd. Set Collect_SqlcmdPath to its absolute path on the collection host.\n' >&2
+        printf 'MC_ERROR: sqlcmd が見つかりません。Collect_SqlcmdPath に収集先Linux上の絶対パスを指定してください。\n' >&2
         exit 2
     fi
 fi
 scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
-case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
+case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: 収集範囲が無効です。\n' >&2; exit 2;; esac
 if [[ ,$scopes, == *,s3,* ]]; then
     for tool in aws awk rm wc; do
-        command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
+        command -v "$tool" >/dev/null || { printf 'MC_ERROR: 必要なコマンドが見つかりません: %s\n' "$tool"; exit 2; }
     done
 fi
 [[ ${ASSET_CHECK_RUN_ID:-} =~ ^[a-f0-9]{32}$ && -n ${ASSET_CHECK_RUN_ROOT:-} ]]
@@ -63,7 +63,7 @@ fi
 case "${DB_TRUST_SERVER_CERTIFICATE-0}" in
     0) ;;
     1) connection_options+=(-C);;
-    *) printf 'MC_ERROR: invalid DB_TRUST_SERVER_CERTIFICATE\n' >&2; exit 2;;
+    *) printf 'MC_ERROR: DB_TRUST_SERVER_CERTIFICATE の値が無効です。\n' >&2; exit 2;;
 esac
 unset SQLCMDINI
 hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
@@ -86,7 +86,7 @@ aliased_path() {
         if [[ -n $pattern && -n $relative && $relative != */ && $relative =~ $pattern ]]; then
             candidate=${destinations[index]}
             if [[ -n $destination && $destination != "$candidate" ]]; then
-                printf 'Conflicting PathAliases for %s/%s: %s, %s\n' "$id" "$relative" "$destination" "$candidate" >&2
+                printf 'PathAliases で %s/%s に複数の照合名が指定されています: %s、%s\n' "$id" "$relative" "$destination" "$candidate" >&2
                 return 2
             fi
             destination=$candidate
@@ -122,14 +122,14 @@ collect_sql() {
         sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' > "$work/$name"; then
         local -a pipeline_status=("${PIPESTATUS[@]}")
         if (( pipeline_status[1] != 0 )); then
-            printf 'MC_ERROR: could not save SQL records while collecting %s (exit %s)\n' "$name" "${pipeline_status[1]}" >&2
+            printf 'MC_ERROR: %s のSQL出力を保存できませんでした（終了コード %s）。\n' "$name" "${pipeline_status[1]}" >&2
             exit "${pipeline_status[1]}"
         fi
-        printf 'MC_ERROR: sqlcmd failed while collecting %s (exit %s)\n' "$name" "${pipeline_status[0]}" >&2
+        printf 'MC_ERROR: %s の収集中に sqlcmd が失敗しました（終了コード %s）。\n' "$name" "${pipeline_status[0]}" >&2
         exit "${pipeline_status[0]}"
     fi
     if grep -Ev '^([DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}|B\|[DMTLI]\|([0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|([0-9A-F]{2})*)$' "$work/$name"; then
-        printf 'MC_ERROR: invalid SQL output\n' >&2; exit 2
+        printf 'MC_ERROR: SQL出力のレコード形式が無効です。\n' >&2; exit 2
     fi
     cat "$work/$name" >> "$work/records"
 }

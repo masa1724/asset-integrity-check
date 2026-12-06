@@ -2,7 +2,7 @@
     # CICD.psd1にコピーして編集。起動時の-Environment CICDに対応します。
 
     # ===== 共通設定（Common_：全機能から使用） =====
-    # 環境IDはファイル名と一致する半角英字始まりの英数字・_・-。Excelの環境名にも使用します。
+    # 環境IDはファイル名と一致する半角英字始まりの英数字・_・-。レポートの環境名にも使用します。
     Common_EnvironmentId = 'CICD'
     Common_Platform = 'Windows'
     # CI/CD環境から接続できるSQL Server・DB。収集操作だけを行います。
@@ -15,7 +15,7 @@
     Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
-    # 空の起点は点検対象外（Excelではグレー）。Windows収集はDBのみです。
+    # 空の起点は点検対象外です。Windows収集はDBのみです。
     Collect_FileRoots = @{}
     Collect_S3Roots = @{}
     # スキーマ・DMLテーブルは、収集時に同じ1_設定配下のLOCAL.psd1から読み取ります。

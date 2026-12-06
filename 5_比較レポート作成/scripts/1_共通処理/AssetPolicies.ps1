@@ -1,4 +1,4 @@
-function Get-SnapshotInputMetadata($Snapshot) {
+﻿function Get-SnapshotInputMetadata($Snapshot) {
     foreach($record in $Snapshot.Records){
         if($record.Kind -ceq 'I'){
             [Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
@@ -11,7 +11,7 @@ function Get-SnapshotAssetPolicies($Snapshot) {
     foreach($info in (Get-SnapshotInputMetadata $Snapshot)){
         if($info.Type -eq 'LocalSource'){
             $recursive=if($info.PSObject.Properties['Recursive']){$info.Recursive}else{$true}
-            if($recursive -isnot [bool]){throw 'Invalid captured Recursive value.'}
+            if($recursive -isnot [bool]){throw '収集済みデータの Recursive の値が無効です。'}
             $policies[$info.Scope+'|'+$info.Id]=@{Recursive=$recursive;Aliases=@{};ExcludedPaths=@();ExcludedTrees=@();RulesHash=''}
         }elseif($info.Type -eq 'Environment'){
             foreach($scope in @(@{Scope='files';Roots='FileRoots';Flags='FileRecursive';Rules='FileRulesSHA256'},@{Scope='s3';Roots='S3Roots';Flags='S3Recursive';Rules='S3RulesSHA256'})){
@@ -19,11 +19,11 @@ function Get-SnapshotAssetPolicies($Snapshot) {
                 foreach($root in $info.($scope.Roots).PSObject.Properties){
                     $recursive=$true
                     if($info.PSObject.Properties[$scope.Flags] -and $info.($scope.Flags).PSObject.Properties[$root.Name]){$recursive=$info.($scope.Flags).($root.Name)}
-                    if($recursive -isnot [bool]){throw 'Invalid captured root Recursive value.'}
+                    if($recursive -isnot [bool]){throw '収集起点の Recursive の記録が無効です。'}
                     $rulesHash=''
                     if($info.PSObject.Properties[$scope.Rules] -and $info.($scope.Rules).PSObject.Properties[$root.Name]){
                         $rulesHash=$info.($scope.Rules).($root.Name)
-                        if($rulesHash -isnot [string] -or $rulesHash -cnotmatch '^[0-9A-F]{64}$'){throw 'Invalid captured root selection hash.'}
+                        if($rulesHash -isnot [string] -or $rulesHash -cnotmatch '^[0-9A-F]{64}$'){throw '収集起点の設定ハッシュが無効です。'}
                     }
                     $policies[$scope.Scope+'|'+$root.Name]=@{Recursive=$recursive;Aliases=@{};ExcludedPaths=@();ExcludedTrees=@();RulesHash=$rulesHash}
                 }
@@ -95,14 +95,20 @@ function Test-AssetInCollectionScope($Policies,[string]$Scope,[string]$Name,[swi
 function Assert-SnapshotAssetPolicies($Actual,$Configured,[string]$Environment) {
     $keys=@(@($Actual.Keys)+@($Configured.Keys)|Sort-Object -Unique)
     foreach($key in $keys){
-        if(-not $Actual.ContainsKey($key) -or -not $Configured.ContainsKey($key)){throw "Collection root ID changed for $key. Recollect $Environment with its current config."}
-        if($Actual[$key].Recursive -ne $Configured[$key].Recursive){throw "Recursive changed for $key. Recollect $Environment with its current config."}
-        if($Actual[$key].RulesHash -cne $Configured[$key].RulesHash){throw "PathAliases or exclusions changed for $key. Recollect $Environment with its current config."}
+        if(-not $Actual.ContainsKey($key) -or -not $Configured.ContainsKey($key)){throw "収集起点のIDが変更されています: $key。$Environment を現在の設定で再収集してください。"}
+        if($Actual[$key].Recursive -ne $Configured[$key].Recursive){throw "Recursive の設定が変更されています: $key。$Environment を現在の設定で再収集してください。"}
+        if($Actual[$key].RulesHash -cne $Configured[$key].RulesHash){throw "PathAliases または除外設定が変更されています: $key。$Environment を現在の設定で再収集してください。"}
     }
 }
 
 function Convert-SnapshotAssetAliases($Snapshot,$Policies,[string]$Environment) {
-    if(-not @($Policies.Values | Where-Object {$_.Aliases.Count} | Select-Object -First 1).Count){return}
+    $destinations=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach($key in $Policies.Keys){
+        foreach($path in $Policies[$key].Aliases.Values){
+            [void]$destinations.Add($key+'/'+$path)
+        }
+    }
+    if(-not $destinations.Count){return}
 
     $seen=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
     $identities=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -114,7 +120,7 @@ function Convert-SnapshotAssetAliases($Snapshot,$Policies,[string]$Environment) 
             $name=if($record.Kind -ceq 'Z'){$original}else{Get-AssetLogicalName $Policies $scope $original}
             $identity=$scope+'|'+$name
             if($seen.ContainsKey($identity)){
-                throw "PathAliases collision in $Environment for '$name': '$($seen[$identity])', '$original'."
+                throw "$Environment の PathAliases で照合名 '$name' が重複しています: '$($seen[$identity])', '$original'"
             }
             $seen.Add($identity,$original)
             $oldKey=$record.Kind+'|'+$record.Key
@@ -126,6 +132,11 @@ function Convert-SnapshotAssetAliases($Snapshot,$Policies,[string]$Environment) 
             if($Snapshot.ModifiedTimes.ContainsKey($oldKey)){$times.Add(($record.Kind+'|'+$record.Key),$Snapshot.ModifiedTimes[$oldKey])}
         }
         if(-not $identities.ContainsKey($record.Identity)){$identities.Add($record.Identity,$record)}
+    }
+    foreach($identity in $destinations){
+        if($seen.ContainsKey($identity) -and $identity.Substring($identity.IndexOf('|')+1) -ceq $seen[$identity]){
+            Write-Warning -WarningAction Continue "$Environment の収集結果には PathAliases の読み替え前のファイルがありません。読み替え後の名前 '$($seen[$identity])' が存在します。この名前で比較を続けます。"
+        }
     }
     $Snapshot.ByIdentity=$identities
     $Snapshot.ModifiedTimes=$times
@@ -145,7 +156,7 @@ function Write-CollectionDestinationWarnings($Snapshot,$Config) {
             $captured=$info.PSObject.Properties[$key]
             $configured=$Config[$key]
             if($captured -and $captured.Value -and $configured -and $captured.Value -cne $configured){
-                Write-Warning -WarningAction Continue "$($Config.Name) collection destination differs for $($settingNames[$key]). Collected: '$($captured.Value)'. Configured: '$configured'. Recollect $($Config.Name) to check the configured destination."
+                Write-Warning -WarningAction Continue "$($Config.Name) の収集先が $($settingNames[$key]) の設定と異なります。収集時: '$($captured.Value)'。現在: '$configured'。$($Config.Name) を再収集してください。"
             }
         }
         foreach($key in @('FileRoots','S3Roots')){
@@ -159,7 +170,7 @@ function Write-CollectionDestinationWarnings($Snapshot,$Config) {
                 $configured=(Get-RootCollectionSetting $configuredRoots[$root.Name] $kind).Path
                 $same=if($key -ceq 'FileRoots'){$captured.TrimEnd('/') -ceq $configured.TrimEnd('/')}else{$captured -ceq $configured}
                 if(-not $same){
-                    Write-Warning -WarningAction Continue "$($Config.Name) collection destination differs for $($settingNames[$key]).$($root.Name). Collected: '$captured'. Configured: '$configured'. Recollect $($Config.Name) to check the configured destination."
+                    Write-Warning -WarningAction Continue "$($Config.Name) の収集先が $($settingNames[$key]).$($root.Name) の設定と異なります。収集時: '$captured'。現在: '$configured'。$($Config.Name) を再収集してください。"
                 }
             }
         }

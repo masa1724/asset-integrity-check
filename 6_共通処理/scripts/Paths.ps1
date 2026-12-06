@@ -34,13 +34,12 @@ function Get-TargetConfigs([string]$Directory) {
         if($file.Name.EndsWith('.example.psd1',[StringComparison]::OrdinalIgnoreCase)){continue}
         $item=Import-EnvironmentConfigData $file.FullName
         if($item.Role -ne 'Target'){continue}
-        if($item.Name -cne $file.BaseName -or $item.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*$' -or $item.Name -ieq 'LOCAL'){throw 'Config Common_EnvironmentId must match its filename and be a unique environment ID.'}
+        if($item.Name -cne $file.BaseName -or $item.Name -cnotmatch '^[A-Za-z][A-Za-z0-9_-]*$' -or $item.Name -ieq 'LOCAL'){throw '設定の Common_EnvironmentId はファイル名と一致させ、重複しない環境IDを指定してください。'}
         [void](Get-TargetScopes $item)
         $order=if($item.ContainsKey('ReportOrder')){$item.ReportOrder}else{0}
-        if($order -isnot [int]){throw 'Invalid ReportOrder.'}
+        if($order -isnot [int]){throw 'ReportOrder の値が無効です。'}
         [pscustomobject]@{Name=$item.Name;ReportOrder=$order;Scopes=@(Get-TargetScopes $item);Config=$item}
     })
-    if($items.Count -gt 60){throw 'At most 60 environments are supported.'}
     return @($items | Sort-Object ReportOrder,Name)
 }
 function Convert-CanonicalValue($Value) {

@@ -6,7 +6,6 @@ $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/InputInformation.ps1')
 . (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/Write-HtmlReport.ps1')
-. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/Write-ExcelReport.ps1')
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 $output=Join-Path $root ('7_開発・検証/outputs/difference-test-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $output|Out-Null
@@ -86,7 +85,7 @@ foreach($check in @(@{Name='app/many.txt';Text='上限の200行'},@{Name='app/lo
     if(-not $row.Position.Contains($check.Text)){throw ('Incorrect fallback: '+$check.Name)}
 }
 if(@($details.Rows|Where-Object{$_.Basis -cne 'IT1' -or $_.Target -cne 'IT2'}).Count){throw 'Detail and hash comparison sources differ.'}
-$report=Join-Path $output 'comparison.xlsm'
+$report=Join-Path $output 'diff.html'
 $profiles=@([pscustomobject]@{Name='IT1'},[pscustomobject]@{Name='IT2'})
 $reportRows=@(foreach($row in $rows){
     $left=if($leftAssets.ContainsKey($row.Key)){$leftAssets[$row.Key].Hash}else{'（なし）'}
@@ -102,12 +101,11 @@ $reportInputs=@{
 }
 $createdJst=[DateTime]::new(2026,1,1,13,0,0)
 $reportTimes=@{('F|'+(Get-HexKey 'app/timeout.conf'))=@($createdJst,'未取得')}
-$pageLinks=Write-HtmlReport $details $reportRows $profiles $reportInputs $reportTimes $createdJst
-Write-ExcelReport $report $reportRows $profiles $reportInputs $pageLinks $reportTimes $createdJst
+[void](Write-HtmlReport $details $reportRows $profiles $reportInputs $reportTimes $createdJst)
 $links=@(Get-ReportDifferenceLinks $report | Sort-Object Name,Environment,File -Unique)
 $pages=@(Get-ReportDifferencePages $report)
-if(Compare-Object @('comparison.xlsm','diff.html') @(Get-ChildItem -LiteralPath $output -Force -Name) -CaseSensitive){
-    throw 'The reports must contain only the macro workbook and the single HTML file.'
+if(Compare-Object @('diff.html') @(Get-ChildItem -LiteralPath $output -Force -Name) -CaseSensitive){
+    throw 'The reports must contain only a single HTML file.'
 }
 $html=$pages[0].Html.OwnerDocument
 if(-not $html.SelectSingleNode('//body[@data-report="generated"]') -or
@@ -130,7 +128,7 @@ if($summaryRows.Count -ne $reportRows.Count -or
 }
 $summaryLinks=$html.SelectNodes('//table[@id="results"]//a[@class="open-diff"]')
 $summaryIds=@($summaryLinks | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
-if(Compare-Object $summaryIds $pages.Anchor -CaseSensitive){throw 'The HTML comparison and Excel links point to different sections.'}
+if(Compare-Object $summaryIds $pages.Anchor -CaseSensitive){throw 'The HTML comparison links and details point to different sections.'}
 foreach($link in $summaryLinks){
     $anchor=$link.GetAttribute('href').TrimStart('#')
     $page=@($pages | Where-Object Anchor -CEQ $anchor)[0]
@@ -159,7 +157,7 @@ if(-not $index -or -not $index.SelectSingleNode(".//input[@id='search']") -or -n
     throw 'The difference filters must be available in the navigation sidebar.'
 }
 $indexIds=@($index.SelectNodes(".//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
-if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index and Excel links point to different sections.'}
+if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index links and details point to different sections.'}
 $timeout=@($pages|Where-Object Name -CEQ 'app/timeout.conf')[0]
 if(-not $timeout.Html.SelectSingleNode(".//pre/del[.='3']") -or -not $timeout.Html.SelectSingleNode(".//pre/ins[.='6']")){
     throw 'Inline changes must highlight the replaced characters.'
@@ -242,30 +240,6 @@ foreach($file in @($links|Where-Object{$_.Category -in @('FILE','S3') -and $_.Na
 }
 Write-Host 'PASS: changed-only DDL/DML/FILE/S3, additions/deletions, markers, byte differences and bounded fallbacks'
 
-$sheet=Read-XlsxXml $report 'xl/worksheets/sheet1.xml'
-$workbook=Read-XlsxXml $report 'xl/workbook.xml'
-$relationships=Read-XlsxXml $report 'xl/_rels/workbook.xml.rels'
-$types=Read-XlsxXml $report '[Content_Types].xml'
-$package=[IO.Compression.ZipFile]::OpenRead($report)
-try{
-    $project=$package.GetEntry('xl/vbaProject.bin')
-    if(-not $project -or $package.GetEntry('xl/worksheets/_rels/sheet1.xml.rels') -or
-        -not $types.SelectSingleNode("//*[local-name()='Override' and @PartName='/xl/workbook.xml' and @ContentType='application/vnd.ms-excel.sheet.macroEnabled.main+xml']") -or
-        -not $relationships.SelectSingleNode("//*[local-name()='Relationship' and @Target='vbaProject.bin' and @Type='http://schemas.microsoft.com/office/2006/relationships/vbaProject']") -or
-        -not $workbook.SelectSingleNode("//*[local-name()='workbookPr' and @codeName='ThisWorkbook']") -or
-        -not $sheet.SelectSingleNode("//*[local-name()='sheetPr' and @codeName='Sheet1']")){
-        throw 'The report must use the bundled macro and internal links.'
-    }
-    $stream=$project.Open()
-    $buffer=New-Object IO.MemoryStream
-    try{
-        $stream.CopyTo($buffer)
-        if((Get-ContentHash ($buffer.ToArray())) -cne (Get-Sha (Join-Path $root '5_比較レポート作成/scripts/2_Excelひな形/vbaProject.bin'))){
-            throw 'The VBA project did not match the bundled macro.'
-        }
-    }finally{$buffer.Dispose();$stream.Dispose()}
-}finally{$package.Dispose()}
-if(@($sheet.SelectNodes("//*[local-name()='f']")).Count){throw 'Literal content was interpreted as an Excel formula.'}
 $pageText=$pages.Text -join "`n"
 if(-not $pageText.Contains('=1+1') -or -not $pageText.Contains('=2+2')){throw 'Formula-like text was not preserved.'}
 $literalPage=@($pages|Where-Object{$_.Name -eq 'app/changed.conf'})[0]
@@ -280,69 +254,12 @@ $withSuffix=[AssetIntegrityDiff.Engine]::HighlightLinePair('x=ABCDEFGHIJK;','x=q
 if($withSuffix[0] -cne 'x=<del>ABCDEFGHIJK</del>;' -or $withSuffix[1] -cne 'x=<ins>q</ins>;'){
     throw 'A large replacement must preserve both shared edges.'
 }
-$children=@($sheet.DocumentElement.ChildNodes|ForEach-Object{$_.LocalName})
-if($children.IndexOf('hyperlinks') -gt $children.IndexOf('pageMargins') -and $children.Contains('pageMargins')){throw 'Hyperlinks were inserted in the wrong worksheet order.'}
-$readingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A3']").InnerText
-$sharingNote=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A4']").InnerText
-if($readingNote -cnotlike '*「判定」*「比較状況」*「差分を開く」*' -or
-    $sharingNote -cnotlike '*先頭12桁*全64桁*「＋」*diff.html*Excel*同じ場所*マクロ*'){
-    throw 'Missing instructions for using the macro workbook and diff.html.'
-}
-$matchCount=@($reportRows|Where-Object Status -ceq '一致').Count
-$differenceCount=@($reportRows|Where-Object Status -ceq '不一致').Count
-$summary=$sheet.SelectSingleNode("//*[local-name()='c' and @r='A5']").InnerText
-if($summary -cne "全$($reportRows.Count)件（一致${matchCount}件／不一致${differenceCount}件／比較不可0件）"){
-    throw 'The comparison counts do not match the reported assets.'
-}
-$legendLink=$sheet.SelectSingleNode("//*[local-name()='hyperlink' and @ref='E5']")
-$legendLabel=$sheet.SelectSingleNode("//*[local-name()='c' and @r='E5']")
-$inputs=Read-XlsxXml $report 'xl/worksheets/sheet2.xml'
-if($inputs.SelectSingleNode("//*[local-name()='c' and @r='A2']").InnerText -cne '比較に使ったデータ'){
-    throw 'The data sheet title does not match its tab.'
-}
-$legend=$inputs.SelectSingleNode("//*[local-name()='c' and .='判定・状態の見方']")
-if(-not $legendLink -or -not $legend -or $legendLabel.InnerText -cne '判定・状態の見方を開く' -or
-    $legendLink.GetAttribute('location') -cne ("'比較に使ったデータ'!"+$legend.GetAttribute('r'))){
-    throw 'The status guide link does not lead to the status guide in this workbook.'
-}
-$returnCell=$legend.GetAttribute('r') -replace '^A','D'
-$returnLink=$inputs.SelectSingleNode("//*[local-name()='hyperlink' and @ref='$returnCell']")
-if(-not $returnLink -or $returnLink.GetAttribute('location') -cne "'比較結果'!A1" -or
-    $inputs.SelectSingleNode("//*[local-name()='c' and @r='$returnCell']").InnerText -cne '比較結果へ戻る'){
-    throw 'The status guide has no link back to the comparison sheet.'
-}
-if(-not $inputs.SelectSingleNode("//*[local-name()='c' and starts-with(@r,'B') and .='比較に使うか']")){throw 'Missing Excel comparison eligibility heading.'}
-$expectedUse=@{
-    '対象外'='使わない';'未収集'='使わない';'比較元なし'='LOCAL欄は使わない';'なし'='使う';'あり'='使う';'ハッシュ値'='使う'
-}
-foreach($label in $expectedUse.Keys){
-    $row=$inputs.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='$label']]")
-    if(-not $row){throw "Missing Excel status row: $label"}
-    $use=$row.SelectSingleNode("./*[local-name()='c' and starts-with(@r,'B')]")
-    $description=$row.SelectSingleNode("./*[local-name()='c' and starts-with(@r,'C')]")
-    if(-not $use -or $use.InnerText -cne $expectedUse[$label] -or -not $description -or $description.InnerText.Length -lt 20){
-        throw "Incorrect comparison eligibility or missing Excel explanation: $label"
-    }
-    if($label -ceq '未収集' -and (-not $description.InnerText.Contains('登録データ') -or -not $description.InnerText.Contains('フォルダの有無'))){
-        throw 'Missing concrete examples of uncollected assets.'
-    }
-    if($label -ceq 'ハッシュ値' -and $description.InnerText -cnotlike '*先頭12桁*判定は全64桁*「＋」*'){
-        throw 'Missing Excel instructions for the shortened hash display and the full hashes.'
-    }
-}
-$expectedGuide=@{
-    '一致（緑）'='*内容や有無が一致*';'不一致（赤）'='*差分を開く*';'比較不可（黄）'='*2つ未満*比較状況*'
-    '基準'='*LOCALが基準*最も左*';'資材日時'='*JST*作成日時*SQL Server*';'収集日時'='*取得した日時*JST*'
-    '未取得'='*資材日時の記録がありません*';'—'='*日時を表示しない*';'!/'='*release.zip!/added.txt*'
-    '（IT1）など'='*環境別の行*';'table:・sequence:'='*テーブル定義*シーケンス定義*'
-    'JAR・ZIP本体と内部'='*内部ファイルがすべて一致*本体は不一致*';'差分を開く'='*マクロ*diff.html*Microsoft Edge*'
-}
-foreach($label in $expectedGuide.Keys){
-    $note=$inputs.SelectSingleNode("//*[local-name()='row'][*[local-name()='c' and starts-with(@r,'A') and .='$label']]/*[local-name()='c' and starts-with(@r,'B')]")
-    if(-not $note -or $note.InnerText -cnotlike $expectedGuide[$label]){throw "Missing or incorrect Excel guide entry: $label"}
+$summaries=@($html.SelectNodes('//article//p[@class="difference-summary"]'))
+if($summaries.Count -ne $pages.Count -or -not ($summaries.InnerText -cmatch '改行コード・BOM等のバイト列が異なります。') -or
+    -not ($summaries.InnerText -cmatch 'IT1 → IT2・内容変更')){
+    throw 'Difference details must include the comparison direction and the reason for a byte-only difference.'
 }
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
-Write-Host 'PASS: status guide, labels and same-workbook navigation'
 Write-Host 'PASS: integrated HTML tabs, result table, detail links and input metadata'
 if([AssetIntegrityDiff.Engine]::Compare([string[]]@('old'),[string[]]@('new'),[int]::MaxValue).Reason){
     throw 'A large configured limit changed a small valid comparison.'

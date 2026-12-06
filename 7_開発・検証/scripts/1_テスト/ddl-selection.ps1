@@ -59,7 +59,7 @@ try{[void](Get-CollectionContext CICD $withoutList (Join-Path $output 'unused'))
 if(-not $missingRejected){throw 'Collection accepted config without the prepared DDL list.'}
 $missingComparison=''
 try{[void](Collect-LocalInputs $withoutList (Join-Path $output 'missing-selection-reference'))}catch{$missingComparison=$_.Exception.Message}
-if(-not $missingComparison.Contains('Run Git retrieval') -or (Test-Path -LiteralPath (Get-DdlTableSelectionPath $withoutList))){
+if(-not $missingComparison.Contains('Git資材の取得を実行') -or (Test-Path -LiteralPath (Get-DdlTableSelectionPath $withoutList))){
     throw 'Comparison regenerated a missing DDL list or did not direct the operator to Git retrieval.'
 }
 # A working-tree edit must not change the committed selection.
@@ -124,7 +124,7 @@ $report=Join-Path $output 'report'
 & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') -ConfigDirectory $configs -Environment CICD -Results @($archive) -ReferenceDirectory $reference -ReportDirectory $report *> (Join-Path $output 'comparison.log')
 if($LASTEXITCODE){throw 'Filtered DDL comparison failed.'}
 $rows=@(Get-ReportRows (Get-TestComparisonReport $report))
-if(-not @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[OtherMaster]'}).Count -or @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[CodeMaster]'}).Count -or -not @($rows|Where-Object{$_.A -eq 'DB(DML)' -and $_.B.StartsWith('[dbo].[CodeMaster]')}).Count){throw 'DDL/DML separation was not retained in the Excel report.'}
+if(-not @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[OtherMaster]'}).Count -or @($rows|Where-Object{$_.A -eq 'DB(DDL)' -and $_.B -eq 'table:[dbo].[CodeMaster]'}).Count -or -not @($rows|Where-Object{$_.A -eq 'DB(DML)' -and $_.B.StartsWith('[dbo].[CodeMaster]')}).Count){throw 'DDL/DML separation was not retained in the HTML report.'}
 Write-Host 'PASS: local DB update and comparison preserve the prepared DDL selection and separate DDL/DML targets'
 
 $second=$target.Clone();$second.Name='CICD2';Write-Config $second
@@ -170,7 +170,7 @@ $oldListHash=Get-Sha $selectionPath
 $sqlCalls=$global:ddlSelectionSql.Count
 $staleComparison=''
 try{[void](Collect-LocalInputs $configs $reference)}catch{$staleComparison=$_.Exception.Message}
-if(-not $staleComparison.Contains('selection commit does not match') -or (Get-Sha $selectionPath) -cne $oldListHash -or $global:ddlSelectionSql.Count -ne $sqlCalls){
+if(-not $staleComparison.Contains('コミットがLOCAL DB最新化の記録と一致しません') -or (Get-Sha $selectionPath) -cne $oldListHash -or $global:ddlSelectionSql.Count -ne $sqlCalls){
     throw 'Local comparison accepted or rewrote a DDL selection from a different commit.'
 }
 & $gitEntry -ConfigDirectory $configs *> (Join-Path $output 'refresh-selection.log')

@@ -5,7 +5,7 @@
     if ($code -ne 0) {
         $message=($output | ForEach-Object { [string]$_ }) -join "`n"
         $message=[regex]::Replace($message,'(https?://)[^/@\s]+@','$1***@')
-        throw "Git source synchronization failed ($code): $message"
+        throw "Git資材の取得に失敗しました（終了コード $code）: $message"
     }
     return @($output | ForEach-Object { [string]$_ })
 }
@@ -14,40 +14,40 @@ function Assert-ManagedGitFolder([string]$WorkspaceRoot,[string]$Directory) {
     $workspace=[IO.Path]::GetFullPath($WorkspaceRoot).TrimEnd('\','/')
     $root=[IO.Path]::GetFullPath((Join-Path $workspace '2_Git資材の取得/outputs')).TrimEnd('\','/')
     $target=[IO.Path]::GetFullPath($Directory).TrimEnd('\','/')
-    if (-not $target.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or (Split-Path $target -Parent) -ne $root) { throw 'Git destination must be a direct child of 2_Git資材の取得/outputs.' }
+    if (-not $target.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or (Split-Path $target -Parent) -ne $root) { throw 'Gitの配置先は 2_Git資材の取得/outputs の直下に指定してください。' }
     foreach ($path in @((Join-Path $workspace '2_Git資材の取得'),$root,$target,(Join-Path $target '.git'))) {
         if (Test-Path -LiteralPath $path) {
             $item=Get-Item -LiteralPath $path -Force
-            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Git working folders must be regular directories, not links or external worktrees.' }
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Gitの作業先には、リンクや外部ワークツリーを含まない通常のフォルダを指定してください。' }
         }
     }
 }
 
 function Assert-ManagedRepository($Plan,[string]$WorkspaceRoot) {
     Assert-ManagedGitFolder $WorkspaceRoot $Plan.Path
-    if (-not (Test-Path -LiteralPath (Join-Path $Plan.Path '.git') -PathType Container)) { throw 'The managed folder is not a regular Git clone.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Plan.Path '.git') -PathType Container)) { throw '管理対象フォルダは通常のGitクローンではありません。' }
     $root=@(Invoke-SourceGit @('-C',$Plan.Path,'rev-parse','--show-toplevel'))
-    if ($root.Count -ne 1 -or [IO.Path]::GetFullPath($root[0]).TrimEnd('\','/') -ne $Plan.Path) { throw 'Git repository root does not match its managed destination.' }
+    if ($root.Count -ne 1 -or [IO.Path]::GetFullPath($root[0]).TrimEnd('\','/') -ne $Plan.Path) { throw 'Gitリポジトリのルートが管理対象の配置先と一致しません。' }
     $origin=@(Invoke-SourceGit @('-C',$Plan.Path,'remote','get-url','origin'))
-    if ($origin.Count -ne 1 -or $origin[0] -cne $Plan.Url) { throw "Configured URL does not match origin in 2_Git資材の取得/outputs/$($Plan.Folder)." }
+    if ($origin.Count -ne 1 -or $origin[0] -cne $Plan.Url) { throw "設定したURLが 2_Git資材の取得/outputs/$($Plan.Folder) の origin と一致しません。" }
 }
 
 function Sync-ManagedGitSources($Config,[string]$WorkspaceRoot) {
-    if (-not $Config.ContainsKey('GitSources') -or -not @($Config.GitSources).Count) { throw 'Configure Git_Sources in LOCAL.psd1 before SyncSources.' }
+    if (-not $Config.ContainsKey('GitSources') -or -not @($Config.GitSources).Count) { throw 'Git資材の取得前に LOCAL.psd1 の Git_Sources を設定してください。' }
     $plans=@(); $folders=@{}
     foreach ($source in $Config.GitSources) {
-        foreach ($key in @('Folder','Url','Branch')) { if (-not $source.ContainsKey($key) -or $source[$key] -isnot [string] -or -not $source[$key].Trim()) { throw "Git_Sources requires $key." } }
-        if ($source.Folder -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $source.Folder -ieq 'git-sync.json' -or $folders.ContainsKey($source.Folder)) { throw 'Git_Sources Folder must be a unique simple folder name; git-sync.json is reserved.' }
+        foreach ($key in @('Folder','Url','Branch')) { if (-not $source.ContainsKey($key) -or $source[$key] -isnot [string] -or -not $source[$key].Trim()) { throw "Git_Sources に $key の指定が必要です。" } }
+        if ($source.Folder -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $source.Folder -ieq 'git-sync.json' -or $folders.ContainsKey($source.Folder)) { throw 'Git_Sources の Folder には重複しない単一のフォルダ名を指定してください。git-sync.json は予約済みです。' }
         $folders[$source.Folder]=$true
         [void](Invoke-SourceGit @('check-ref-format','--branch',$source.Branch))
         $commit=if ($source.ContainsKey('Commit') -and $source.Commit) { [string]$source.Commit } else { 'HEAD' }
-        if ($commit -cne 'HEAD' -and $commit -notmatch '^[0-9a-fA-F]{7,64}$') { throw 'Commit must be HEAD, empty, or a hexadecimal commit hash (7 to 64 characters).' }
+        if ($commit -cne 'HEAD' -and $commit -notmatch '^[0-9a-fA-F]{7,64}$') { throw 'Commit には HEAD、空文字、または7～64桁の16進数のコミットハッシュを指定してください。' }
         $path=[IO.Path]::GetFullPath((Join-Path (Join-Path $WorkspaceRoot '2_Git資材の取得/outputs') $source.Folder)).TrimEnd('\','/')
         $plan=[pscustomobject]@{Folder=$source.Folder;Url=$source.Url;Branch=$source.Branch;Commit=$commit;Path=$path}
         Assert-ManagedGitFolder $WorkspaceRoot $path
         if (Test-Path -LiteralPath $path) {
             if (Test-Path -LiteralPath (Join-Path $path '.git')) { Assert-ManagedRepository $plan $WorkspaceRoot }
-            elseif (@(Get-ChildItem -LiteralPath $path -Force).Count) { throw "Refusing to overwrite a non-Git folder: 2_Git資材の取得/outputs/$($source.Folder)." }
+            elseif (@(Get-ChildItem -LiteralPath $path -Force).Count) { throw "Git管理外のデータが配置先にあるため、取得を中止しました: 2_Git資材の取得/outputs/$($source.Folder)" }
         }
         $plans+=$plan
     }

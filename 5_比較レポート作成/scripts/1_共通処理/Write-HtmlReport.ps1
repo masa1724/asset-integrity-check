@@ -10,7 +10,7 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$L
     $Writer.WriteLine('<thead><tr><th scope="col">区分</th><th scope="col">資材名</th><th scope="col">判定</th><th scope="col">比較状況</th>')
     foreach($environment in $Environments){
         $label=if($environment.Name -ceq 'LOCAL'){'Git正本（LOCAL）'}else{$environment.Name}
-        $Writer.WriteLine('<th scope="col" class="environment-title">'+(Get-HtmlReportText $label)+'<small>ハッシュ・状態 ／ 資材日時</small></th>')
+        $Writer.WriteLine('<th scope="col" class="environment-title" data-environment="'+(Get-HtmlReportText $environment.Name)+'">'+(Get-HtmlReportText $label)+'<small>ハッシュ・状態 ／ 資材日時</small></th>')
     }
     $Writer.WriteLine('</tr></thead><tbody>')
     $display=@{'（点検対象外）'='対象外';'（なし）'='なし';'（あり）'='あり';'（比較元なし）'='比較元なし'}
@@ -80,7 +80,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
     $entries=@(foreach($group in ($Details.Rows | Group-Object -CaseSensitive -Property { $_.Key+'|'+$_.TargetId })){
         $pair=$group.Group[0]
         $anchor='diff-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($group.Name))).Substring(0,16).ToLowerInvariant()
-        if(-not $anchors.Add($anchor)){throw 'Duplicate HTML difference anchor.'}
+        if(-not $anchors.Add($anchor)){throw 'HTML内の差分リンク先が重複しています。'}
         $links.Add($group.Name,$anchor)
         [pscustomobject]@{
             Anchor=$anchor;Pair=$pair;Rows=$group.Group;Title=[Net.WebUtility]::HtmlEncode($pair.Name)
@@ -91,7 +91,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
     $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DifferenceReport.html'))
     $sections=[regex]::Split($template,'<!-- (?:RESULT_CATEGORIES|COMPARISON|ENVIRONMENTS|CATEGORIES|INDEX|DIFFERENCES|INPUTS|REFERENCES) -->')
     $templateMarker='<body data-report="template">'
-    if($sections.Count -ne 9 -or -not $sections[0].Contains($templateMarker)){throw 'The HTML report template is invalid.'}
+    if($sections.Count -ne 9 -or -not $sections[0].Contains($templateMarker)){throw 'HTMLレポートのテンプレートが無効です。'}
     $differenceState=if($entries.Count){'present'}else{'empty'}
 
     $file=Join-Path $Details.Root 'diff.html'
@@ -138,7 +138,9 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
             $writer.WriteLine('<article class="entry" id="'+$entry.Anchor+'" data-env="'+$target+'" data-case="'+$entry.Title+' · '+$target+'" tabindex="-1">')
             $writer.WriteLine('<table class="diff-table"><colgroup><col class="line-column"/><col/></colgroup><colgroup><col class="line-column"/><col/></colgroup><thead>')
-            $writer.WriteLine('<tr><td class="entry-title-cell" colspan="4"><header class="entry-title"><h2>'+$entry.Title+'</h2><p>'+$entry.Comparison+' · '+$entry.TypeLabel+'</p>')
+            $summary=$pair.Basis+' → '+$pair.Target+'・'+$entry.TypeLabel
+            if($pair.BlockIndex -lt 0 -and $pair.Position){$summary+='。'+$pair.Position}
+            $writer.WriteLine('<tr><td class="entry-title-cell" colspan="4"><header class="entry-title"><h2>'+$entry.Title+'</h2><p class="difference-summary"><strong>差分概要</strong> '+(Get-HtmlReportText $summary)+'</p>')
             if($entry.Rows.Where({$_.BlockIndex -ge 0 -and ($_.Before -or $_.After)},'First').Count){
                 $writer.WriteLine('<div class="line-view" role="group" aria-label="共通行の表示"><button type="button" data-line-view="near" aria-pressed="false">前後2行を表示</button><button type="button" data-line-view="full" aria-pressed="false">全文を表示</button></div>')
             }
@@ -210,5 +212,4 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         }
         $writer.Write($sections[8])
     }finally{$writer.Dispose()}
-    return ,$links
 }

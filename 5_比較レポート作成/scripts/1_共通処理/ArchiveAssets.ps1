@@ -12,27 +12,26 @@
         $owner=$owners[0]
         Write-TaskProgress 'JAR・ZIP解析' ("内部ファイルを確認しています: {0}" -f $spec.Name)
         $physicalName=if($owner.PSObject.Properties['PhysicalName']){$owner.PhysicalName}else{$owner.Name}
-        if($null -eq $owner.Body){throw "Archive body is missing: $($spec.Name). Recollect with the same Compare_ArchiveFiles settings."}
+        if($null -eq $owner.Body){throw "アーカイブ本体がありません: $($spec.Name)。同じ Compare_ArchiveFiles の設定で再収集してください。"}
         $memory=[IO.MemoryStream]::new([byte[]]$owner.Body,$false)
         $archive=$null
         try{
             $archive=[IO.Compression.ZipArchive]::new($memory,[IO.Compression.ZipArchiveMode]::Read,$false)
-            if($archive.Entries.Count -gt 50000){throw 'An archive exceeds 50,000 entries.'}
+            if($archive.Entries.Count -gt 50000){throw 'アーカイブの項目数が5万件を超えています。'}
             $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
             $total=0L;$entryNumber=0;$entryProgress=@{}
             foreach($entry in $archive.Entries){
                 $entryNumber++
                 Write-TaskProgress 'JAR・ZIP解析' ($spec.Name+'!/'+$entry.FullName) $entryNumber $archive.Entries.Count -Throttle $entryProgress
                 $name=[string]$entry.FullName;$plain=$name.TrimEnd('/')
-                if($spec.Name.Length+2+$name.Length -gt 32767){throw 'Archive entry path is too long for the Excel report.'}
-                if(-not $plain -or $name.StartsWith('/') -or $name -match '[\\:\x00-\x1f\x7f]' -or @($plain.Split('/')|Where-Object{$_ -in @('','.','..')}).Count){throw 'Archive contains an invalid entry path.'}
+                if(-not $plain -or $name.StartsWith('/') -or $name -match '[\\:\x00-\x1f\x7f]' -or @($plain.Split('/')|Where-Object{$_ -in @('','.','..')}).Count){throw 'アーカイブ内に無効なパスがあります。'}
                 $unixKind=($entry.ExternalAttributes -shr 16) -band 61440
-                if($unixKind -notin @(0,32768,16384)){throw 'Archive symbolic links and special entries are unsupported.'}
-                if(-not $seen.Add($name)){throw 'Archive contains duplicate entry names.'}
-                if($name.EndsWith('/')){if($entry.Length -ne 0){throw 'Archive directory contains data.'};continue}
-                if($entry.Length -gt 134217728L){throw 'An archive entry exceeds 128 MiB.'}
+                if($unixKind -notin @(0,32768,16384)){throw 'アーカイブ内のシンボリックリンクや特殊な項目には対応していません。'}
+                if(-not $seen.Add($name)){throw 'アーカイブ内の項目名が重複しています。'}
+                if($name.EndsWith('/')){if($entry.Length -ne 0){throw 'アーカイブ内のフォルダにデータが含まれています。'};continue}
+                if($entry.Length -gt 134217728L){throw 'アーカイブ内の項目が 128 MiB を超えています。'}
                 $total+=$entry.Length
-                if($total -gt 536870912L){throw 'Archive uncompressed contents exceed 512 MiB.'}
+                if($total -gt 536870912L){throw 'アーカイブの展開後の合計が 512 MiB を超えています。'}
                 $input=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create();$bodyStream=$null
                 $text=Test-TextAsset $name
                 if($text){$bodyStream=New-Object IO.MemoryStream}
@@ -40,11 +39,11 @@
                     $buffer=New-Object byte[] 65536;$length=0L
                     while(($read=$input.Read($buffer,0,$buffer.Length)) -gt 0){
                         $length+=$read
-                        if($length -gt $entry.Length -or $length -gt 134217728L){throw 'Archive entry exceeds its declared or supported size.'}
+                        if($length -gt $entry.Length -or $length -gt 134217728L){throw 'アーカイブ内の項目が宣言されたサイズまたは処理上限を超えています。'}
                         [void]$sha.TransformBlock($buffer,0,$read,$buffer,0)
                         if($text){$bodyStream.Write($buffer,0,$read)}
                     }
-                    if($length -ne $entry.Length){throw 'Archive entry length does not match its directory record.'}
+                    if($length -ne $entry.Length){throw 'アーカイブ内の項目の長さが管理情報と一致しません。'}
                     [void]$sha.TransformFinalBlock([byte[]]@(),0,0)
                     $hash=[BitConverter]::ToString($sha.Hash).Replace('-','')
                     $body=if($text){,$bodyStream.ToArray()}else{$null}
@@ -54,7 +53,7 @@
                 $record=[pscustomobject]@{Kind='A';Key=$key;Identity=('A|'+$key+'|'+$hash);Name=($spec.Name+'!/'+$name);PhysicalName=$physicalName;Hash=$hash;Body=$body;ArchiveType=$spec.Type;ArchiveKind=$spec.Kind;ArchiveOwner=($spec.Kind+'|'+$owner.Key);ArchiveName=$spec.Name;UseReference=$spec.UseReference}
                 $records.Add($record);$identities.Add($record.Identity,$record)
             }
-        }catch{throw "Cannot inspect archive $($spec.Name): $($_.Exception.Message)"}
+        }catch{throw "アーカイブを確認できません: $($spec.Name)。詳細: $($_.Exception.Message)"}
         finally{if($archive){$archive.Dispose()};$memory.Dispose()}
     }
     return [pscustomobject]@{Records=$records.ToArray();ByIdentity=$identities}

@@ -9,16 +9,16 @@ $previousEncoding=[Console]::OutputEncoding
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false
 try {
     Write-TaskProgress 'Git資材の取得' '設定を確認しています' 1 3
-    if ($Environment -cne 'LOCAL') { throw 'Git source synchronization runs only on LOCAL.' }
+    if ($Environment -cne 'LOCAL') { throw 'Git資材の取得は LOCAL 環境で実行してください。' }
     $config=Read-EnvironmentConfig $ConfigDirectory $Environment
-    if ($config.Role -ne 'Reference' -or $config.Platform -ne 'Windows') { throw 'LOCAL must be a Windows reference config.' }
+    if ($config.Role -ne 'Reference' -or $config.Platform -ne 'Windows') { throw 'LOCAL はWindowsの比較元として設定してください。' }
     $syncGit = $null -ne $config['GitSources'] -and @($config['GitSources']).Count -gt 0
     if ($syncGit) {
         Write-TaskProgress 'Git資材の取得' 'リポジトリを同期しています' 2 3
         $results=@(Sync-ManagedGitSources $config $workspace)
         Set-LocalMetadata $ConfigDirectory 'GitSync' $results
     } elseif (-not (Test-DdlTableSelectionEnabled $config)) {
-        throw 'Configure Git_Sources, or set LocalDb_SqlGitRoot and LocalDb_SqlFiles.DDL to prepare the DDL table selection from an existing repository.'
+        throw 'Git_Sources を設定してください。既存のGitからDDL対象表を作成する場合は LocalDb_SqlGitRoot と LocalDb_SqlFiles.DDL を設定してください。'
     }
     Write-TaskProgress 'Git資材の取得' 'DDL比較対象テーブル一覧を確認・作成しています' 3 3
     Update-DdlTableSelection $ConfigDirectory $config

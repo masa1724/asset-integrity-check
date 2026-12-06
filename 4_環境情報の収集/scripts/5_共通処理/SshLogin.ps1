@@ -6,21 +6,21 @@
         $portValue = $Config[$prefix + 'Port']
         if (-not $hostName) {
             if ($prefix -eq 'SecondSsh' -and -not $user -and -not [string]$Config[$prefix + 'Password']) { continue }
-            throw "Collect_$($prefix)Host is required for this SSH connection."
+            throw "このSSH接続には Collect_$($prefix)Host の指定が必要です。"
         }
         $address = $null
         if ($hostName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -and
             ($hostName -cnotmatch '\A[0-9A-Fa-f:.]+\z' -or -not [Net.IPAddress]::TryParse($hostName, [ref]$address))) {
-            throw "Collect_$($prefix)Host must be a host name or IP address. Specify the port separately."
+            throw "Collect_$($prefix)Host にはホスト名またはIPアドレスを指定してください。ポートは個別に設定します。"
         }
         if ($address) { $hostName = $address.ToString() }
         $port = 22
         if ($null -ne $portValue -and ([string]$portValue -notmatch '\A[0-9]+\z' -or
             -not [int]::TryParse([string]$portValue, [ref]$port) -or $port -lt 1 -or $port -gt 65535)) {
-            throw "Collect_$($prefix)Port must be between 1 and 65535."
+            throw "Collect_$($prefix)Port には1～65535を指定してください。"
         }
         if ($user -and $user -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z') {
-            throw "Invalid SSH user name for Collect_$($prefix)User."
+            throw "Collect_$($prefix)User のSSHユーザー名が無効です。"
         }
         $hops += @{Host=$hostName.ToLowerInvariant(); Port=$port; User=$user; Password=$null}
     }
@@ -36,10 +36,10 @@ function Read-LinuxSshCredentials($Settings, $Config) {
         $password = [string]$Config[$passwordKey]
         if ($password) {
             if (-not $hop.User) {
-                throw "Collect_$($prefix)User is required when Collect_$passwordKey is set."
+                throw "Collect_$passwordKey を指定する場合は Collect_$($prefix)User も設定してください。"
             }
             if ($password -match '[\x00\r\n]' -or [Text.Encoding]::UTF8.GetByteCount($password) -gt 1023) {
-                throw "Collect_$passwordKey must fit in 1023 UTF-8 bytes without NUL or line breaks."
+                throw "Collect_$passwordKey には NUL や改行を含まない、UTF-8で1023バイト以下の値を指定してください。"
             }
             $hop.Password = ConvertTo-SecureString -String $password -AsPlainText -Force
             continue
@@ -48,7 +48,7 @@ function Read-LinuxSshCredentials($Settings, $Config) {
         if (-not $hop.User) {
             $hop.User = Read-Host "SSH ユーザー名 ($endpoint)"
             if ($hop.User -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z') {
-                throw "Invalid SSH user name for $endpoint."
+                throw "SSHユーザー名が無効です: $endpoint"
             }
         }
         $hop.Password = Read-Host "SSH パスワード ($($hop.User)@$endpoint、公開鍵を使う場合は空欄)" -AsSecureString

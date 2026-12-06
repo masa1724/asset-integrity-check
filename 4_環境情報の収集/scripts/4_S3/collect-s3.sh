@@ -110,7 +110,7 @@ for id in "${S3_IDS[@]}"; do
         printf 'S3 [%s]: downloading %s file(s) in one operation...\n' "$id" "$bulk_files" >&2
         download_s3_files "$download_dir" || {
             status=$?
-            printf 'MC_ERROR: S3 [%s] bulk download failed (exit %s)\n' "$id" "$status" >&2
+            printf 'MC_ERROR: S3 [%s] の一括取得に失敗しました（終了コード %s）。\n' "$id" "$status" >&2
             exit "$status"
         }
     elif (( bulk_files < 0 )); then
@@ -135,12 +135,12 @@ for id in "${S3_IDS[@]}"; do
                 object_file="$work/object"
                 aws s3api get-object --bucket "$bucket" --key "$key" --if-match "$etag" "$object_file" > /dev/null || {
                     status=$?
-                    printf 'MC_ERROR: S3 [%s] could not read object %s/%s (exit %s)\n' "$id" "$object_number" "$object_count" "$status" >&2
+                    printf 'MC_ERROR: S3 [%s] のオブジェクト %s/%s を読み取れませんでした（終了コード %s）。\n' "$id" "$object_number" "$object_count" "$status" >&2
                     exit "$status"
                 }
             fi
             if [[ ! -f $object_file || -L $object_file || $(stat -c %s -- "$object_file") != "$size" ]]; then
-                printf 'MC_ERROR: S3 [%s] missing file or unexpected size for object %s/%s\n' "$id" "$object_number" "$object_count" >&2
+                printf 'MC_ERROR: S3 [%s] のオブジェクト %s/%s が見つからないか、サイズが一覧と一致しません。\n' "$id" "$object_number" "$object_count" >&2
                 exit 2
             fi
         fi
@@ -161,13 +161,13 @@ for id in "${S3_IDS[@]}"; do
     snapshot_s3_objects "$work/s3.after" 'checking the object list again'
     cmp -s "$work/s3.before" "$work/s3.after" || {
         status=$?
-        printf 'MC_ERROR: S3 [%s] object list changed or could not be compared\n' "$id" >&2
+        printf 'MC_ERROR: S3 [%s] の一覧が収集中に変わったか、照合できませんでした。\n' "$id" >&2
         exit "$status"
     }
     if [[ -n $download_dir ]]; then
         leftover=$(find "$download_dir" -mindepth 1 ! -type d -print -quit)
         if [[ -n $leftover ]]; then
-            printf 'MC_ERROR: S3 [%s] bulk download contained an unexpected file\n' "$id" >&2
+            printf 'MC_ERROR: S3 [%s] の一括取得結果に想定外のファイルがあります。\n' "$id" >&2
             exit 2
         fi
     fi

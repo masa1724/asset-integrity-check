@@ -116,14 +116,14 @@ unset TEST_SESSION_ACTION
 start_session "$hash"
 close_control
 await_failure
-[[ ! -e $root ]]; grep -q '^MC_ERROR: payload upload interrupted' "$log"
+[[ ! -e $root ]]; grep -q '^MC_ERROR: 収集資材の転送が中断されました。' "$log"
 printf 'PASS: interrupted upload removes the root\n'
 
 printf 'not an archive' > "$fixture/bad.tar.gz"
 start_session "$hash"
 upload "$fixture/bad.tar.gz"
 await_failure
-[[ ! -e $root ]]; grep -q '^MC_ERROR: payload hash mismatch' "$log"
+[[ ! -e $root ]]; grep -q '^MC_ERROR: 収集資材のハッシュが一致しません。' "$log"
 
 start_session "$(sha256sum "$fixture/bad.tar.gz" | cut -d' ' -f1)"
 upload "$fixture/bad.tar.gz"

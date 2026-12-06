@@ -2,7 +2,7 @@
     # IT1.psd1にコピーして編集。起動時の-Environment IT1に対応します。
 
     # ===== 共通設定（Common_：全機能から使用） =====
-    Common_EnvironmentId = 'IT1' # ファイル名と一致する環境ID。Excelの環境名にも使用します。
+    Common_EnvironmentId = 'IT1' # ファイル名と一致する環境ID。レポートの環境名にも使用します。
     Common_Platform = 'Linux'
     # Linuxから接続できるSQL Server・DB。収集操作だけを行います。
     Common_DBServer = 'it1-sql'
@@ -41,7 +41,7 @@
     # }
 
     # ===== 5_比較レポート作成（Compare_） =====
-    Compare_ReportOrder = 20 # Excelの環境列を小さい順に並べます。
+    Compare_ReportOrder = 20 # 環境列を小さい順に並べます。
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====
     # 実行時の入力を省く場合は、実環境の設定ファイルにSSHパスワードを指定します。

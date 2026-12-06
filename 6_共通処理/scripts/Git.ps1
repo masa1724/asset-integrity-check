@@ -1,18 +1,18 @@
 ﻿function Get-GitContext([string]$Root, [switch]$AllowWorkingTreeChanges) {
     $repo = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\','/')
     $commitOutput = @(& git -C $repo rev-parse HEAD)
-    if ($LASTEXITCODE -ne 0 -or $commitOutput.Count -ne 1) { throw 'Cannot read Git commit.' }
+    if ($LASTEXITCODE -ne 0 -or $commitOutput.Count -ne 1) { throw 'Gitのコミットを読み取れませんでした。' }
     $commit = $commitOutput[0].Trim()
     if (-not $AllowWorkingTreeChanges) {
         $dirty = @(& git -C $repo status --porcelain --untracked-files=all)
-        if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'The source Git checkout must be clean.' }
+        if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw '収集元Gitの作業ツリーに未反映の変更があります。' }
     }
     $rootOutput = @(& git -C $repo rev-parse --show-toplevel)
-    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($rootOutput[0]) -ne $repo) { throw 'GitRoot must be the repository root.' }
+    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($rootOutput[0]) -ne $repo) { throw 'GitRoot にGitリポジトリのルートフォルダを指定してください。' }
     return @{ Root=$repo; Commit=$commit }
 }
 function Assert-GitPath([string]$Relative) {
-    if (-not $Relative -or [IO.Path]::IsPathRooted($Relative) -or $Relative -match '([\\":\r\n\t]|(^|/)\.\.(/|$))') { throw "Invalid Git relative path: $Relative" }
+    if (-not $Relative -or [IO.Path]::IsPathRooted($Relative) -or $Relative -match '([\\":\r\n\t]|(^|/)\.\.(/|$))') { throw "Git内の相対パスが無効です: $Relative" }
 }
 function Get-GitBlobBytes([string]$Root, [string]$Commit, [string]$Relative, [switch]$HashOnly) {
     Assert-GitPath $Relative

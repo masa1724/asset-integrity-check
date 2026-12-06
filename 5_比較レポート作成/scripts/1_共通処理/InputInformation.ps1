@@ -20,7 +20,7 @@
                 $rows+=[pscustomobject]$row
             }
             'Environment' {
-                if($value.Name -cne $Environment){throw 'Input environment metadata does not match the result header.'}
+                if($value.Name -cne $Environment){throw '収集元の環境情報が結果ファイルのヘッダーと一致しません。'}
                 foreach($kind in @(@{Key='FileRoots';Category='FILE'},@{Key='S3Roots';Category='S3'})){
                     foreach($property in $value.($kind.Key).PSObject.Properties){
                         $modeKey=if($kind.Category -eq 'FILE'){'FileRecursive'}else{'S3Recursive'};$recursive=$true
@@ -29,7 +29,7 @@
                     }
                 }
             }
-            default {throw 'Unknown input metadata type.'}
+            default {throw '不明な収集元情報の種類です。'}
         }
     }
     return $rows

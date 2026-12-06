@@ -149,7 +149,7 @@ if($classRow.E -cne (Get-BytesSha $classes[1]) -or $classRow.F -cne (Get-BytesSh
 $run=Split-Path $report -Parent
 $classFiles=@(Get-ReportDifferenceLinks $report | Where-Object Name -ceq $className)
 if($classFiles.Count -ne 2 -or (@($classFiles.Environment | Sort-Object -Unique) -join ',') -cne 'IT1,IT2'){
-    throw 'A changed JAR class needs an Excel reference link for each environment.'
+    throw 'A changed JAR class needs an HTML reference link for each environment.'
 }
 if(@(Get-ChildItem -LiteralPath $run -Recurse -Force | Where-Object Name -in @('.cfr.jar','.cfr.class')).Count){
     throw 'The report kept a temporary CFR file.'
@@ -159,7 +159,7 @@ if($testCfr){
         $returnLine=if($file.Environment -ceq 'IT1'){'return 1;'}else{'return 2;'}
         $listing=[Text.Encoding]::UTF8.GetString($file.Bytes)
         if(-not $listing.Contains('Decompiled with CFR') -or -not $listing.Contains('読み取り()') -or -not $listing.Contains($returnLine)){
-            throw 'An Excel link did not open the expected CFR output.'
+            throw 'An HTML link did not open the expected CFR output.'
         }
     }
     $codeDifference=($details|Where-Object{$_.Name -ceq $className}).Text
@@ -200,7 +200,7 @@ if($testCfr){
        @(Get-ChildItem -LiteralPath $failedRun -Recurse -Force | Where-Object Name -in @('.cfr.jar','.cfr.class')).Count){
         throw 'A failed CFR call did not produce an explanation or left temporary files.'
     }
-    Write-Host 'PASS: changed JAR class decompilation, Excel links and unchanged hash decisions'
+    Write-Host 'PASS: changed JAR class decompilation, HTML links and unchanged hash decisions'
 }
 Write-Host 'PASS: archive text, binary, added and removed entries appear in the comparison report'
 

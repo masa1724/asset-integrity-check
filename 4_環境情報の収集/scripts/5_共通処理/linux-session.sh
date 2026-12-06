@@ -3,16 +3,16 @@
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
-run_id=${1:?Missing session ID}
-environment=${2:?Missing environment}
-archive_hash=${3:?Missing payload hash}
+run_id=${1:?実行IDがありません}
+environment=${2:?環境IDがありません}
+archive_hash=${3:?収集資材のハッシュがありません}
 time_limit=${4:-3600}
 [[ $run_id =~ ^[a-f0-9]{32}$ && $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]]
 [[ $archive_hash =~ ^[a-f0-9]{64}$ && $time_limit =~ ^[0-9]+$ ]]
 (( time_limit >= 1 && time_limit <= 3600 ))
 root=/tmp/asset-integrity-check-$run_id
 for tool in bash sha256sum tar rm nohup sleep; do
-    command -v "$tool" >/dev/null || { printf 'MC_ABORT: missing %s\n' "$tool" >&2; exit 2; }
+    command -v "$tool" >/dev/null || { printf 'MC_ABORT: 必要なコマンドが見つかりません: %s\n' "$tool" >&2; exit 2; }
 done
 
 process_identity() {
@@ -82,7 +82,7 @@ watch_session() {
 
 # mkdir is exclusive. Never remove another run's directory or a pre-existing link.
 if ! mkdir -m 700 -- "$root"; then
-    printf 'MC_ABORT: temporary directory already exists or cannot be created: %s\n' "$root" >&2
+    printf 'MC_ABORT: 一時フォルダが既に存在するか、作成できません: %s\n' "$root" >&2
     exit 2
 fi
 if ! printf '%s\n' "$run_id" > "$root/.session"; then
@@ -100,17 +100,17 @@ finish() {
     if [[ -n $listener ]]; then kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null; fi
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null; fi
     if ! stop_workers; then
-        printf 'MC_CLEANUP_FAILED: could not stop collection processes: %s\n' "$root" >&2
+        printf 'MC_CLEANUP_FAILED: 収集プロセスを停止できません: %s\n' "$root" >&2
         exit 3
     fi
     [[ -z $worker ]] || wait "$worker" 2>/dev/null
     if ! remove_root; then
-        printf 'MC_CLEANUP_FAILED: could not remove %s\n' "$root" >&2
+        printf 'MC_CLEANUP_FAILED: 一時フォルダを削除できません: %s\n' "$root" >&2
         exit 3
     fi
     printf 'MC_CLEANED:%s\n' "$run_id"
     if (( rc == 0 )); then printf 'MC_DONE: %s\n' "$environment"
-    else printf 'MC_ABORT: collection stopped (exit %s); temporary directory removed\n' "$rc" >&2; fi
+    else printf 'MC_ABORT: 収集を停止しました（終了コード %s）。一時フォルダを削除しました。\n' "$rc" >&2; fi
     exit "$rc"
 }
 trap finish EXIT
@@ -125,12 +125,12 @@ watchdog=$!
 kill -0 "$watchdog"
 printf 'MC_READY:%s\n' "$run_id"
 if ! IFS= read -r action || [[ $action != collect ]]; then
-    printf 'MC_ERROR: payload upload interrupted\n' >&2
+    printf 'MC_ERROR: 収集資材の転送が中断されました。\n' >&2
     exit 2
 fi
 checksum=$(sha256sum < "$root/payload.tar.gz")
 if [[ ${checksum%% *} != "$archive_hash" ]]; then
-    printf 'MC_ERROR: payload hash mismatch\n' >&2
+    printf 'MC_ERROR: 収集資材のハッシュが一致しません。\n' >&2
     exit 2
 fi
 

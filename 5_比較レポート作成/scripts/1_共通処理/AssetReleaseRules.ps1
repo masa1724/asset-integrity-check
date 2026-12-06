@@ -38,9 +38,12 @@
                         $physicalSource=$prefix+$from
                         [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$kind+'|'+(Get-HexKey $physicalSource)]=$targetKey
                         $archive=$archives[$targetKey]
-                        if($archive -and -not $archive.UseReference){throw "PathMapping and Compare_ArchiveFiles UseReference=false cannot both apply to $targetName."}
+                        if($archive -and -not $archive.UseReference){throw "$targetName に PathMapping と Compare_ArchiveFiles の UseReference=false を同時に指定できません。"}
                         $readBody=(Test-TextAsset $to) -or [bool]$archive
-                        if($readBody){[void]$bodySources.Add($kind+'|'+$physicalSource)}
+                        if($readBody){
+                            [void]$bodySources.Add($kind+'|'+$physicalSource)
+                            [void]$bodySources.Add($kind+'|'+$sourceName)
+                        }
                         if($archive -and -not $referenceArchives.ContainsKey($sourceKey)){
                             $referenceArchives.Add($sourceKey,[pscustomobject]@{Kind=$kind;Type=$group.Category;Name=$sourceName;UseReference=$true})
                         }

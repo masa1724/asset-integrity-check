@@ -45,7 +45,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     if($localMetadata.ContainsKey('DbUpdate')){
         $state=$localMetadata.DbUpdate
         $dbGit=Get-GitContext (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot) -AllowWorkingTreeChanges
-        if($state.Status -ne 'Success' -or $state.GitCommit -cne $dbGit.Commit -or $state.PlanSHA256 -cne (Get-LocalPlanId $cfg)){throw 'LOCAL DB update is incomplete or stale. Run DB update again.'}
+        if($state.Status -ne 'Success' -or $state.GitCommit -cne $dbGit.Commit -or $state.PlanSHA256 -cne (Get-LocalPlanId $cfg)){throw 'LOCALのDB最新化が完了していないか、記録が現在の状態と一致しません。DB最新化を再実行してください。'}
     }
     $expectedDdlCommit=if($dbGit){$dbGit.Commit}
     $plan=Get-InspectionPlan $cfg $ConfigDirectory -ExpectedDdlCommit $expectedDdlCommit
@@ -76,7 +76,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         foreach($set in $sets){
             $setNumber++
             Write-TaskProgress 'ローカル資材収集' ("{0}: {1} を収集しています" -f $scope.Scope,$set.Id) $setNumber $sets.Count
-            if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'Invalid or duplicate local asset ID.'};$ids[$set.Id]=$true
+            if($set.Id -cnotmatch '^[a-z][a-z0-9_]*$' -or $ids.ContainsKey($set.Id)){throw 'ローカル資材の比較IDが無効か重複しています。'};$ids[$set.Id]=$true
             $folder=Resolve-AssetFolder $set $ConfigDirectory (Resolve-ConfigPath $ConfigDirectory $cfg.GitRoot)
             $git=Get-SourceGitInfo $folder $cfg
             $mappings=@($releasePlan.Mappings|Where-Object{$_.Kind -ceq $scope.Kind -and $_.Id -ceq $set.Id})
@@ -92,7 +92,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
                 if($null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
             }
             $afterGit=Get-SourceGitInfo $folder $cfg
-            if($afterGit.Commit -cne $git.Commit){throw 'Source HEAD changed during local collection.'}
+            if($afterGit.Commit -cne $git.Commit){throw 'ローカル資材の収集中に収集元のGit HEADが変更されました。'}
             $source=[ordered]@{Type='LocalSource';Scope=$scope.Scope;Id=$set.Id;SourcePath=$folder;Repository=$git.Repository;RepositoryName=$git.RepositoryName;RepositoryId=$git.RepositoryId;RelativePath=$git.RelativePath;Branch=$git.Branch;Commit=$git.Commit;Recursive=$recursive}
             $records.AddRange([string[]]@(New-InfoRecords ($scope.Scope+':'+$set.Id) $source))
             if($scope.Kind -eq 'S' -and $set.ContainsKey('Markers')){
@@ -100,7 +100,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             }
         }
     }
-    if($dbGit -and (Get-GitContext $dbGit.Root -AllowWorkingTreeChanges).Commit -cne $dbGit.Commit){throw 'DB source HEAD changed during collection.'}
+    if($dbGit -and (Get-GitContext $dbGit.Root -AllowWorkingTreeChanges).Commit -cne $dbGit.Commit){throw 'ローカル収集中にDB資材のGit HEADが変更されました。'}
     if(-not $scopes.Count){Write-TaskProgress 'ローカル資材収集' '収集対象がないため省略します';return $null}
     $metadata = [ordered]@{
         Environment = $cfg.Name

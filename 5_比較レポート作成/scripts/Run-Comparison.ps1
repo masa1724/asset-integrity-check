@@ -12,11 +12,11 @@ try{
             if($Environment -and $profile.Name -cnotin $Environment){continue}
             $folder=Join-Path $locations.Returned $profile.Name;New-Item -ItemType Directory -Force -Path $folder|Out-Null
             $found=@(Get-ChildItem -LiteralPath $folder -File|Where-Object{$_.Name.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase) -or $_.Name.EndsWith('.tar.gz',[StringComparison]::OrdinalIgnoreCase)})
-            if($found.Count -gt 1){throw "Leave exactly one result archive for $($profile.Name)."};$files+=@($found|Select-Object -ExpandProperty FullName)
+            $files+=@($found|Select-Object -ExpandProperty FullName)
         };$Results=$files
     }
-    if(-not $Results.Count){throw 'Place returned archives in the environment folders under 4_環境情報の収集/outputs.'}
-    Write-TaskProgress '比較レポート作成' ("収集結果 {0} ファイルを使って比較を開始します" -f @($Results).Count)
+    if(-not $Results.Count){throw '4_環境情報の収集/outputs 配下の環境フォルダに収集結果ファイルを置いてください。'}
+    Write-TaskProgress '比較レポート作成' ("収集結果の候補 {0} ファイルを確認します" -f @($Results).Count)
     & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $Environment -Results $Results -ReportDirectory $ReportDirectory -CollectReference
     exit $LASTEXITCODE
 }catch{Write-Error $_ -ErrorAction Continue;exit 2}

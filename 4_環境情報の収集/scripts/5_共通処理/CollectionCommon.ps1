@@ -6,11 +6,11 @@ function Get-CollectionContext([string]$Environment,[string]$ConfigDirectory,[st
     if(-not $ConfigDirectory){$ConfigDirectory=(Get-ToolLocations).Config}
     if(-not $Environment){$targets=@(Get-TargetConfigs $ConfigDirectory);if($targets.Count -eq 1){$Environment=$targets[0].Name}else{$Environment=Read-Host 'Environment ID'}}
     $cfg=Read-EnvironmentConfig $ConfigDirectory $Environment
-    if($cfg.Role -ne 'Target' -or $cfg.Platform -notin @('Windows','Linux')){throw 'Choose a Target environment.'}
+    if($cfg.Role -ne 'Target' -or $cfg.Platform -notin @('Windows','Linux')){throw '収集対象の環境を指定してください。'}
     if(-not $OutputDirectory){$OutputDirectory=Join-Path (Get-ToolLocations).Returned $cfg.Name}
     $local=Import-EnvironmentConfigData (Join-Path $ConfigDirectory 'LOCAL.psd1')
     $plan=Get-InspectionPlan $local $ConfigDirectory
-    if(-not @($plan.Schemas).Count){throw 'Configure at least one schema.'}
+    if(-not @($plan.Schemas).Count){throw 'スキーマを1つ以上設定してください。'}
     return @{Config=$cfg;Plan=$plan;PlanId=(Get-CollectionPlanId $plan);ConfigDirectory=$ConfigDirectory;OutputDirectory=$OutputDirectory}
 }
 function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
@@ -18,7 +18,7 @@ function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
     if('files' -in $Scopes){
         foreach($id in $Config.FileRoots.Keys){
             $setting=Get-RootCollectionSetting $Config.FileRoots[$id] FILE
-            if(-not $setting.Path.StartsWith('/') -or $setting.Path -eq '/'){throw "Invalid FILE root: $id"}
+            if(-not $setting.Path.StartsWith('/') -or $setting.Path -eq '/'){throw "FILEの収集起点が無効です: $id"}
             $roots[$id]=$setting.Path
             $fileRecursive[$id]=$setting.Recursive
             if($setting.RulesHash){$fileRules[$id]=$setting.RulesHash}
@@ -27,7 +27,7 @@ function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
     if('s3' -in $Scopes){
         foreach($id in $Config.S3Roots.Keys){
             $setting=Get-RootCollectionSetting $Config.S3Roots[$id] S3
-            if($setting.Path -notmatch '^s3://[^/]+/(.*/)?$'){throw "Invalid S3 root: $id"}
+            if($setting.Path -notmatch '^s3://[^/]+/(.*/)?$'){throw "S3の収集起点が無効です: $id"}
             $s3[$id]=$setting.Path
             $s3Recursive[$id]=$setting.Recursive
             if($setting.RulesHash){$s3Rules[$id]=$setting.RulesHash}

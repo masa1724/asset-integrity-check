@@ -152,8 +152,8 @@ try {
             }
         } else {
             $expectedError = @{
-                'config-missing-user'='Collect_SecondSshUser is required'
-                'config-invalid-password'='Collect_SecondSshPassword must fit'
+                'config-missing-user'='Collect_SecondSshUser も設定'
+                'config-invalid-password'='Collect_SecondSshPassword には NUL'
                 'download-error'='SFTP'
                 'bad-hash'='SHA-256'
                 'cleanup-error'='Linux収集セッション'

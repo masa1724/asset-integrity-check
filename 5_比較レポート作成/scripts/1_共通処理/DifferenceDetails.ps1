@@ -157,7 +157,7 @@ function New-DifferenceSource([string]$Name,[string]$DisplayName,$Snapshot,$Asse
 function Assert-DifferenceDirectory([string]$Path) {
     if(Test-Path -LiteralPath $Path) {
         $item=Get-Item -LiteralPath $Path -Force
-        if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Difference output must be a regular directory.'}
+        if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '差分の出力先には通常のフォルダを指定してください。'}
     }
 }
 
@@ -182,7 +182,7 @@ function Read-DifferenceText([byte[]]$Bytes) {
     elseif($Bytes.Length -ge 2 -and $Bytes[0] -eq 255 -and $Bytes[1] -eq 254){$encoding=New-Object Text.UnicodeEncoding $false,$false,$true;$offset=2;$label='UTF-16LE / BOMあり'}
     elseif($Bytes.Length -ge 2 -and $Bytes[0] -eq 254 -and $Bytes[1] -eq 255){$encoding=New-Object Text.UnicodeEncoding $true,$false,$true;$offset=2;$label='UTF-16BE / BOMあり'}
     $text=$encoding.GetString($Bytes,$offset,$Bytes.Length-$offset)
-    if($text.IndexOf([char]0) -ge 0){throw 'NUL character in text.'}
+    if($text.IndexOf([char]0) -ge 0){throw 'テキストに NUL 文字が含まれています。'}
     $crlf=[regex]::Matches($text,"`r`n").Count;$lf=[regex]::Matches($text,'(?<!\r)\n').Count;$cr=[regex]::Matches($text,'\r(?!\n)').Count
     $note=$label+' / CRLF='+$crlf+' / LF='+$lf+' / CR='+$cr+' / 末尾改行='+$(if($text.EndsWith("`n") -or $text.EndsWith("`r")){'あり'}else{'なし'})
     return [pscustomobject]@{Text=$text;Note=$note}
@@ -231,7 +231,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
             if($record.Kind -ne 'M'){continue}
             $row=[Text.Encoding]::Unicode.GetString($record.Body);$tokens=@{}
             foreach($match in [regex]::Matches($row,'"(c[0-9]+)":("(?:[^"\\]|\\.)*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)')){$tokens[$match.Groups[1].Value]=$match.Groups[2].Value}
-            $properties=@(foreach($column in $metadata.columns){if(-not $tokens.ContainsKey($column.alias)){throw 'DML column map does not match row content.'};([string]$column.name|ConvertTo-Json -Compress)+':'+$tokens[$column.alias]})
+            $properties=@(foreach($column in $metadata.columns){if(-not $tokens.ContainsKey($column.alias)){throw 'DMLの列情報が行の内容と一致しません。'};([string]$column.name|ConvertTo-Json -Compress)+':'+$tokens[$column.alias]})
             $rows.Add('{'+($properties -join ',')+'}')
         }
         $sorted=[string[]]$rows.ToArray();[Array]::Sort($sorted,[StringComparer]::Ordinal)
@@ -299,7 +299,7 @@ function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart
 }
 
 function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200,$EclipseFolder,[string]$ConfigDirectory) {
-    if($MaxLines -lt 1){throw 'Compare_DiffMaxLines must be a positive integer.'}
+    if($MaxLines -lt 1){throw 'Compare_DiffMaxLines は1以上の整数を指定してください。'}
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
     $details=[pscustomobject]@{

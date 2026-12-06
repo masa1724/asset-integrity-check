@@ -60,6 +60,10 @@ if($sql.data -notmatch 'FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUE
     throw 'The generated DML SQL omitted NULL values or trims column values.'
 }
 Write-Host 'PASS: generated DML SQL serializes original columns with INCLUDE_NULL_VALUES and no value trimming'
+if($sql.ddl -notmatch 'dc\.is_system_named=1' -or $sql.ddl -notmatch 'END AS default_name' -or
+    $sql.ddl -match '\bf\.is_not_trusted\b' -or $sql.ddl -notmatch '\bch\.is_not_trusted\b'){
+    throw 'Generated defaults or foreign-key trust are exported incorrectly.'
+}
 if(-not $Server){Write-Host 'SKIP: real SQL Server checks; pass -Server to test isolated objects in tempdb.';return}
 
 $normalization=[regex]::Match($sql.ddl,"(?ms)^[ \t]*CROSS APPLY \(SELECT CHARINDEX\(N'__',REVERSE\(i\.name\)\).*?\) normalized\r?$").Value
@@ -88,30 +92,52 @@ $caseSql="SET NOCOUNT ON; DECLARE @cases TABLE(name sysname NULL,is_primary_key 
 Write-Host 'PASS: real SQL evaluates the production PK normalization for generated, named, non-PK, Unicode and embedded-delimiter cases'
 
 $qualified=(Quote-Sql 'dbo')+'.'+(Quote-Sql $tableName)
+$parent=(Quote-Sql 'dbo')+'.'+(Quote-Sql ($tableName+'_Parent'))
+$foreignKey=Quote-Sql ($tableName+'_FK')
+$namedDefault=Quote-Sql ('DF__'+$tableName+'__AB12CD34')
 $valueRows=@(for($i=0;$i -lt $values.Count;$i++){
     $value=ConvertFrom-Json -InputObject $values[$i]
     $literal=if($null -eq $value){'NULL'}else{Literal-Sql $value}
     '('+($i+1)+','+$literal+')'
 }) -join ','
 # Each command rolls back its own unique tempdb table, including on export failure.
-$setup="SET NOCOUNT ON; SET XACT_ABORT ON; BEGIN TRANSACTION; BEGIN TRY;`nCREATE TABLE $qualified (Id int NOT NULL PRIMARY KEY,Value nvarchar(max) NULL);`nCREATE INDEX [PK__manual__ABCDEF01] ON $qualified (Id);`nINSERT INTO $qualified VALUES $valueRows;`n"
+$setup="SET NOCOUNT ON; SET XACT_ABORT ON; BEGIN TRANSACTION; BEGIN TRY;`n"+
+    "CREATE TABLE $parent (Id int NOT NULL PRIMARY KEY);`n"+
+    "CREATE TABLE $qualified (Id int NOT NULL PRIMARY KEY,Value nvarchar(max) NULL,ParentId int NULL,AutoDefault int NOT NULL DEFAULT (42),NamedDefault int NOT NULL CONSTRAINT $namedDefault DEFAULT (5));`n"+
+    "CREATE INDEX [PK__manual__ABCDEF01] ON $qualified (Id);`nINSERT INTO $qualified (Id,Value) VALUES $valueRows;`n"+
+    "ALTER TABLE $qualified WITH NOCHECK ADD CONSTRAINT $foreignKey FOREIGN KEY (ParentId) REFERENCES $parent(Id);`n"
 $finish="`nIF @@TRANCOUNT>0 ROLLBACK TRANSACTION; END TRY BEGIN CATCH IF @@TRANCOUNT>0 ROLLBACK TRANSACTION; THROW; END CATCH;"
-$probe="INSERT INTO @snapshot SELECT 'I',N'test:raw-pk',(SELECT i.name FROM sys.indexes i WHERE i.object_id=OBJECT_ID("+(Literal-Sql $qualified)+") AND i.is_primary_key=1 FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);`n"
+$objectId='OBJECT_ID('+(Literal-Sql $qualified)+')'
+$probe="INSERT INTO @snapshot SELECT 'I',N'test:raw-ddl',(SELECT "+
+    "(SELECT i.name FROM sys.indexes i WHERE i.object_id=$objectId AND i.is_primary_key=1) AS pk_name, "+
+    "(SELECT dc.name FROM sys.default_constraints dc WHERE dc.parent_object_id=$objectId AND dc.is_system_named=1) AS default_name, "+
+    "(SELECT fk.is_not_trusted FROM sys.foreign_keys fk WHERE fk.parent_object_id=$objectId) AS untrusted FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);`n"
 $ddlSql=$sql.ddl.Replace('-- All output is ASCII.',$probe+'-- All output is ASCII.')
-$previousHash='';$previousPk=''
+$previousHash='';$previousPk='';$previousDefault=''
 foreach($attempt in 1..2){
-    $snapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$ddlSql+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
+    $check=if($attempt -eq 2){"ALTER TABLE $qualified WITH CHECK CHECK CONSTRAINT $foreignKey;`n"}else{''}
+    $snapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$check+$ddlSql+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
     $record=@($snapshot.Records|Where-Object{$_.Kind -ceq 'D' -and $_.Name -ceq ('table:'+$qualified)})[0]
     $definition=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
-    $rawRecord=@($snapshot.Records|Where-Object{$_.Kind -ceq 'I' -and $_.Name -ceq 'test:raw-pk'})[0]
-    $rawPk=([Text.Encoding]::Unicode.GetString($rawRecord.Body)|ConvertFrom-Json).name
+    $rawRecord=@($snapshot.Records|Where-Object{$_.Kind -ceq 'I' -and $_.Name -ceq 'test:raw-ddl'})[0]
+    $raw=[Text.Encoding]::Unicode.GetString($rawRecord.Body)|ConvertFrom-Json
+    $rawPk=$raw.pk_name
     $expectedPk=$rawPk.Substring(0,$rawPk.LastIndexOf('__',[StringComparison]::Ordinal))
     $primary=@($definition.indexes|Where-Object{$_.is_primary_key})[0]
     if($primary.name -cne $expectedPk -or -not @($definition.indexes|Where-Object{$_.name -ceq 'PK__manual__ABCDEF01'}).Count){throw 'The exported DDL did not normalize only the primary key.'}
-    if($attempt -gt 1 -and ($record.Hash -cne $previousHash -or $rawPk -ceq $previousPk)){throw 'DDL hashes changed across different generated PK IDs, or the test did not generate distinct IDs.'}
-    $previousHash=$record.Hash;$previousPk=$rawPk
+    $autoDefault=@($definition.columns | Where-Object name -ceq 'AutoDefault')[0]
+    $manualDefault=@($definition.columns | Where-Object name -ceq 'NamedDefault')[0]
+    $expectedDefault=$raw.default_name.Substring(0,$raw.default_name.LastIndexOf('__',[StringComparison]::Ordinal))
+    if($autoDefault.default_name -cne $expectedDefault -or $autoDefault.default_definition -cnotmatch '42' -or
+        (Quote-Sql $manualDefault.default_name) -cne $namedDefault){throw 'Default constraint normalization changed user-provided names or default values.'}
+    if($raw.untrusted -ne ($attempt -eq 1) -or @($definition.foreign_keys).Count -ne 1 -or
+        $definition.foreign_keys[0].PSObject.Properties['is_not_trusted']){throw 'Foreign-key trust leaked into the DDL or was not exercised.'}
+    if($attempt -gt 1 -and ($record.Hash -cne $previousHash -or $rawPk -ceq $previousPk -or $raw.default_name -ceq $previousDefault)){
+        throw 'DDL hashes changed across generated PK/default IDs or FK trust changes.'
+    }
+    $previousHash=$record.Hash;$previousPk=$rawPk;$previousDefault=$raw.default_name
 }
-Write-Host 'PASS: real DDL exports have identical hashes across distinct system-generated PK IDs; named non-PK indexes are preserved'
+Write-Host 'PASS: real DDL hashes ignore generated PK/default IDs and foreign-key trust while retaining named defaults and constraints'
 $dataSnapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$sql.data+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
 Assert-ExportValues $qualified $dataSnapshot $values
 Write-Host 'PASS: real DML export through sqlcmd, snapshot import and detail display preserves NULL, quotes and all string whitespace'

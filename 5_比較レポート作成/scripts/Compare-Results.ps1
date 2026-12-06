@@ -12,13 +12,12 @@ param(
 . (Join-Path $PSScriptRoot '1_共通処理/SnapshotReader.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/ArchiveAssets.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/AssetReleaseRules.ps1')
-. (Join-Path $PSScriptRoot '1_共通処理/Write-ExcelReport.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/InputInformation.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/DifferenceDetails.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/Write-HtmlReport.ps1')
 $stagingDirectory=$null;$reportLock=$null
 try {
-    Write-TaskProgress '比較レポート作成' '設定・比較条件・出力先を確認しています' 1 8
+    Write-TaskProgress '比較レポート作成' '設定・比較条件・出力先を確認しています' 1 7
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
     $ReportDirectory=[IO.Path]::GetFullPath($ReportDirectory)
@@ -26,10 +25,10 @@ try {
     $ReportDirectory=(New-Item -ItemType Directory -Force -Path $ReportDirectory).FullName
     $lockPath=Join-Path $ReportDirectory '.comparison.lock'
     try{$reportLock=[IO.FileStream]::new($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)}
-    catch [IO.IOException]{if(($_.Exception.HResult -band 65535) -in @(32,33)){throw 'A comparison is already running for this output directory.'};throw}
+    catch [IO.IOException]{if(($_.Exception.HResult -band 65535) -in @(32,33)){throw 'この出力先で別の比較処理が実行中です。'};throw}
     $profiles=@(Get-TargetConfigs $ConfigDirectory);$known=@($profiles|ForEach-Object{$_.Name})
     if(-not $Environment){$Environment=$known}
-    foreach($name in $Environment){if($name -cnotin $known){throw "Unknown report environment: $name"}}
+    foreach($name in $Environment){if($name -cnotin $known){throw "比較対象の環境IDが設定されていません: $name"}}
     $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
     if(Test-Path -LiteralPath $localConfigPath){
@@ -44,13 +43,13 @@ try {
     foreach($mapping in $releasePlan.Mappings){
         if($mapping.Environment -cnotin $known){
             $setting=if($mapping.Kind -ceq 'F'){'Compare_FileSets'}else{'Compare_S3Sets'}
-            throw "No environment config matches '$($mapping.Environment)' in $setting.$($mapping.Id).PathMapping. Check the environment ID and its config in '$ConfigDirectory'."
+            throw "$setting.$($mapping.Id).PathMapping の環境 '$($mapping.Environment)' に対応する設定がありません。'$ConfigDirectory' の環境IDと設定を確認してください。"
         }
         if($mapping.Environment -cin $Environment -and -not (Test-AssetInCollectionScope $profilePolicies[$mapping.Environment] $mapping.Scope $mapping.TargetName -Logical)){
-            throw "PathMapping destination is outside the collection scope: $($mapping.Environment) / $($mapping.TargetName)"
+            throw "PathMapping の配置先が収集範囲外です: $($mapping.Environment) / $($mapping.TargetName)"
         }
     }
-    if(-not $profiles.Count){throw 'No target environment configs found.'}
+    if(-not $profiles.Count){throw '対象環境の設定ファイルが見つかりません。'}
     $runStamp=[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff',[Globalization.CultureInfo]::InvariantCulture)
     $runDirectory=Join-Path $ReportDirectory $runStamp
     $runNumber=2
@@ -62,9 +61,9 @@ try {
     $snapshotDirectory=Join-Path $stagingDirectory 'snapshots'
     [void][IO.Directory]::CreateDirectory($snapshotDirectory)
     $localSnapshotName='LOCAL_snapshot.txt'
-    Write-TaskProgress '比較レポート作成' 'ローカルの比較元を準備しています' 2 8
+    Write-TaskProgress '比較レポート作成' 'ローカルの比較元を準備しています' 2 7
     if($CollectReference){
-        if($ReferenceDirectory){throw 'Choose either local collection or an existing reference directory.'}
+        if($ReferenceDirectory){throw 'ローカル収集と既存の比較元フォルダはどちらか一方を選んでください。'}
         . (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
         if(Collect-LocalInputs $ConfigDirectory $snapshotDirectory){$ReferenceDirectory=$snapshotDirectory}
     }
@@ -79,11 +78,11 @@ try {
         }
         $document=Read-SnapshotDocument ([IO.File]::ReadAllLines($path))
         $refMeta=$document.Metadata
-        if($refMeta.Environment -cne 'LOCAL'){throw 'The local snapshot must identify its environment as LOCAL.'}
+        if($refMeta.Environment -cne 'LOCAL'){throw 'ローカルの収集結果の環境IDには LOCAL を指定してください。'}
         $capturedReleaseRules=if($refMeta.PSObject.Properties['ReleaseRulesSHA256']){$refMeta.ReleaseRulesSHA256}else{''}
-        if(($capturedReleaseRules -or $releasePlan.HasAliases) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'Exclude or PathMapping settings changed, or PathAliases changed since this LOCAL snapshot. Collect LOCAL again.'}
+        if(($capturedReleaseRules -or $releasePlan.HasAliases) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'LOCALを収集した後に Exclude、PathMapping、PathAliases の設定が変更されています。LOCALを再収集してください。'}
         $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources $localAliases
-        if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'Unexpected Linux directory record in local snapshot.'}
+        if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'ローカルの収集結果にLinuxのフォルダレコードが含まれています。'}
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
         foreach($key in $localAliases.Keys){
             if($refPolicies.ContainsKey($key)){$refPolicies[$key].Aliases=$localAliases[$key].Aliases}
@@ -100,7 +99,7 @@ try {
         }
         foreach($mapping in $releasePlan.Mappings){
             if($mapping.Environment -cin $Environment -and $mapping.Scope -in $refMeta.Scopes -and -not $rawReference.ContainsKey($mapping.SourceKey)){
-                throw "PathMapping source is missing from the LOCAL snapshot: $($mapping.Id)/$($mapping.From). Collect LOCAL again."
+                throw "LOCALの収集結果に PathMapping の元ファイルがありません: $($mapping.Id)/$($mapping.From)。LOCALを再収集してください。"
             }
         }
         $planId=[string]$refMeta.PlanId
@@ -111,23 +110,27 @@ try {
         $rawReference=Get-SnapshotAssets $refSnapshot
         foreach($key in $rawReference.Keys){$reference.Add($key,$rawReference[$key])}
     }
-    Write-TaskProgress '比較レポート作成' '各環境の収集結果を読み込んでいます' 3 8
+    Write-TaskProgress '比較レポート作成' '各環境の収集結果を読み込んでいます' 3 7
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
+    $selectedResults=@(Select-LatestEnvironmentResults $Results $Environment)
     $resultNumber=0
-    foreach($path in $Results){
+    foreach($selected in $selectedResults){
+        $path=$selected.Path
         $resultNumber++
-        Write-TaskProgress '収集結果の読込' ([IO.Path]::GetFileName($path)) $resultNumber $Results.Count
+        Write-TaskProgress '収集結果の読込' ([IO.Path]::GetFileName($path)) $resultNumber $selectedResults.Count
         $archiveBytes=$null
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $path -SnapshotBytes ([ref]$archiveBytes))
         $name=$document.Metadata.Environment
-        if($name -cnotin $Environment -or $snapshots.ContainsKey($name)){throw "Unselected or duplicate environment result: $name"}
+        if($name -cne $selected.Environment -or (Get-SnapshotCollectionTime $document.Metadata) -ne $selected.Time){
+            throw "選択後に収集結果ファイルが変更されました: $path"
+        }
         $currentPlan=$document.Metadata.PlanId
-        if($expectedArchivePlan -and $expectedArchivePlan -cne $currentPlan){throw 'Collection settings changed. Recollect with the current schema/table/ID and Compare_ArchiveFiles settings.'}
-        if($planId -and $planId -cne $currentPlan){throw 'Collection plans differ. Recollect using the same schema/table/ID plan.'};$planId=$currentPlan
+        if($expectedArchivePlan -and $expectedArchivePlan -cne $currentPlan){throw '収集設定が変更されています。現在のスキーマ・テーブル・比較ID・Compare_ArchiveFiles の設定で再収集してください。'}
+        if($planId -and $planId -cne $currentPlan){throw '収集条件が一致しません。同じスキーマ・テーブル・比較IDの設定で再収集してください。'};$planId=$currentPlan
         $timestamp=$document.Metadata.CollectedUTC
         $scopes=$document.Metadata.Scopes;$profile=@($profiles|Where-Object{$_.Name -ceq $name})[0]
         $fileDirectoriesCollected=$document.Metadata.PSObject.Properties['FileDirectoriesCollected'] -and $document.Metadata.FileDirectoriesCollected
-        foreach($scope in $scopes){if($scope -notin $profile.Scopes){throw "Collected scope is excluded by current config: $name/$scope"}}
+        foreach($scope in $scopes){if($scope -notin $profile.Scopes){throw "収集結果の範囲が現行設定の対象外です: $name/$scope"}}
         [IO.File]::WriteAllBytes((Join-Path $snapshotDirectory ($name+'_snapshot.txt')),$archiveBytes)
         $archiveBytes=$null
         $configuredPolicies=$profilePolicies[$name]
@@ -136,13 +139,13 @@ try {
         Assert-SnapshotAssetPolicies $policies $configuredPolicies $name
         foreach($record in $snapshot.Records){
             if($record.Kind -eq 'I'){continue}
-            if($scopeFor[$record.Kind] -notin $scopes){throw "Unexpected scope in result: $name"}
-            if($record.Kind -ceq 'R' -and -not $fileDirectoriesCollected){throw "Directory records without directory collection metadata: $name"}
-            if(-not (Test-AssetInCollectionScope $configuredPolicies $scopeFor[$record.Kind] $record.Name)){throw "Collected asset is outside its captured root or collection scope: $name / $($record.Name)"}
+            if($scopeFor[$record.Kind] -notin $scopes){throw "収集結果に想定外の範囲の資材があります: $name"}
+            if($record.Kind -ceq 'R' -and -not $fileDirectoriesCollected){throw "フォルダ収集の情報がないのにフォルダレコードが含まれています: $name"}
+            if(-not (Test-AssetInCollectionScope $configuredPolicies $scopeFor[$record.Kind] $record.Name)){throw "収集結果の資材が起点または対象範囲の外にあります: $name / $($record.Name)"}
         }
         Convert-SnapshotAssetAliases $snapshot $configuredPolicies $name
         $modifiedTimes=$snapshot.ModifiedTimes
-        Write-TaskProgress '収集結果の読込' ("{0}: JAR・ZIPの内部ファイルを確認しています" -f $name) $resultNumber $Results.Count
+        Write-TaskProgress '収集結果の読込' ("{0}: JAR・ZIPの内部ファイルを確認しています" -f $name) $resultNumber $selectedResults.Count
         $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
         $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$configuredPolicies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputs+=@(Get-InputInformation $snapshot $profile.Name)
@@ -156,9 +159,9 @@ try {
                 Test-AssetInCollectionScope $capture.Policies 's3' $_.Name
             } | Select-Object -First 1).Count -gt 0
         }
-        if(-not $canCheckMarker){throw 'At least two collected sources are required, or one collected environment in scope of a configured S3 marker.'}
+        if(-not $canCheckMarker){throw '比較には収集済みの対象が2件以上必要です。S3マーカーを照合する場合は、そのマーカーを収集範囲に含む環境1件で比較できます。'}
     }
-    Write-TaskProgress '比較レポート作成' '資材ごとの一致・不一致を判定しています' 4 8
+    Write-TaskProgress '比較レポート作成' '資材ごとの一致・不一致を判定しています' 4 7
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($key in $reference.Keys){[void]$keys.Add($key)};foreach($map in $assets.Values){foreach($key in $map.Keys){[void]$keys.Add($key)}}
     $mappedAssets=Get-PathMappedComparisonAssets $releasePlan $rawReference $archiveOwners
@@ -247,9 +250,8 @@ try {
         $rows+=[pscustomobject]$row
     }
     $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
-    $output=Join-Path $stagingDirectory 'comparison.xlsm'
     $maxLines=200
-    if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines must be an integer.'};$maxLines=$localConfig.DiffMaxLines}
+    if($localConfig -and $localConfig.ContainsKey('DiffMaxLines')){if($localConfig.DiffMaxLines -isnot [int]){throw 'Compare_DiffMaxLines は整数を指定してください。'};$maxLines=$localConfig.DiffMaxLines}
     $detailSources=@()
     if($refSnapshot){
         $localScopes=if($refMeta){$refMeta.Scopes}else{@('s3')}
@@ -262,7 +264,7 @@ try {
         $detailSources+=New-DifferenceSource $profile.Name $profile.Name $captured.Snapshot $assets[$profile.Name] $captured.Scopes -FileDirectoriesCollected $captured.FileDirectoriesCollected
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
-    Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 8
+    Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 7
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory $maxLines -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
@@ -273,17 +275,14 @@ try {
     if($refMeta -or $expectedMarkers.Count){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
     $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
     $createdJst=[DateTime]::UtcNow.AddHours(9)
-    Write-TaskProgress '比較レポート作成' 'HTMLレポートを書き出しています' 6 8
-    $links=Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst
-    Write-TaskProgress '比較レポート作成' 'Excelレポートを書き出しています' 7 8
-    Write-ExcelReport $output $rows $reportEnvironments $reportInputs $links $assetTimestamps $createdJst
-    Write-TaskProgress '比較レポート作成' '出力ファイルを確定しています' 8 8
+    Write-TaskProgress '比較レポート作成' 'HTMLレポートを書き出しています' 6 7
+    Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst
+    Write-TaskProgress '比較レポート作成' '出力ファイルを確定しています' 7 7
     [IO.Directory]::Move($stagingDirectory,$runDirectory)
     $stagingDirectory=$null
-    Write-TaskProgress '比較レポート作成' ("完了しました: {0} 件" -f $rows.Count) 8 8
-    Write-Host "HTML report: $(Join-Path $runDirectory 'diff.html')"
-    Write-Host "Excel report: $(Join-Path $runDirectory 'comparison.xlsm')"
-    if($different){Write-Host 'DIFFERENT';exit 1};if($uncomparedArchives){Write-Host 'UNCOMPARABLE: archive comparison requires two applicable sources and an existing archive.';exit 2};Write-Host 'MATCH';exit 0
+    Write-TaskProgress '比較レポート作成' ("完了しました: {0} 件" -f $rows.Count) 7 7
+    Write-Host "HTMLレポート: $(Join-Path $runDirectory 'diff.html')"
+    if($different){Write-Host '不一致';exit 1};if($uncomparedArchives){Write-Host '比較不可: アーカイブの比較には比較対象が2件以上あり、アーカイブが配置されている必要があります。';exit 2};Write-Host '一致';exit 0
 }catch{
     $failure=$_
     if($stagingDirectory){
@@ -292,15 +291,15 @@ try {
             Assert-DifferenceDirectory $stagingDirectory
             $stage=Get-Item -LiteralPath $stagingDirectory -Force
             if($stage.Parent.FullName -ne $ReportDirectory -or $stage.Name -cnotmatch '^[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]+)?\.partial$'){
-                throw 'Invalid comparison cleanup path.'
+                throw '比較の一時出力先が無効です。'
             }
             if(Get-ChildItem -LiteralPath $stage.FullName -Force -Recurse | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint} | Select-Object -First 1){
-                throw 'Refusing to clean linked comparison output.'
+                throw 'リンクを含む比較出力のため削除を中止しました。'
             }
             Remove-Item -LiteralPath $stage.FullName -Force -Recurse
-        }catch{Write-Warning ("Could not remove incomplete comparison output: $stagingDirectory. "+$_.Exception.Message)}
+        }catch{Write-Warning ("未完了の比較結果を削除できません: $stagingDirectory。詳細: "+$_.Exception.Message)}
     }
-    Write-Error $failure -ErrorAction Continue
+    Write-Error ('エラー: '+$failure.Exception.Message) -ErrorAction Continue
     exit 2
 }
 finally{if($reportLock){$reportLock.Dispose()}}

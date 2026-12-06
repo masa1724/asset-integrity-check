@@ -2,9 +2,9 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 DECLARE @snapshot TABLE (kind char(1), object_key nvarchar(1024), body nvarchar(max));
 IF CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) < 13
-    THROW 51000, 'SQL Server 2016 or later is required.', 1;
+    THROW 51000, N'SQL Server 2016 以降が必要です。', 1;
 IF ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION'), 0) <> 1
-    THROW 51000, 'Database VIEW DEFINITION is required for a complete inventory.', 1;
+    THROW 51000, N'定義を収集するにはDBの VIEW DEFINITION 権限が必要です。', 1;
 
 DECLARE @schemas TABLE (name sysname PRIMARY KEY);
 INSERT INTO @schemas VALUES __SCHEMAS__;
@@ -25,30 +25,30 @@ SELECT 'I', N'table-dates:'+QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),
       N'SQL Server local time' AS TimeBasis FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id;
 IF EXISTS (SELECT 1 FROM @schemas x WHERE SCHEMA_ID(x.name) IS NULL)
-    THROW 51000, 'A configured schema is missing.', 1;
+    THROW 51000, N'設定したスキーマが見つかりません。', 1;
 -- Refuse features which this version cannot fully describe.
 IF EXISTS (SELECT 1 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
     JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE t.is_memory_optimized=1 OR t.temporal_type<>0 OR t.is_filetable=1)
-    THROW 51000, 'Unsupported table: memory optimized, temporal or FileTable.', 1;
+    THROW 51000, N'メモリ最適化、テンポラル、FileTableのテーブルには対応していません。', 1;
 IF EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
     JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE i.type NOT IN (0,1,2) OR i.is_hypothetical=1)
-    THROW 51000, 'Only ordinary rowstore indexes are supported.', 1;
+    THROW 51000, N'通常の行ストアインデックスを使用するテーブルが対象です。', 1;
 IF EXISTS (SELECT 1 FROM sys.partitions p JOIN sys.tables t ON t.object_id=p.object_id
     JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE p.partition_number>1)
-    THROW 51000, 'Partitioned objects are unsupported.', 1;
+    THROW 51000, N'パーティション分割されたオブジェクトには対応していません。', 1;
 IF EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
     JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     JOIN sys.data_spaces ds ON ds.data_space_id=i.data_space_id WHERE ds.type='PS')
-    THROW 51000, 'Partition schemes are unsupported.', 1;
+    THROW 51000, N'パーティション構成を使用するオブジェクトには対応していません。', 1;
 IF EXISTS (SELECT 1 FROM sys.columns c JOIN sys.tables t ON t.object_id=c.object_id
     JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN @ddlObjects x ON x.object_id=t.object_id
     WHERE c.encryption_type IS NOT NULL OR c.generated_always_type<>0 OR c.is_hidden=1
         OR c.xml_collection_id<>0 OR c.rule_object_id<>0
         OR (c.default_object_id<>0 AND NOT EXISTS (SELECT 1 FROM sys.default_constraints d WHERE d.object_id=c.default_object_id)))
-    THROW 51000, 'Unsupported column feature: encryption, generated, hidden, typed XML or bound rule/default.', 1;
+    THROW 51000, N'暗号化、自動生成、非表示、型付きXML、旧式のルールまたは既定値を使う列には対応していません。', 1;
 
 INSERT INTO @snapshot
 SELECT 'D', N'schema:' + QUOTENAME(s.name), (SELECT s.name AS name FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
@@ -69,12 +69,19 @@ CROSS APPLY (SELECT (
             CONVERT(nvarchar(100), ic.increment_value) AS identity_increment,
             ic.is_not_for_replication AS identity_not_for_replication,
             cc.definition AS computed_definition, cc.is_persisted,
-            dc.name AS default_name, dc.definition AS default_definition
+            CASE WHEN dc.is_system_named=1 AND LEFT(dc.name,4) COLLATE Latin1_General_100_BIN2=N'DF__'
+                    AND default_suffix.position>1 AND LEN(dc.name)>default_suffix.position+5
+                    AND RIGHT(dc.name,CASE WHEN default_suffix.position>1 THEN default_suffix.position-1 ELSE 0 END)
+                        COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^0-9A-Fa-f]%'
+                THEN LEFT(dc.name,LEN(dc.name)-default_suffix.position-1)
+                ELSE dc.name END AS default_name,
+            dc.definition AS default_definition
             FROM sys.columns c JOIN sys.types ty ON ty.user_type_id=c.user_type_id
             JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
             LEFT JOIN sys.identity_columns ic ON ic.object_id=c.object_id AND ic.column_id=c.column_id
             LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
             LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id
+            CROSS APPLY (SELECT CHARINDEX(N'__',REVERSE(dc.name)) AS position) default_suffix
             WHERE c.object_id=t.object_id ORDER BY c.column_id
             FOR JSON PATH, INCLUDE_NULL_VALUES)) AS columns,
         JSON_QUERY((SELECT ch.name, ch.definition, ch.is_disabled, ch.is_not_trusted,
@@ -83,7 +90,7 @@ CROSS APPLY (SELECT (
             ORDER BY ch.name COLLATE Latin1_General_100_BIN2 FOR JSON PATH, INCLUDE_NULL_VALUES)) AS checks,
         JSON_QUERY((SELECT f.name, rs.name AS referenced_schema, rt.name AS referenced_table,
             f.delete_referential_action_desc, f.update_referential_action_desc,
-            f.is_disabled, f.is_not_trusted, f.is_not_for_replication,
+            f.is_disabled, f.is_not_for_replication,
             JSON_QUERY((SELECT pc.name AS parent_column, rc.name AS referenced_column
                 FROM sys.foreign_key_columns fc
                 JOIN sys.columns pc ON pc.object_id=fc.parent_object_id AND pc.column_id=fc.parent_column_id
