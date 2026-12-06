@@ -99,6 +99,15 @@ foreach($route in @('direct','two-hop')){
         if($start -le $ready -or $start -ge $upload -or $macro -match '(?m)^waitln .*MC_PART:|^filewriteln handle piece'){
             throw 'Native receive logging must start after authentication and before upload, without a per-part MACRO loop.'
         }
+        $hashRead=@(for($i=$upload;$i -lt $lines.Count;$i++){
+            if($lines[$i].Trim() -ceq 'strtrim archiveHash #13#10'){$i;break}
+        })
+        if($hashRead.Count -ne 1){throw 'The macro must read the archive hash before switching receive modes.'}
+        $duringTransfer=@($lines[($hashRead[0]+1)..($hashRead[0]+8)] | ForEach-Object {$_.Trim()} |
+            Where-Object {$_ -and -not $_.StartsWith(';')} | Select-Object -First 4)
+        if(($duringTransfer -join '|') -cne "setsync 0|progressmessage = 'Receiving collection result from Linux...'|call writeprogress|goto receive"){
+            throw 'The macro must release synchronous reception and report the download before processing more incoming data.'
+        }
         $finish=[Array]::IndexOf($lines,':finished')
         $close=[Array]::IndexOf($lines,'call closereceivelog',$finish)
         $finalize=@(for($i=$finish;$i -lt $lines.Count;$i++){if($lines[$i] -match '^sprintf2 command '){$i;break}})[0]

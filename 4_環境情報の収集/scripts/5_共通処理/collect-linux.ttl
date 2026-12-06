@@ -20,8 +20,7 @@ timeout = 60
 waitln 'MC_READY:__RUN_ID__' 'MC_ABORT:' 'MC_CLEANUP_FAILED:' 'MC_BOOT_ABORT:__RUN_ID__'
 if result = 4 goto bootstrapfailed
 if result <> 1 goto receivefailed
-; The result can start arriving as soon as the upload completes.
-; Pause terminal reception while the macro buffer is full.
+; Keep upload acknowledgements and collection status in sync until the result starts.
 setsync 1
 ; Start native binary logging before upload can trigger collection or result output.
 ; Authentication and the existing terminal screen are not included in this file.
@@ -58,6 +57,11 @@ if result = 1 then
     offset = result + 8
     strcopy inputstr offset 64 archiveHash
     strtrim archiveHash #13#10
+    ; The native log saves the archive independently of the MACRO receive buffer.
+    ; Let Tera Term keep reading even if the MACRO buffer fills during the transfer.
+    setsync 0
+    progressmessage = 'Receiving collection result from Linux...'
+    call writeprogress
     goto receive
 endif
 goto receive
