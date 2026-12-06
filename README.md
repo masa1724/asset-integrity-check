@@ -269,7 +269,7 @@ flowchart LR
 | 設定項目 | 記載先（※1） | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- | --- |
 | `Compare_CollectLocal` | LOCAL | 可 | `$true` | 比較時にローカルDB・比較元フォルダも収集するかを指定。`$false` でも、設定済みのS3マーカーは各環境の収集結果と照合する。 | `$true`、`$false` |
-| `Compare_DiffMaxLines` | LOCAL | 可 | `200` | 差分のHTMLに表示する行数の上限。1資材・比較先あたりの削除行＋追加行で数え、超過時は「全文・参照情報」を案内。1～2000。 | `200` |
+| `Compare_DiffMaxLines` | LOCAL | 可 | `200` | 差分のHTMLに表示する行数の上限。1資材・比較先あたりの削除行＋追加行で数え、超過時は「全文・参照情報」を案内。1以上の整数。レポート全体の行数制限はありません。 | `200` |
 | `Compare_FileSets` | LOCAL | 可 | 空（比較IDなし） | 比較実行Windows上にあるFILEの比較元フォルダ。比較IDごとにパス文字列、または下表の `Path`・追加項目を持つ連想配列で指定。※6 | `@{ app='C:/source/shell/scripts' }` |
 | `Compare_S3Sets` | LOCAL | 可 | 空（比較IDなし） | 比較IDごとに、S3の比較元ローカルフォルダや、S3に存在してほしいマーカーを指定。※6 | `@{ assets=@{ Markers=@('', 'logs/') } }` |
 | `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference` を持つ連想配列を `@(...)` に列挙 |
@@ -442,6 +442,10 @@ DB最新化記録には、実際に適用したSQLファイルのパスが適用
 | S3 | 0byte・末尾 `/` オブジェクト | 実在するオブジェクトの相対パス・ハッシュ・`LastModified`。通常ファイルとは別に存在を比較 |
 
 テーブル作成・定義変更日時は参考情報として記録し、定義ハッシュには含めません。シーケンス現在値等の実行状態も定義比較から除きます。FILE・S3の拡張子は大文字小文字を区別せず、改行コード・BOM・空白も内容として扱います。
+
+DDLの主キーインデックス名が `PK__テーブル名__自動生成ID` の形式で、末尾のIDが16進数の場合は、収集時に末尾の `__自動生成ID` を除いて `PK__テーブル名` として出力・ハッシュ計算します。テーブル名に含まれる `__` は保持します。PK以外のインデックスや、この形式に当てはまらない名前は変更しません。この変更を比較へ反映するには、比較する各環境を更新した収集ツールで再収集してください。
+
+DMLのSQL NULLは引用符なしの `null`、文字列のnullは `"null"` として出力し、別の値として比較します。空文字・空白だけの文字列・前後の空白も保持します。sqlcmdの出力行の前後に付く空白を除去する処理は、16進数で転送する明細の外側にだけ適用し、JSON内の値には適用しません。
 
 #### ■ DDLの対象テーブルの決め方
 
@@ -827,7 +831,7 @@ DDLは構造化定義を整形したJSON、DMLは列名を復元し登録行を�
 
 #### ■ 差分の表示上限
 
-削除行と追加行の合計が `Compare_DiffMaxLines`（未指定は200行）を超える場合は、変更行の表示を省略し「全文・参照情報」へ案内します。1回の実行で差分の表示上限2,000行に収まらない資材も、案内行に切り替えます。本文が1MiB超、総行数が20,000行超、変更行が200文字超、差分計算量が上限を超えた場合も理由を表示します。
+削除行と追加行の合計が `Compare_DiffMaxLines`（未指定は200行）を超える場合は、変更行の表示を省略し「全文・参照情報」へ案内します。この設定値は1以上の整数で指定でき、2,000行の固定上限やレポート全体の行数制限はありません。本文が1MiB超、総行数が20,000行超、変更行が200文字超、差分計算量が上限を超えた場合も理由を表示します。
 
 改行コード・BOM等だけが異なる場合は、その違いを案内します。ハッシュのみを収集したバイナリ等は、HTMLに表示されたパスとハッシュを手掛かりに原本を確認します。
 
@@ -941,6 +945,16 @@ pwsh -NoProfile -File './7_開発・検証/scripts/1_テスト/asset-selection.p
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/asset-selection.ps1'
 ```
 
+#### ■ DBエクスポートの検証
+
+NULL・空白を含むDMLの保存・読み込み・ハッシュ判定・差分表示を検証します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/db-export.ps1'
+```
+
+ローカルSQL Serverでも検証する場合は `-Server 'lpc:localhost'` を追加します。Windows認証でtempdbへ接続し、一意のテスト表をトランザクション内で作成して、各クエリ終了時にロールバックします。自動生成PKのIDを変えたDDLのハッシュ一致と、sqlcmdを通したDMLのNULL・空白保持を確認します。
+
 #### ■ Linuxで実行するテスト
 
 Linuxの後片付けの検証は、Bashで次を実行します。本番の `/tmp/asset-integrity-check/` には触れず、指定したテスト出力先内に同名のフォルダを作成して検証します。
@@ -993,7 +1007,7 @@ DB・FILE・S3は、区分ごとに次の資材を収集・比較します。
 
 ### 実機での検証範囲
 
-開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Server、実AWS CLIでの権限や大量ページング、Linux実機、Tera Termでの対話操作やSCPは実機での確認が残っています。
+開発時は模擬SQL・AWSとローカルGitを使って動作を確認しています。実SQL Serverのtempdbでも、自動生成PK名の正規化とDDLハッシュの一致、NULL・空白を含むDMLの収集・読み込み・差分表示を確認しています。業務DBの権限・規模、実AWS CLIでの権限や大量ページング、Linux実機、Tera Termでの対話操作やSCPは実機での確認が残っています。
 
 関連する製品の仕様は公式資料で確認できます。[sqlcmd](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility)、[sys.objects](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-objects-transact-sql)、[S3 GetObject](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html)、[Tera Term起動引数](https://teratermproject.github.io/manual/5/en/commandline/teraterm.html)
 

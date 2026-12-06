@@ -344,4 +344,27 @@ foreach($label in $expectedGuide.Keys){
 Write-Host 'PASS: readable names, duplicate leaves, Windows-safe names, relative links, literal text and precision'
 Write-Host 'PASS: status guide, labels and same-workbook navigation'
 Write-Host 'PASS: integrated HTML tabs, result table, detail links and input metadata'
+if([AssetIntegrityDiff.Engine]::Compare([string[]]@('old'),[string[]]@('new'),[int]::MaxValue).Reason){
+    throw 'A large configured limit changed a small valid comparison.'
+}
+$manyLeft=New-Object 'Collections.Generic.List[string]';$manyRight=New-Object 'Collections.Generic.List[string]'
+$manyRows=New-Object 'Collections.Generic.List[object]'
+$manyInfo=[string[]]@(New-InfoRecords 'environment' @{Type='Environment';Server='test-sql';Database='app';FileRoots=@{app='/opt/app'};S3Roots=@{}})
+$manyLeft.AddRange($manyInfo);$manyRight.AddRange($manyInfo)
+foreach($number in 1..2001){
+    $name='app/limit-'+$number+'.txt';$key='F|'+(Get-HexKey $name)
+    $manyLeft.AddRange([string[]]@(New-FileFixture F $name (Text-Bytes "old`ncommon")))
+    $manyRight.AddRange([string[]]@(New-FileFixture F $name (Text-Bytes "new`ncommon")))
+    $manyRows.Add([pscustomobject]@{Key=$key;Scope='files';Category='FILE';Name=$name})
+}
+$manyLeftSnapshot=Read-SnapshotRecords $manyLeft.ToArray();$manyRightSnapshot=Read-SnapshotRecords $manyRight.ToArray()
+$manySources=@(
+    (New-DifferenceSource IT1 IT1 $manyLeftSnapshot (Get-SnapshotAssets $manyLeftSnapshot) @('files'))
+    (New-DifferenceSource IT2 IT2 $manyRightSnapshot (Get-SnapshotAssets $manyRightSnapshot) @('files'))
+)
+$manyDetails=New-DifferenceReport $manyRows.ToArray() $manySources (Join-Path $output 'over-2000') 3000
+if($manyDetails.Rows.Count -ne 2001 -or $manyDetails.Rows[-1].BlockIndex -lt 0){
+    throw 'The report omitted detailed differences after the first 2,000 rows.'
+}
+Write-Host 'PASS: more than 2,000 detailed rows and configured limits above 2,000 without oversized trace allocation'
 Write-Host "All difference checks passed. Report: $report"

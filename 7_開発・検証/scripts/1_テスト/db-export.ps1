@@ -1,0 +1,118 @@
+﻿param([string]$Server)
+$ErrorActionPreference='Stop'
+$root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $root '6_共通処理/scripts/Common.ps1')
+. (Join-Path $root '6_共通処理/scripts/DB/DbSnapshot.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/SnapshotReader.ps1')
+. (Join-Path $root '5_比較レポート作成/scripts/1_共通処理/DifferenceDetails.ps1')
+. (Join-Path $PSScriptRoot 'fixtures.ps1')
+$output=Join-Path $root ('7_開発・検証/outputs/db-export-'+[Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($output)
+$values=@('null','"null"','""','"  padded  "','"   "','"padded"','" \tline\r\n "','" 日本語\"\\ "')
+
+function New-ValueRecords([string]$Name,[string[]]$Values) {
+    New-DbRecord L $Name '{"hasCompleteKey":true,"columns":[{"alias":"c1","name":"Id","keyOrdinal":1},{"alias":"c2","name":"Value","keyOrdinal":0}]}'
+    New-DbRecord T $Name ([string]$Values.Count)
+    for($i=0;$i -lt $Values.Count;$i++){New-DbRecord M $Name ('{"c1":'+($i+1)+',"c2":'+$Values[$i]+'}')}
+}
+function Assert-ExportValues([string]$Name,$Snapshot,[string[]]$Values) {
+    $records=@($Snapshot.Records|Where-Object{$_.Kind -ceq 'M' -and $_.Name -ceq $Name})
+    if($records.Count -ne $Values.Count){throw 'DML row count changed.'}
+    $details=New-DifferenceReport @() @() $output 3000
+    $source=New-DifferenceSource TEST TEST $Snapshot (Get-SnapshotAssets $Snapshot) @('data')
+    $content=Get-DifferenceContent $details $source ('M|'+(Get-HexKey $Name)) $Name $Name
+    $display=$content.Text|ConvertFrom-Json
+    for($i=0;$i -lt $Values.Count;$i++){
+        $expected=ConvertFrom-Json -InputObject $Values[$i]
+        $record=@($records|Where-Object{([Text.Encoding]::Unicode.GetString($_.Body)|ConvertFrom-Json).c1 -eq ($i+1)})[0]
+        $raw=[Text.Encoding]::Unicode.GetString($record.Body)
+        $actual=($raw|ConvertFrom-Json).c2
+        $shown=@($display.rows|Where-Object{$_.Id -eq ($i+1)})[0].Value
+        if($null -eq $expected){
+            if($null -ne $actual -or $null -ne $shown -or $raw -notmatch '"c2":null(?:,|})'){throw 'SQL NULL was quoted, omitted or changed.'}
+        }elseif($actual -isnot [string] -or $shown -isnot [string] -or
+                 -not [string]::Equals($actual,$expected,[StringComparison]::Ordinal) -or
+                 -not [string]::Equals($shown,$expected,[StringComparison]::Ordinal)){
+            throw ('DML string or whitespace changed at row '+($i+1))
+        }
+    }
+}
+
+$name='[dbo].[ExportValues]'
+$records=@(New-ValueRecords $name $values)
+$archive=Join-Path $output 'values.zip'
+$header=New-SnapshotHeader @{Environment='TEST';PlanId=('A'*64);Scopes=@('ddl','data');CollectedUTC=[DateTime]::UtcNow.ToString('o')}
+Write-SnapshotZip $archive ($header+$records)
+$document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
+Assert-ExportValues $name (Read-SnapshotRecords $document.RecordLines) $values
+$hashes=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach($value in $values){
+    $snapshot=Read-SnapshotRecords @(New-ValueRecords $name @($value))
+    $asset=(Get-SnapshotAssets $snapshot)['M|'+(Get-HexKey $name)]
+    if(-not $hashes.Add($asset.Hash)){throw 'Distinct NULL, empty or whitespace values compared equal.'}
+}
+Write-Host 'PASS: NULL, string null, empty strings, surrounding spaces, whitespace-only strings and escaped text survive archive import, hashing and detail display'
+
+$tableName='AIC_Export_'+[Guid]::NewGuid().ToString('N')
+$plan=@{Schemas=@('dbo');DdlTables=@(@{Schema='dbo';Table=$tableName});DmlTables=@(@{Schema='dbo';Table=$tableName;ExcludeColumns=@()})}
+$sql=Get-CollectionSql $plan
+if($sql.data -notmatch 'FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES' -or $sql.data -match '\b(?:LTRIM|RTRIM|TRIM)\s*\('){
+    throw 'The generated DML SQL omitted NULL values or trims column values.'
+}
+Write-Host 'PASS: generated DML SQL serializes original columns with INCLUDE_NULL_VALUES and no value trimming'
+if(-not $Server){Write-Host 'SKIP: real SQL Server checks; pass -Server to test isolated objects in tempdb.';return}
+
+$normalization=[regex]::Match($sql.ddl,"(?ms)^[ \t]*CROSS APPLY \(SELECT CHARINDEX\(N'__',REVERSE\(i\.name\)\).*?\) normalized\r?$").Value
+if(-not $normalization){throw 'The production PK normalization expression was not found.'}
+$cases=@(
+    @{Name='PK__Orders__0123456789ABCDEF';Pk=1;Expected='PK__Orders'}
+    @{Name='PK__Orders__FEDCBA9876543210';Pk=1;Expected='PK__Orders'}
+    @{Name='PK__Order__Lines__abcdef12';Pk=1;Expected='PK__Order__Lines'}
+    @{Name='PK__日本語__0123456789ABCDEF';Pk=1;Expected='PK__日本語'}
+    @{Name='PK_Orders';Pk=1;Expected='PK_Orders'}
+    @{Name='PK__Orders__0123456789ABCDEF';Pk=0;Expected='PK__Orders__0123456789ABCDEF'}
+    @{Name='PK__Orders__ManualName';Pk=1;Expected='PK__Orders__ManualName'}
+    @{Name='PK____ABCDEF12';Pk=1;Expected='PK____ABCDEF12'}
+    @{Name='PK__Orders__';Pk=1;Expected='PK__Orders__'}
+    @{Name='IX_Orders';Pk=0;Expected='IX_Orders'}
+    @{Name=$null;Pk=0;Expected=$null}
+)
+$caseRows=@(foreach($case in $cases){
+    $before=if($null -eq $case.Name){'NULL'}else{Literal-Sql $case.Name}
+    $after=if($null -eq $case.Expected){'NULL'}else{Literal-Sql $case.Expected}
+    '('+$before+','+$case.Pk+','+$after+')'
+}) -join ','
+$caseSql="SET NOCOUNT ON; DECLARE @cases TABLE(name sysname NULL,is_primary_key bit,expected sysname NULL); INSERT INTO @cases VALUES $caseRows;`n"+
+    "IF EXISTS (SELECT 1 FROM @cases i $normalization WHERE (normalized.name IS NULL AND i.expected IS NOT NULL) OR (normalized.name IS NOT NULL AND i.expected IS NULL) OR normalized.name COLLATE Latin1_General_100_BIN2<>i.expected COLLATE Latin1_General_100_BIN2) THROW 51000, 'PK name normalization changed an unexpected name.', 1;"
+[void](Invoke-CheckSql $caseSql $Server tempdb '' '' -TrustServerCertificate $true)
+Write-Host 'PASS: real SQL evaluates the production PK normalization for generated, named, non-PK, Unicode and embedded-delimiter cases'
+
+$qualified=(Quote-Sql 'dbo')+'.'+(Quote-Sql $tableName)
+$valueRows=@(for($i=0;$i -lt $values.Count;$i++){
+    $value=ConvertFrom-Json -InputObject $values[$i]
+    $literal=if($null -eq $value){'NULL'}else{Literal-Sql $value}
+    '('+($i+1)+','+$literal+')'
+}) -join ','
+# Each command rolls back its own unique tempdb table, including on export failure.
+$setup="SET NOCOUNT ON; SET XACT_ABORT ON; BEGIN TRANSACTION; BEGIN TRY;`nCREATE TABLE $qualified (Id int NOT NULL PRIMARY KEY,Value nvarchar(max) NULL);`nCREATE INDEX [PK__manual__ABCDEF01] ON $qualified (Id);`nINSERT INTO $qualified VALUES $valueRows;`n"
+$finish="`nIF @@TRANCOUNT>0 ROLLBACK TRANSACTION; END TRY BEGIN CATCH IF @@TRANCOUNT>0 ROLLBACK TRANSACTION; THROW; END CATCH;"
+$probe="INSERT INTO @snapshot SELECT 'I',N'test:raw-pk',(SELECT i.name FROM sys.indexes i WHERE i.object_id=OBJECT_ID("+(Literal-Sql $qualified)+") AND i.is_primary_key=1 FOR JSON PATH,WITHOUT_ARRAY_WRAPPER);`n"
+$ddlSql=$sql.ddl.Replace('-- All output is ASCII.',$probe+'-- All output is ASCII.')
+$previousHash='';$previousPk=''
+foreach($attempt in 1..2){
+    $snapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$ddlSql+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
+    $record=@($snapshot.Records|Where-Object{$_.Kind -ceq 'D' -and $_.Name -ceq ('table:'+$qualified)})[0]
+    $definition=[Text.Encoding]::Unicode.GetString($record.Body)|ConvertFrom-Json
+    $rawRecord=@($snapshot.Records|Where-Object{$_.Kind -ceq 'I' -and $_.Name -ceq 'test:raw-pk'})[0]
+    $rawPk=([Text.Encoding]::Unicode.GetString($rawRecord.Body)|ConvertFrom-Json).name
+    $expectedPk=$rawPk.Substring(0,$rawPk.LastIndexOf('__',[StringComparison]::Ordinal))
+    $primary=@($definition.indexes|Where-Object{$_.is_primary_key})[0]
+    if($primary.name -cne $expectedPk -or -not @($definition.indexes|Where-Object{$_.name -ceq 'PK__manual__ABCDEF01'}).Count){throw 'The exported DDL did not normalize only the primary key.'}
+    if($attempt -gt 1 -and ($record.Hash -cne $previousHash -or $rawPk -ceq $previousPk)){throw 'DDL hashes changed across different generated PK IDs, or the test did not generate distinct IDs.'}
+    $previousHash=$record.Hash;$previousPk=$rawPk
+}
+Write-Host 'PASS: real DDL exports have identical hashes across distinct system-generated PK IDs; named non-PK indexes are preserved'
+$dataSnapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$sql.data+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
+Assert-ExportValues $qualified $dataSnapshot $values
+Write-Host 'PASS: real DML export through sqlcmd, snapshot import and detail display preserves NULL, quotes and all string whitespace'
+Write-Host ('All DB export checks passed. Fixtures: '+$output)

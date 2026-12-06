@@ -56,6 +56,7 @@ INSERT INTO @snapshot SELECT 'L', $literalName, (SELECT @completeKey AS hasCompl
         ORDER BY c.column_id FOR JSON PATH)) AS columns
     FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);
 INSERT INTO @snapshot SELECT 'T', $literalName, CONVERT(nvarchar(max),COUNT_BIG(*)) FROM $name;
+-- Serialize original values directly: keep JSON null, string "null", and all spaces distinct.
 SET @query = N'SELECT ''M'', ' + (N'N''' + REPLACE($literalName,N'''',N'''''') + N'''') + N', (SELECT '
     + @columns + N' FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) FROM ' + $literalName + N' t;';
 INSERT INTO @snapshot EXEC sys.sp_executesql @query;

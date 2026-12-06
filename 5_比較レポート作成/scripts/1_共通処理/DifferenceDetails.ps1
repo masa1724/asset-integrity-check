@@ -32,11 +32,15 @@ namespace AssetIntegrityDiff {
             result.CommonSuffix=suffix;
             int n=left.Length-prefix-suffix, m=right.Length-prefix-suffix;
             if (Math.Abs(n-m)>limit) { result.Reason="差分行数が上限の"+limit+"行を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
-            int offset=limit+1, work=0;
-            var v=new int[2*limit+3];
+            int distanceLimit=(int)Math.Min((long)limit,(long)n+m);
+            int offset=distanceLimit+1, work=0;
+            var v=new int[2*distanceLimit+3];
             var trace=new List<int[]>();
-            for (int d=0; d<=limit; d++) {
-                trace.Add((int[])v.Clone());
+            for (int d=0; d<=distanceLimit; d++) {
+                // Save only the active diagonals, even when the configured limit is very large.
+                var previousDiagonals=new int[2*d+3];
+                Array.Copy(v,offset-d-1,previousDiagonals,0,previousDiagonals.Length);
+                trace.Add(previousDiagonals);
                 for (int k=-d; k<=d; k+=2) {
                     if (++work>2000000) { result.Reason="差分計算量が上限を超えるため省略。「全文・参照情報」を確認してください。"; return result; }
                     int x=(k==-d || (k!=d && v[offset+k-1]<v[offset+k+1])) ? v[offset+k+1] : v[offset+k-1]+1;
@@ -50,9 +54,10 @@ namespace AssetIntegrityDiff {
                     x=n; y=m;
                     for (int depth=d; depth>=0; depth--) {
                         int[] previous=trace[depth];
+                        int previousOffset=depth+1;
                         int diagonal=x-y;
-                        int previousDiagonal=(diagonal==-depth || (diagonal!=depth && previous[offset+diagonal-1]<previous[offset+diagonal+1])) ? diagonal+1 : diagonal-1;
-                        int px=previous[offset+previousDiagonal], py=px-previousDiagonal;
+                        int previousDiagonal=(diagonal==-depth || (diagonal!=depth && previous[previousOffset+diagonal-1]<previous[previousOffset+diagonal+1])) ? diagonal+1 : diagonal-1;
+                        int px=previous[previousOffset+previousDiagonal], py=px-previousDiagonal;
                         while (x>px && y>py) { result.Edits.Add(new Edit(' ',prefix+x,prefix+y,left[prefix+x-1])); x--; y--; }
                         if (depth==0) break;
                         if (x==px) { result.Edits.Add(new Edit('+',0,prefix+y,right[prefix+y-1])); y--; }
@@ -294,7 +299,7 @@ function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart
 }
 
 function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,[int]$MaxLines=200,$EclipseFolder,[string]$ConfigDirectory) {
-    if($MaxLines -lt 1 -or $MaxLines -gt 2000){throw 'Compare_DiffMaxLines must be an integer from 1 to 2000.'}
+    if($MaxLines -lt 1){throw 'Compare_DiffMaxLines must be a positive integer.'}
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
     $details=[pscustomobject]@{
@@ -346,7 +351,6 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){$reason=@($left,$right|Where-Object{-not $_.CanDiff}|ForEach-Object{$_.Note}|Select-Object -Unique) -join "`n"}
                 else{$edits=[AssetIntegrityDiff.Engine]::Compare([string[]]$left.Lines,[string[]]$right.Lines,$MaxLines);$reason=$edits.Reason;if(-not $reason -and @($edits.Edits|Where-Object{$_.Kind -ne ' ' -and $_.Text.Length -gt 200}).Count){$reason='変更行が200文字を超えるため省略。「全文・参照情報」を確認してください。'}}
-                if($details.Rows.Count -ge 2000){$reason='この回の詳細表示が2,000行に達したため省略。「全文・参照情報」を確認してください。'}
                 if($reason -or -not @($edits.Edits|Where-Object{$_.Kind -ne ' '}).Count){
                     if(-not $reason){
                         $reason=if($left.Missing -or $right.Missing){'資材の有無が異なります。'}
@@ -364,12 +368,6 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                         $blocks.Add($current)
                     }
                     if($edit.Kind -eq '-'){$current.Left.Add($edit);$leftLine++}else{$current.Right.Add($edit);$rightLine++}
-                }
-                $detailCount=0
-                foreach($block in $blocks){$detailCount+=[Math]::Ceiling([Math]::Max($block.Left.Count,$block.Right.Count)/3.0)}
-                if($details.Rows.Count+$detailCount -gt 2000){
-                    $row=$common.Clone();$row.Position='この回の詳細表示が2,000行に達したため省略。「全文・参照情報」を確認してください。'
-                    $row.Left=$left.Note;$row.Right=$right.Note;$details.Rows.Add([pscustomobject]$row);continue
                 }
                 $leftEnd=$rightEnd=0
                 for($i=0;$i -lt $blocks.Count;$i++){
