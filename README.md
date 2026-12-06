@@ -239,6 +239,7 @@ flowchart LR
 | `Collect_SecondSshHost` | 二段階SSHのLinux環境 | 可 | `''`（追加接続なし） | 中継を経由して接続する収集先。 | `''`、`'it1.example.internal'` |
 | `Collect_SecondSshPort` | 二段階SSHのLinux環境 | 可 | `22` | 2段目のSSHポート。1～65535。 | `22` |
 | `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。空文字は実行時に入力。 | `'app_user'`、`''` |
+| `Collect_SqlcmdPath` | Linux環境 | 可 | `''`（自動検出） | 収集先Linuxで実行する `sqlcmd` の絶対パス。 | `'/opt/mssql-tools18/bin/sqlcmd'` |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -544,7 +545,7 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 
 4. `4_環境情報の収集/実行.cmd` をダブルクリックします。環境IDを求められた場合は、対象configの `Common_EnvironmentId` を入力します。Linux収集では接続先ごとのSSHパスワードを入力すると、送信・収集・取得・一時フォルダ削除が自動で実行されます。
 
-   Linuxの収集では、SSHの `PATH` に `sqlcmd` がなければ、収集をログイン環境で起動し、Microsoftの標準インストール先 `/opt/mssql-tools18/bin` と `/opt/mssql-tools/bin` も探します。`MC_ERROR: missing sqlcmd` が出た場合は、収集先Linuxで同じSSHユーザーから `sqlcmd` を実行できるか確認してください。
+   Linuxの収集では、SSHの `PATH` に `sqlcmd` がなければ、収集をログイン環境で起動し、Microsoftの標準インストール先 `/opt/mssql-tools18/bin` と `/opt/mssql-tools/bin` も探します。`MC_ERROR: missing sqlcmd` が出た場合は、同じSSHユーザーで収集先に対話ログインして `command -v sqlcmd` で絶対パスを確認し、`1_設定/<環境ID>.psd1` の `Collect_SqlcmdPath` に指定できます。
 
    LinuxのDB収集で `sqlcmd` が失敗した場合は、Windowsの実行画面に出た `Sqlcmd:` または `Msg` の詳細を確認します。`MC_ERROR` の `collecting ddl` はDDL、`collecting data` はDMLの収集中であることを示します。
 

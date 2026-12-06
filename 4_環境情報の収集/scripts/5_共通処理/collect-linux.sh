@@ -6,15 +6,7 @@ export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 trap 'printf "MC_ERROR: collection failed at line %s\n" "$LINENO" >&2' ERR
-if ! command -v sqlcmd >/dev/null 2>&1; then
-    for sqlcmd_dir in /opt/mssql-tools18/bin /opt/mssql-tools/bin; do
-        if [[ -f $sqlcmd_dir/sqlcmd && -x $sqlcmd_dir/sqlcmd ]]; then
-            export PATH="$sqlcmd_dir:$PATH"
-            break
-        fi
-    done
-fi
-for tool in sha256sum iconv od tr find sort cmp stat mktemp sqlcmd sed grep cut date cp mv tar gzip; do
+for tool in sha256sum iconv od tr find sort cmp stat mktemp sed grep cut date cp mv tar gzip; do
     command -v "$tool" >/dev/null || { printf 'MC_ERROR: missing %s\n' "$tool"; exit 2; }
 done
 sha256sum --status -c checksums.txt
@@ -24,6 +16,26 @@ environment=${1:?Specify environment, for example IT1}
 [[ $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ && $environment != LOCAL ]]
 source "./config/$environment.env"
 [[ $ENV_NAME == "$environment" ]]
+sqlcmd_bin=${COLLECT_SQLCMD_PATH:-}
+if [[ -n $sqlcmd_bin ]]; then
+    if [[ $sqlcmd_bin != /* || ! -f $sqlcmd_bin || ! -x $sqlcmd_bin ]]; then
+        printf 'MC_ERROR: Collect_SqlcmdPath must identify an executable file on Linux: %s\n' "$sqlcmd_bin" >&2
+        exit 2
+    fi
+elif command -v sqlcmd >/dev/null 2>&1; then
+    sqlcmd_bin=sqlcmd
+else
+    for sqlcmd_dir in /opt/mssql-tools18/bin /opt/mssql-tools/bin; do
+        if [[ -f $sqlcmd_dir/sqlcmd && -x $sqlcmd_dir/sqlcmd ]]; then
+            sqlcmd_bin=$sqlcmd_dir/sqlcmd
+            break
+        fi
+    done
+    if [[ -z $sqlcmd_bin ]]; then
+        printf 'MC_ERROR: missing sqlcmd. Set Collect_SqlcmdPath to its absolute path on the collection host.\n' >&2
+        exit 2
+    fi
+fi
 scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
 case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: invalid scopes\n' >&2; exit 2;; esac
 if [[ ,$scopes, == *,s3,* ]]; then
@@ -106,7 +118,7 @@ collect_sql() {
     printf 'Collecting %s...\n' "$name" >&2
     # -h cannot be combined with -y 0. The hex key and body chunk from Emit-Snapshot.sql fit within 8000 characters.
     # Trim padded records before writing them to disk. SQL diagnostics and progress stay on stderr.
-    if ! sqlcmd -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" |
+    if ! "$sqlcmd_bin" -S "$DB_SERVER" -d "$DB_NAME" "${connection_options[@]}" -b -r 1 -h -1 -y 8000 -w 65535 -x -f 65001 -l 30 -t 600 -i "scripts/common/$name.sql" |
         sed 's/^[[:space:]]*//;s/[[:space:]]*$//;/^$/d' > "$work/$name"; then
         local -a pipeline_status=("${PIPESTATUS[@]}")
         if (( pipeline_status[1] != 0 )); then

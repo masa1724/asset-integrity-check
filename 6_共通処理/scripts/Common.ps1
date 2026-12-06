@@ -92,6 +92,7 @@ function Get-ConfigKeyMap {
         GitSources='Git_Sources'
         GitRoot='LocalDb_SqlGitRoot';DatabaseCollation='LocalDb_Collation';UpdateScripts='LocalDb_SqlFiles'
         Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'
+        SqlcmdPath='Collect_SqlcmdPath'
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
         SshHost='Collect_SshHost';SshPort='Collect_SshPort';SshUser='Collect_SshUser'
         SecondSshHost='Collect_SecondSshHost';SecondSshPort='Collect_SecondSshPort';SecondSshUser='Collect_SecondSshUser'

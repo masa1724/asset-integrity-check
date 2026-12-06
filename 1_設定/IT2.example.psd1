@@ -43,6 +43,8 @@
     Compare_ReportOrder = 30 # Excelの環境列を小さい順に並べます。
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====
+    # 非対話のSSHで sqlcmd を検出できない場合は、収集先Linux上の絶対パスを指定します。
+    # Collect_SqlcmdPath = '/opt/mssql-tools18/bin/sqlcmd'
     # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
     # Collect_SecondSshHost = 'it2.example.internal'
     # Collect_SecondSshUser = 'app_user'
