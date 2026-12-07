@@ -481,7 +481,7 @@ function Write-DifferenceIndexLinks($Writer,$Entries) {
         $target=[Net.WebUtility]::HtmlEncode($pair.TargetId)
         $category=[Net.WebUtility]::HtmlEncode($pair.Category)
         $comparison=[Net.WebUtility]::HtmlEncode($pair.Basis+' → '+$pair.Target)
-        $Writer.WriteLine('<li class="index-item" data-env="'+$target+'" data-category="'+$category+'" data-type="'+$pair.Type+'" data-query="'+$entry.Title+' '+$entry.Comparison+'"><a href="#'+$entry.Anchor+'">'+$comparison+'<small>'+$category+' · '+$entry.TypeLabel+'</small></a></li>')
+        $Writer.WriteLine('<li class="index-item" data-env="'+$target+'" data-category="'+$category+'" data-type="'+$pair.Type+'" data-query="'+$entry.Title+' '+$entry.Comparison+'"><a href="#'+$entry.Anchor+'">'+$comparison+' <small>· '+$entry.TypeLabel+'</small><span class="index-arrow" aria-hidden="true">›</span></a></li>')
     }
 }
 

@@ -65,7 +65,7 @@ function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$
                     elseif($item.Source.StartsWith($prefix+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or $item.Source.StartsWith($prefix+'/',[StringComparison]::OrdinalIgnoreCase)){$relative=$item.Source.Substring($prefix.Length+1).Replace('\','/')}
                 }
                 if(-not $relative){$relative=$item.Source}
-                $roots['LOCAL|'+$key]=@{Repository=$display;Path=$relative;Recursive=$item.Recursive}
+                $roots['LOCAL|'+$key]=@{Repository=$display;Path=$relative;Source=$item.Source;Recursive=$item.Recursive}
                 [void]$rootKeys.Add($key)
             }
             if($repository){
@@ -97,9 +97,16 @@ function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$
         ,@($repo.Name,($repo.Uses -join '・'),$repo.Branch,$repo.Commit,$repo.UpdatedUTC)
     })
     $rootProfiles=@($Profiles|Where-Object{$ProfilePolicies[$_.Name].Count})
+    $indexRoots=@{}
     $rootRows=@(foreach($key in ($rootKeys|Sort-Object)){
         $kind,$id=$key.Split('|',2)
         $gitRoot=$roots['LOCAL|'+$key]
+        $indexRoots[$key]=@(foreach($profile in (@('LOCAL')+@($Profiles | ForEach-Object Name))){
+            $recorded=$roots[$profile+'|'+$key]
+            if(-not $recorded){continue}
+            $path=if($profile -ceq 'LOCAL'){$recorded.Source}else{$recorded.Path}
+            if($path){[pscustomobject]@{Environment=$profile;Path=$path}}
+        })
         $gitPath=if($gitRoot){$gitRoot.Path+$(if(-not $gitRoot.Recursive){"`n直下のみ"})}elseif($LocalMetadata){'設定なし'}else{'未収集'}
         $paths=@(foreach($profile in $rootProfiles){
             $root=$roots[$profile.Name+'|'+$key]
@@ -110,7 +117,7 @@ function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$
         })
         ,(@($kind,$id,$(if($gitRoot){$gitRoot.Repository}),$gitPath)+$paths)
     })
-    return @{GitRows=$gitRows;EnvironmentRows=$environmentRows;RootHeaders=(@('区分','比較ID','リポジトリ名','Git内の起点')+@($rootProfiles|ForEach-Object{$_.Name+'の起点'}));RootRows=$rootRows}
+    return @{GitRows=$gitRows;EnvironmentRows=$environmentRows;RootHeaders=(@('区分','比較ID','リポジトリ名','Git内の起点')+@($rootProfiles|ForEach-Object{$_.Name+'の起点'}));RootRows=$rootRows;IndexRoots=$indexRoots}
 }
 
 function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[object[]]$Environments) {

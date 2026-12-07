@@ -100,6 +100,7 @@ $reportInputs=@{
     EnvironmentRows=,@('IT1','2026-01-01T03:00:00Z','FILE')
     RootHeaders=@('区分','比較ID','IT1の起点')
     RootRows=,@('FILE','app','/opt/app')
+    IndexRoots=@{'FILE|app'=@(@{Environment='LOCAL';Path='C:/Git & build/app'},@{Environment='IT1';Path='/opt/app'},@{Environment='IT2';Path='/srv/app'})}
     PathMappingRows=,@('FILE','app','IT1','test/config.conf','config.conf')
 }
 $createdJst=[DateTime]::new(2026,1,1,13,0,0)
@@ -126,6 +127,8 @@ $summaryRows=$html.SelectNodes('//table[@id="results"]/tbody/tr')
 if($summaryRows.Count -ne $reportRows.Count -or
     -not $html.SelectSingleNode('//input[@id="result-search"]') -or
     -not $html.SelectSingleNode('//input[@id="result-summary"]') -or
+    -not $html.SelectSingleNode('//select[@id="result-environment"]/option[.="IT2"]') -or
+    -not $html.SelectSingleNode('//select[@id="result-type"]/option[@value="presence"]') -or
     -not $html.SelectSingleNode('//table[@id="results"]/thead/tr/th[.="差分概要"]') -or
     -not $html.SelectSingleNode('//select[@id="result-category"]/option[.="FILE"]') -or
     -not $html.SelectSingleNode('//select[@id="result-verdict"]/option[.="不一致"]')){
@@ -161,12 +164,16 @@ if(-not $index -or -not $index.SelectSingleNode(".//input[@id='search']") -or -n
     -not $index.SelectSingleNode(".//select[@id='difference-type']/option[@value='presence']")){
     throw 'The difference filters must be available in the navigation sidebar.'
 }
-$indexIds=@($index.SelectNodes(".//ul[@class='index-list']//a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
+$indexIds=@($index.SelectNodes(".//li[@class='index-item']/a") | ForEach-Object {$_.GetAttribute('href').TrimStart('#')})
 if(Compare-Object $indexIds $pages.Anchor -CaseSensitive){throw 'The HTML index links and details point to different sections.'}
-$nestedFile=$index.SelectSingleNode('.//summary[@title="app/one/shared.txt"]')
-if(-not $nestedFile -or $nestedFile.SelectSingleNode('.//span[@class="index-name"]').InnerText -cne 'shared.txt' -or
-    $nestedFile.SelectSingleNode('.//span[@class="index-path"]').InnerText -cne 'app/one/'){
-    throw 'The difference index must show the filename separately and provide the full path.'
+$indexRoot=$index.SelectSingleNode('.//li[@class="index-root"][div/strong="app"]')
+$nestedFile=$indexRoot.SelectSingleNode('.//details[summary/@title="app/one/"]//a[@class="index-file-link" and @title="app/one/shared.txt"]')
+if(-not $nestedFile -or $nestedFile.InnerText -cne 'shared.txt' -or
+    $nestedFile.GetAttribute('href') -cne $nestedFile.ParentNode.SelectSingleNode('./ul/li/a').GetAttribute('href') -or
+    -not $indexRoot.SelectSingleNode('./dl/dd[.="C:/Git & build/app"]') -or
+    -not $indexRoot.SelectSingleNode('./dl/dd[.="/srv/app"]') -or
+    $nestedFile.ParentNode.SelectSingleNode('./details')){
+    throw 'The sidebar must show the roots, create folder groups and link files to the first environment.'
 }
 $timeout=@($pages|Where-Object Name -CEQ 'app/timeout.conf')[0]
 if(-not $timeout.Html.SelectSingleNode(".//pre/del[.='3']") -or -not $timeout.Html.SelectSingleNode(".//pre/ins[.='6']")){

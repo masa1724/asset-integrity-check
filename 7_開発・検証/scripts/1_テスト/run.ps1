@@ -324,14 +324,24 @@ Write-Host 'PASS: foreign key definition changes, sequence definition changes an
 $changed=Replace-FileRecord $referenceRecords F 'app/app.conf' ([Text.Encoding]::UTF8.GetBytes('DIFFERENT'))
 [void](Save-Result IT2 $changed);Test-Compare 1 -Files @($results[1],$results[2]) -NoLocal
 try{
-    [void](Save-Result IT1 $changed);Test-Compare 1
+    $fileKey=Get-HexKey 'app/app.conf'
+    $missing=@($referenceRecords | Where-Object {-not $_.StartsWith('F|'+$fileKey+'|') -and -not $_.StartsWith('B|F|'+$fileKey+'|')})
+    [void](Save-Result IT1 $changed)
+    [void](Save-Result IT2 $missing)
+    Test-Compare 1
     $fileRow=Get-ReportRows $report | Where-Object B -CEQ 'app/app.conf'
-    $summaries=@($fileRow.Element.SelectNodes('./td[@class="comparison-summary"]/ul/li') | ForEach-Object InnerText)
+    $summaries=$fileRow.Element.SelectNodes('./td[@class="comparison-summary"]/ul/li')
     $filePages=@(Get-ReportDifferencePages $report | Where-Object Name -CEQ 'app/app.conf')
-    if((Compare-Object $summaries @('Git正本 → IT1・内容変更','Git正本 → IT2・内容変更') -CaseSensitive) -or
+    $nav=$fileRow.Element.OwnerDocument.SelectSingleNode('//nav[@id="index"]//a[@class="index-file-link" and @title="app/app.conf"]')
+    $indexRoot=$nav.SelectSingleNode('ancestor::li[@class="index-root"]')
+    if($summaries.Count -ne 2 -or -not ($summaries | Where-Object { $_.GetAttribute('data-env') -ceq 'IT1' -and $_.GetAttribute('data-type') -ceq 'modified' }) -or
+        -not ($summaries | Where-Object { $_.GetAttribute('data-env') -ceq 'IT2' -and $_.GetAttribute('data-type') -ceq 'presence' }) -or
+        $nav.GetAttribute('href') -cne $nav.ParentNode.SelectSingleNode('./ul/li[@data-env="IT1"]/a').GetAttribute('href') -or
+        $indexRoot.SelectSingleNode('./dl/dt[.="Git正本"]/following-sibling::dd[1]').InnerText -cne (Join-Path $repo 'deploy/linux') -or
         $filePages.Count -ne 2 -or $filePages.Where({-not $_.Html.SelectSingleNode('.//tr[contains(@class,"change-line")]')}).Count){
-        throw 'Each changed environment must have a summary and full line differences despite an old DiffMaxLines setting.'
+        throw 'Each changed environment must have its own summary, link and full difference, with the actual source root.'
     }
+    Write-Host "PASS: mixed per-environment differences and actual root paths. Report: $report"
 }finally{[void](Save-Result IT1 $referenceRecords)}
 $withoutMarker=@($referenceRecords|Where-Object{-not $_.StartsWith('Z|')})
 [void](Save-Result IT2 $withoutMarker);Test-Compare 1

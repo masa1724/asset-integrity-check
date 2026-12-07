@@ -28,7 +28,10 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
         $assetEntries=$EntriesByAsset[$row.Key]
         if($assetEntries){
             $Writer.WriteLine('<td class="comparison-summary"><ul>')
-            foreach($entry in $assetEntries.Values){$Writer.WriteLine('<li>'+$entry.Summary+'</li>')}
+            foreach($entry in $assetEntries.Values){
+                $target=Get-HtmlReportText $entry.Pair.TargetId
+                $Writer.WriteLine('<li data-env="'+$target+'" data-type="'+$entry.Pair.Type+'">'+$entry.Summary+'</li>')
+            }
             $Writer.WriteLine('</ul></td>')
         }else{$Writer.WriteLine('<td class="comparison-summary">—</td>')}
         $assetTime=$AssetTimestamps[$row.Key]
@@ -61,11 +64,73 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
     $Writer.WriteLine('</tbody></table>')
 }
 
-function Write-HtmlIndexGroupStart($Writer,[string]$Name) {
-    $separator=$Name.TrimEnd('/').LastIndexOf('/')
-    $leaf=Get-HtmlReportText $Name.Substring($separator+1)
-    $path=if($separator -ge 0){'<span class="index-path">'+(Get-HtmlReportText $Name.Substring(0,$separator+1))+'</span>'}else{''}
-    $Writer.WriteLine('<li class="index-group"><details open="open"><summary title="'+(Get-HtmlReportText $Name)+'"><span class="index-heading"><span class="index-name">'+$leaf+'</span>'+$path+'</span></summary><ul>')
+function Write-HtmlIndex($Writer,[object[]]$Entries,[object[]]$Environments,$IndexRoots) {
+    $environmentOrder=@{}
+    for($i=0;$i -lt $Environments.Count;$i++){$environmentOrder[$Environments[$i].Name]=$i}
+    $assets=@(foreach($owner in ($Entries | Group-Object -CaseSensitive -Property {$_.Pair.OwnerKey})){
+        $archive=$owner.Group.Where({$_.Pair.TargetKey -cne $_.Pair.OwnerKey},'First').Count -gt 0
+        foreach($asset in ($owner.Group | Group-Object -CaseSensitive -Property {$_.Pair.TargetKey})){
+            $pair=$asset.Group[0].Pair
+            $rootId=$pair.Category
+            $rootKey=$pair.Category
+            $path=$pair.AssetName
+            if($pair.Category -cin @('FILE','S3')){
+                if($archive -and $asset.Name -ceq $owner.Name){$path+='!/本体'}
+                if($path.EndsWith('/')){$path+='フォルダの有無'}
+                $rootId,$path=$path.Split('/',2)
+                $rootKey=$pair.Category+'|'+$rootId
+            }
+            [pscustomobject]@{Id=$rootId;RootKey=$rootKey;Category=$pair.Category;Path=$path;Name=$pair.AssetName;Key=$asset.Name
+                Entries=@($asset.Group | Sort-Object {$environmentOrder[$_.Pair.TargetId]})}
+        }
+    })
+    $roots=@($assets | Group-Object -CaseSensitive RootKey | Sort-Object {$_.Group[0].Id},{$_.Group[0].Category})
+    $sameIds=@{}
+    foreach($root in $roots){$sameIds[$root.Group[0].Id]++}
+    foreach($root in $roots){
+        $assetRoot=$root.Group[0]
+        $id=Get-HtmlReportText $assetRoot.Id
+        $Writer.WriteLine('<li class="index-root"><div class="index-root-heading"><strong>'+$id+'</strong>')
+        if($sameIds[$assetRoot.Id] -gt 1){$Writer.WriteLine('<span class="index-root-kind">'+(Get-HtmlReportText $assetRoot.Category)+'</span>')}
+        $Writer.WriteLine('</div>')
+        if($IndexRoots -and $IndexRoots[$root.Name]){
+            $Writer.WriteLine('<dl class="index-roots">')
+            foreach($recorded in $IndexRoots[$root.Name]){
+                $label=if($recorded.Environment -ceq 'LOCAL'){'Git正本'}else{Get-HtmlReportText $recorded.Environment}
+                $path=Get-HtmlReportText $recorded.Path
+                $Writer.WriteLine('<dt>'+$label+'</dt><dd title="'+$path+'">'+$path+'</dd>')
+            }
+            $Writer.WriteLine('</dl>')
+        }
+        $Writer.WriteLine('<ul class="index-children">')
+        $ordered=New-Object 'Collections.Generic.SortedDictionary[string,object]' ([StringComparer]::Ordinal)
+        foreach($asset in $root.Group){$ordered.Add($asset.Path+"`0"+$asset.Key,$asset)}
+        $folders=New-Object 'Collections.Generic.List[string]'
+        foreach($asset in $ordered.Values){
+            $segments=@(if($asset.Category -cin @('FILE','S3')){$asset.Path.Split('/')}else{$asset.Path})
+            $depth=$segments.Length-1
+            $shared=0
+            while($shared -lt $depth -and $shared -lt $folders.Count -and $folders[$shared] -ceq $segments[$shared]){$shared++}
+            while($folders.Count -gt $shared){
+                $Writer.WriteLine('</ul></details></li>')
+                $folders.RemoveAt($folders.Count-1)
+            }
+            for($level=$shared;$level -lt $depth;$level++){
+                $folders.Add($segments[$level])
+                $path=Get-HtmlReportText ($assetRoot.Id+'/'+($folders -join '/')+'/')
+                $label=Get-HtmlReportText ($segments[$level]+'/')
+                $Writer.WriteLine('<li class="index-folder"><details open="open"><summary title="'+$path+'"><span>'+$label+'</span></summary><ul class="index-children">')
+            }
+            $name=Get-HtmlReportText $segments[-1]
+            $path=Get-HtmlReportText $asset.Name
+            $firstAnchor=$asset.Entries[0].Anchor
+            $Writer.WriteLine('<li class="index-asset"><a class="index-file-link" href="#'+$firstAnchor+'" title="'+$path+'">'+$name+'</a><ul class="index-env-links">')
+            Write-DifferenceIndexLinks $Writer $asset.Entries
+            $Writer.WriteLine('</ul></li>')
+        }
+        foreach($folder in $folders){$Writer.WriteLine('</ul></details></li>')}
+        $Writer.WriteLine('</ul></li>')
+    }
 }
 
 function Write-HtmlInputTable($Writer,[string]$Title,[string[]]$Headers,[object[]]$Rows,[int[]]$DateColumns=@()) {
@@ -108,9 +173,9 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         $entry
     })
     $template=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DifferenceReport.html'))
-    $sections=[regex]::Split($template,'<!-- (?:RESULT_CATEGORIES|COMPARISON|ENVIRONMENTS|CATEGORIES|INDEX|DIFFERENCES|INPUTS|REFERENCES) -->')
+    $sections=[regex]::Split($template,'<!-- (?:RESULT_CATEGORIES|RESULT_ENVIRONMENTS|COMPARISON|ENVIRONMENTS|CATEGORIES|INDEX|DIFFERENCES|INPUTS|REFERENCES) -->')
     $templateMarker='<body data-report="template">'
-    if($sections.Count -ne 9 -or -not $sections[0].Contains($templateMarker)){throw 'HTMLレポートのテンプレートが無効です。'}
+    if($sections.Count -ne 10 -or -not $sections[0].Contains($templateMarker)){throw 'HTMLレポートのテンプレートが無効です。'}
     $differenceState=if($entries.Count){'present'}else{'empty'}
 
     $file=Join-Path $Details.Root 'diff.html'
@@ -122,33 +187,22 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             $writer.WriteLine('<option>'+(Get-HtmlReportText $category)+'</option>')
         }
         $writer.Write($sections[1])
+        foreach($environment in $Environments){
+            if($environment.Name -cne 'LOCAL'){$writer.WriteLine('<option>'+(Get-HtmlReportText $environment.Name)+'</option>')}
+        }
+        $writer.Write($sections[2])
         Write-HtmlComparison $writer $Rows $Environments $entriesByAsset $AssetTimestamps
-        $writer.Write($sections[2].Replace('data-differences="empty"',('data-differences="'+$differenceState+'"')))
+        $writer.Write($sections[3].Replace('data-differences="empty"',('data-differences="'+$differenceState+'"')))
         foreach($id in @($entries | ForEach-Object {$_.Pair.TargetId} | Sort-Object -Unique)){
             $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($id)+'</option>')
         }
-        $writer.Write($sections[3])
+        $writer.Write($sections[4])
         foreach($category in @($entries | ForEach-Object {$_.Pair.Category} | Sort-Object -Unique)){
             $writer.WriteLine('<option>'+[Net.WebUtility]::HtmlEncode($category)+'</option>')
         }
-        $writer.Write($sections[4])
-        foreach($owner in ($entries | Group-Object -CaseSensitive -Property {$_.Pair.OwnerKey})){
-            $pair=$owner.Group[0].Pair
-            $archive=$owner.Group.Where({$_.Pair.TargetKey -cne $_.Pair.OwnerKey},'First').Count -gt 0
-            $groupName=if($archive){$pair.OwnerName}else{$pair.AssetName}
-            Write-HtmlIndexGroupStart $writer $groupName
-            if($archive){
-                $assets=@($owner.Group | Group-Object -CaseSensitive -Property {$_.Pair.TargetKey})
-                foreach($asset in $assets | Sort-Object @{Expression={$_.Name -cne $owner.Name}},@{Expression={$_.Group[0].Pair.AssetName}}){
-                    $label=if($asset.Name -ceq $owner.Name){'本体'}else{$asset.Group[0].Pair.AssetName.Substring($groupName.Length+2)}
-                    Write-HtmlIndexGroupStart $writer $label
-                    Write-DifferenceIndexLinks $writer $asset.Group
-                    $writer.WriteLine('</ul></details></li>')
-                }
-            }else{Write-DifferenceIndexLinks $writer $owner.Group}
-            $writer.WriteLine('</ul></details></li>')
-        }
         $writer.Write($sections[5])
+        Write-HtmlIndex $writer $entries $Environments $Inputs.IndexRoots
+        $writer.Write($sections[6])
         $entryNumber=0;$entryProgress=@{}
         foreach($entry in $entries){
             $entryNumber++
@@ -191,7 +245,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             }
             $writer.WriteLine('</tbody></table><a class="return" href="#index">差分一覧へ戻る</a></article>')
         }
-        $writer.Write($sections[6])
+        $writer.Write($sections[7])
         $writer.WriteLine('<div class="view-heading"><h1 id="inputs-title">比較に使ったデータ</h1><p class="timestamp">レポート作成日時（JST） <time>'+(Get-HtmlReportText $CreatedJst)+'</time></p></div><div class="input-grid">')
         Write-HtmlInputTable $writer 'Git資材' @('リポジトリ名','用途','ブランチ名','コミット','DB最新化日時（JST）') $Inputs.GitRows @(4)
         Write-HtmlInputTable $writer '各環境の収集データ' @('環境','収集日時（JST）','収集範囲') $Inputs.EnvironmentRows @(1)
@@ -203,7 +257,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         if($Inputs.Contains('AliasRows') -and $Inputs.AliasRows.Count){
             Write-HtmlInputTable $writer '照合名に読み替えたファイル' @('区分','比較ID','環境','実際の相対パス','照合に使う相対パス') $Inputs.AliasRows
         }
-        $writer.Write($sections[7])
+        $writer.Write($sections[8])
         $attachmentNumber=0;$attachmentProgress=@{}
         foreach($attachment in $Details.Cache.Values){
             $attachmentNumber++
@@ -227,6 +281,6 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
             }
             $writer.WriteLine('<template id="preview-'+$attachment.Id+'">'+$preview+'</template>')
         }
-        $writer.Write($sections[8])
+        $writer.Write($sections[9])
     }finally{$writer.Dispose()}
 }

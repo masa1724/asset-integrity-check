@@ -136,9 +136,9 @@ if(-not @($rows|Where-Object{$_.B -eq 'app/service.jar!/empty.txt' -and $_.F -eq
 $details=@(Get-ReportDifferencePages $report)
 $textDifference=@($details|Where-Object{$_.Name -ceq 'app/service.jar!/conf/app.json' -and $_.Environment -ceq 'IT2'})
 if(-not $textDifference.Count -or -not $textDifference[0].Text.Contains('mode') -or -not $textDifference[0].Text.Contains('IT1 → IT2')){throw 'Archive text differences were not included in the difference page.'}
-$archiveIndex=$textDifference[0].Html.OwnerDocument.SelectSingleNode("//nav//li[@class='index-group']/details[summary/@title='app/service.jar']")
-if(-not $archiveIndex -or -not $archiveIndex.SelectSingleNode("./ul/li/details[summary/@title='本体']//a") -or
-    -not $archiveIndex.SelectSingleNode("./ul/li/details[summary/@title='conf/app.json']//a[@href='#$($textDifference[0].Anchor)']")){
+$archiveIndex=$textDifference[0].Html.OwnerDocument.SelectSingleNode("//nav//li[@class='index-folder']/details[summary/@title='app/service.jar!/']")
+if(-not $archiveIndex -or -not $archiveIndex.SelectSingleNode("./ul/li[a[@class='index-file-link' and .='本体']]/ul/li/a") -or
+    -not $archiveIndex.SelectSingleNode(".//li[a[@class='index-file-link' and .='app.json']]/ul/li/a[@href='#$($textDifference[0].Anchor)']")){
     throw 'A JAR difference and its internal entries must share a sidebar group.'
 }
 $className='app/service.jar!/pkg/Main.class'

@@ -26,18 +26,28 @@ body[data-report="template"] .report-bar, body[data-report="template"] .report-c
 .filters label:nth-child(-n+2) { grid-column: 1 / -1; }
 label { display: flex; flex-direction: column; gap: .25rem; font-size: .92rem; }
 input, select { width: 100%; min-width: 0; border: 1px solid #a7b8c4; border-radius: .35rem; background: white; color: inherit; padding: .45rem .6rem; }
-.index-list { overflow: auto; min-height: 0; list-style: none; margin: 0; padding: 0 .5rem .5rem; }
-.index-list ul { list-style: none; margin: .15rem 0 .35rem .65rem; padding-left: .45rem; border-inline-start: 1px solid #d9e1e7; }
-.index-group > details > summary { padding: .4rem .3rem; color: #203343; font-size: .92rem; font-weight: 600; }
-.index-heading { display:inline-grid; max-width:calc(100% - 1.25em); vertical-align:top; }
-.index-name,.index-path { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.index-path { color:#526878; font-size:.75rem; font-weight:400; }
-.index-list li + li { margin-top: .12rem; }
-.index-list a { display: block; border-inline-start: 3px solid transparent; border-radius: .3rem; padding: .55rem .6rem; overflow-wrap: anywhere; text-decoration: none; font-size: .92rem; }
+.index-list { overflow: auto; min-height: 0; margin: 0; padding: 0 .65rem .65rem; }
+.index-list, .index-list ul { list-style:none; }
+.index-root + .index-root { margin-top:.7rem; padding-top:.65rem; border-top:1px solid #d9e1e7; }
+.index-root-heading { display:flex; align-items:baseline; gap:.45rem; font-size:.87rem; padding:.25rem .4rem; }
+.index-root-kind { color:#526878; font-size:.73rem; }
+.index-roots { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.16rem .5rem; padding:0 .4rem; margin:.15rem 0 .55rem; color:#526878; font-size:.75rem; }
+.index-roots dd { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.index-children { margin:.15rem 0 .2rem .45rem; padding-inline-start:.45rem; border-inline-start:1px solid #d9e1e7; }
+.index-folder summary { padding:.32rem .4rem; color:#203343; font-size:.84rem; font-weight:650; border-radius:.3rem; }
+.index-folder summary:hover { background:#f0f5f8; }
+.index-folder summary span { display:inline-block; max-width:calc(100% - 1.25em); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+.index-asset { padding:.25rem 0 .35rem; }
+.index-asset + .index-asset { border-top:1px solid #e3eaed; }
+.index-env-links { margin:0; padding:0; }
+.index-list a { display:block; border-inline-start:3px solid transparent; border-radius:.3rem; text-decoration:none; }
+.index-file-link { padding:.32rem .4rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; font-size:.88rem; }
+.index-item a { position:relative; padding:.38rem 1.2rem .38rem .6rem; overflow-wrap:anywhere; font-size:.81rem; }
+.index-arrow { position:absolute; inset-inline-end:.42rem; top:.3rem; }
 .index-list a:hover { background: #f0f5f8; }
 .index-list a[aria-current="location"] { color: #143f5f; border-inline-start-color: #226991; background: #e6f1f8; font-weight: 600; }
 .index-list a:focus-visible { outline: 2px solid #226991; outline-offset: -2px; }
-.index-list small { display: block; color: #526878; margin-top: .15rem; }
+.index-item small { color:#526878; font-size:inherit; white-space:nowrap; }
 .entry { margin-bottom: 1.35rem; padding: .8rem .85rem; scroll-margin-top: 1rem; }
 .entry:target { border-color: #226991; box-shadow: 0 0 0 2px #bed8e7; }
 .entry-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .8rem; }
@@ -220,6 +230,8 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
       <label>区分<select id="result-category"><option value="">すべて</option><!-- RESULT_CATEGORIES --></select></label>
       <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>比較不可</option></select></label>
       <label class="result-search-label">差分概要<input id="result-summary" type="search" placeholder="例: BOM"/></label>
+      <label>比較先環境<select id="result-environment"><option value="">すべて</option><!-- RESULT_ENVIRONMENTS --></select></label>
+      <label>差分の種類<select id="result-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option></select></label>
       <button id="full-hashes" type="button" aria-pressed="false">全ハッシュを表示</button>
     </div>
     <p class="result-total" id="comparison-count" aria-live="polite"></p>
@@ -294,9 +306,12 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 const normalize = value => value.normalize('NFKC').toLowerCase().trim();
 const index = document.querySelector('.index-list');
 const items = Array.from(index.querySelectorAll('.index-item'));
-const groups = Array.from(index.querySelectorAll('.index-group'), group => ({
-    group, children: Array.from(group.querySelectorAll('.index-item'))
+const assetLinks = Array.from(index.querySelectorAll('.index-asset'), asset => ({
+    asset, link: asset.firstElementChild, children: Array.from(asset.lastElementChild.children)
 }));
+const groups = Array.from(index.querySelectorAll('.index-folder, .index-root'), group => ({
+    group, folder: group.querySelector(':scope > details'), children: Array.from(group.querySelector(':scope > .index-children, :scope > details > .index-children').children)
+})).reverse();
 const links = new Map(items.map(item => [item.firstElementChild.hash, item.firstElementChild]));
 const search = document.getElementById('search');
 const environment = document.getElementById('environment');
@@ -317,9 +332,14 @@ function filterIndex() {
         item.hidden = !show;
         if (show) matches++;
     }
-    for (const {group, children} of groups) {
+    for (const {asset, link, children} of assetLinks) {
+        const firstVisible = children.find(item => !item.hidden);
+        asset.hidden = !firstVisible;
+        if (firstVisible) link.href = firstVisible.firstElementChild.hash;
+    }
+    for (const {group, folder, children} of groups) {
         group.hidden = children.every(item => item.hidden);
-        if (filtered && !group.hidden) group.firstElementChild.open = true;
+        if (folder && filtered && !group.hidden) folder.open = true;
     }
     count.textContent = matches ? matches + '件表示（全' + items.length + '件）' : '絞り込み条件に一致する差分はありません。';
 }
@@ -399,7 +419,7 @@ function showCurrentDifference() {
     if (!currentLink) return;
     currentLink.setAttribute('aria-current', 'location');
     if (currentLink.parentElement.hidden) return;
-    for (let group = currentLink.closest('.index-group'); group; group = group.parentElement.closest('.index-group')) {
+    for (let group = currentLink.closest('.index-folder'); group; group = group.parentElement.closest('.index-folder')) {
         group.firstElementChild.open = true;
     }
     const itemBounds = currentLink.getBoundingClientRect();
@@ -411,6 +431,8 @@ function showCurrentDifference() {
 const resultRows = Array.from(document.querySelectorAll('#results tbody tr'));
 const resultSearch = document.getElementById('result-search');
 const resultSummary = document.getElementById('result-summary');
+const resultEnvironment = document.getElementById('result-environment');
+const resultType = document.getElementById('result-type');
 const resultCategory = document.getElementById('result-category');
 const resultVerdict = document.getElementById('result-verdict');
 const comparisonCount = document.getElementById('comparison-count');
@@ -419,13 +441,19 @@ const hashToggle = document.getElementById('full-hashes');
 function filterResults() {
     const query = normalize(resultSearch.value);
     const summaryQuery = normalize(resultSummary.value);
+    const target = resultEnvironment.value;
+    const type = resultType.value;
+    const filterSummary = Boolean(summaryQuery || target || type);
     const totals = {'一致': 0, '不一致': 0, '比較不可': 0};
     let visible = 0;
     for (const row of resultRows) {
         const match = normalize(row.dataset.asset).includes(query)
             && (!resultCategory.value || row.dataset.category === resultCategory.value)
             && (!resultVerdict.value || row.dataset.verdict === resultVerdict.value)
-            && (!summaryQuery || Array.from(row.querySelectorAll('.comparison-summary li')).some(item => normalize(item.textContent).includes(summaryQuery)));
+            && (!filterSummary || Array.from(row.querySelectorAll('.comparison-summary li')).some(item =>
+                (!target || item.dataset.env === target)
+                && (!type || item.dataset.type === type)
+                && (!summaryQuery || normalize(item.textContent).includes(summaryQuery))));
         row.hidden = !match;
         if (match) {
             visible++;
@@ -438,7 +466,7 @@ function filterResults() {
         + ' ／ 不一致 ' + totals['不一致'] + ' ／ 比較不可 ' + totals['比較不可'];
 }
 [resultSearch, resultSummary].forEach(control => control.addEventListener('input', filterResults));
-[resultCategory, resultVerdict].forEach(control => control.addEventListener('change', filterResults));
+[resultCategory, resultVerdict, resultEnvironment, resultType].forEach(control => control.addEventListener('change', filterResults));
 hashToggle.addEventListener('click', () => {
     const showFull = hashToggle.getAttribute('aria-pressed') !== 'true';
     hashToggle.setAttribute('aria-pressed', String(showFull));
