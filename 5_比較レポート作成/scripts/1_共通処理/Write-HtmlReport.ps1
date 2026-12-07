@@ -22,6 +22,8 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
         $category=Get-HtmlReportText $row.Category
         $name=Get-HtmlReportText $row.Name
         $verdict=Get-HtmlReportText $row.Status
+        $archiveBody=$row.PSObject.Properties['ArchiveBody'] -and $row.ArchiveBody
+        $archiveErrors=if($row.PSObject.Properties['ArchiveErrors']){$row.ArchiveErrors}
         $comparisonDetail=$row.Reason
         if(-not $comparisonDetail -and $row.Participants.Count){$comparisonDetail=($row.Participants -join '・')+'で比較'}
         $Writer.WriteLine('<tr data-asset="'+$name+'" data-category="'+$category+'" data-verdict="'+$verdict+'"><td class="asset-kind">'+$category+'</td><th scope="row" class="asset-name">'+$name+'</th><td><span class="verdict '+$verdictClasses[$row.Status]+'">'+$verdict+'</span></td><td class="comparison-status">'+(Get-HtmlReportText $comparisonDetail)+'</td>')
@@ -39,12 +41,15 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
             $id=$Environments[$i].Name
             $hash=[string]$(if($id -ceq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$id]})
             $anchor=if($assetEntries -and $assetEntries.Contains($id)){$assetEntries[$id].Anchor}
-            $tone=if($hash -in @('（点検対象外）','（比較元なし）','未収集')){' inactive-cell'}
-                  elseif($anchor -or ($row.Status -ceq '不一致' -and $hash -cne $row.BasisHash)){' changed-cell'}else{''}
+            $hasHash=$hash -cmatch '^[0-9A-F]{64}$'
+            $value=if($archiveBody -and $hasHash){'（あり）'}else{$hash}
+            $tone=if($hash -in @('（点検対象外）','（比較元なし）','未収集','比較不可')){' inactive-cell'}
+                  elseif($anchor -or ($row.Status -ceq '不一致' -and $value -cne $row.BasisHash)){' changed-cell'}else{''}
             $Writer.WriteLine('<td class="environment-cell'+$tone+'" data-environment="'+(Get-HtmlReportText $id)+'">')
             if($id -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){
                 $Writer.WriteLine('<span class="asset-state">あり（設定）</span>')
-            }elseif($hash -cmatch '^[0-9A-F]{64}$'){
+            }elseif($hasHash){
+                if($archiveBody){$Writer.WriteLine('<small class="hash-reference">あり・参考 SHA-256</small>')}
                 $Writer.WriteLine('<code class="hash-prefix">'+$hash.Substring(0,12)+'</code><code class="hash-full" hidden="hidden">'+$hash+'</code>')
             }else{
                 $state=if($display.ContainsKey($hash)){$display[$hash]}else{$hash}
@@ -53,6 +58,9 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
             $date=if($assetTime){$assetTime[$i]}
             if(-not $date -or $date -in @('（点検対象外）','（なし）','（比較元なし）')){$date='—'}
             $Writer.WriteLine('<span class="asset-date">'+(Get-HtmlReportText $date)+'</span>')
+            if($archiveErrors -and $archiveErrors[$id]){
+                $Writer.WriteLine('<span class="archive-error">'+(Get-HtmlReportText $archiveErrors[$id])+'</span>')
+            }
             if($anchor){
                 $label=Get-HtmlReportText ($row.Name+' の '+$id+' の差分を開く')
                 $Writer.WriteLine('<a class="open-diff" href="#'+$anchor+'" aria-label="'+$label+'">差分を開く <span aria-hidden="true">›</span></a>')

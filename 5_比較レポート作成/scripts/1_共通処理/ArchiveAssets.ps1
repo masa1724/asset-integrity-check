@@ -1,4 +1,6 @@
 ﻿function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSource=$false) {
+    $errors=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $Snapshot | Add-Member -NotePropertyName ArchiveErrors -NotePropertyValue $errors -Force
     if(-not $Specs.Count){return $Snapshot}
     Add-Type -AssemblyName System.IO.Compression
     $records=New-Object 'Collections.Generic.List[object]'
@@ -10,9 +12,14 @@
         $owners=@($Snapshot.Records|Where-Object{$_.Kind -ceq $spec.Kind -and $_.Name -ceq $spec.Name})
         if(-not $owners.Count){continue}
         $owner=$owners[0]
+        $ownerKey=$spec.Kind+'|'+$owner.Key
         Write-TaskProgress 'JAR・ZIP解析' ("内部ファイルを確認しています: {0}" -f $spec.Name)
         $physicalName=if($owner.PSObject.Properties['PhysicalName']){$owner.PhysicalName}else{$owner.Name}
-        if($null -eq $owner.Body){throw "アーカイブ本体がありません: $($spec.Name)。同じ Compare_ArchiveFiles の設定で再収集してください。"}
+        if($null -eq $owner.Body){
+            $errors.Add($ownerKey,'内部比較に必要な本体が収集結果にありません。同じ Compare_ArchiveFiles の設定で再収集してください。')
+            continue
+        }
+        $expanded=New-Object 'Collections.Generic.List[object]'
         $memory=[IO.MemoryStream]::new([byte[]]$owner.Body,$false)
         $archive=$null
         try{
@@ -50,11 +57,18 @@
                 }finally{if($bodyStream){$bodyStream.Dispose()};$sha.Dispose();$input.Dispose()}
                 # A distinct key space prevents collisions with real files named *.jar!/*.
                 $key=$spec.Kind+'|'+$owner.Key+'|'+(Get-HexKey $name)
-                $record=[pscustomobject]@{Kind='A';Key=$key;Identity=('A|'+$key+'|'+$hash);Name=($spec.Name+'!/'+$name);PhysicalName=$physicalName;Hash=$hash;Body=$body;ArchiveType=$spec.Type;ArchiveKind=$spec.Kind;ArchiveOwner=($spec.Kind+'|'+$owner.Key);ArchiveName=$spec.Name;UseReference=$spec.UseReference}
-                $records.Add($record);$identities.Add($record.Identity,$record)
+                $record=[pscustomobject]@{Kind='A';Key=$key;Identity=('A|'+$key+'|'+$hash);Name=($spec.Name+'!/'+$name);PhysicalName=$physicalName;Hash=$hash;Body=$body;ArchiveType=$spec.Type;ArchiveKind=$spec.Kind;ArchiveOwner=$ownerKey;ArchiveName=$spec.Name;UseReference=$spec.UseReference}
+                $expanded.Add($record)
             }
-        }catch{throw "アーカイブを確認できません: $($spec.Name)。詳細: $($_.Exception.Message)"}
+        }catch{
+            $errors.Add($ownerKey,('内部ファイルを読み取れません。'+$_.Exception.Message))
+            continue
+        }
         finally{if($archive){$archive.Dispose()};$memory.Dispose()}
+        $records.AddRange($expanded)
+        foreach($record in $expanded){$identities.Add($record.Identity,$record)}
     }
-    return [pscustomobject]@{Records=$records.ToArray();ByIdentity=$identities}
+    $Snapshot.Records=$records.ToArray()
+    $Snapshot.ByIdentity=$identities
+    return $Snapshot
 }

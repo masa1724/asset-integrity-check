@@ -170,6 +170,9 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 .asset-state,.hash-prefix,.hash-full,.asset-date { display:block; }
 .hash-prefix,.hash-full { font: .81rem/1.45 Consolas, "Yu Gothic UI", monospace; overflow-wrap:anywhere; }
 .asset-date { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--muted); margin-top:.1rem; }
+.hash-reference,.archive-error { display:block; font-size:.75rem; }
+.hash-reference { color:var(--muted); margin-bottom:.1rem; }
+.archive-error { color:#78501d; margin-top:.25rem; overflow-wrap:anywhere; }
 .open-diff { display:inline-block; margin-top:.23rem; font-size:.82rem; color:#175762; text-underline-offset:.18em; }
 .open-diff span { text-decoration:none; display:inline-block; padding-inline-start:.2em; }
 .input-grid { display:grid; grid-template-columns:1.12fr 1fr; gap:1rem; }
@@ -278,6 +281,7 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
     <tbody>
       <tr><th scope="row">対象外</th><td>使わない</td><td>この環境の点検範囲に含まれません。</td></tr>
       <tr><th scope="row">未収集</th><td>使わない</td><td>収集結果がないか、比較する資材の情報が含まれていません。</td></tr>
+      <tr><th scope="row">比較不可</th><td>使わない</td><td>JAR・ZIPの内部を読み取れません。アーカイブ本体の行で理由を確認できます。</td></tr>
       <tr><th scope="row">比較元なし</th><td>LOCAL欄は使わない</td><td>対象のJAR・ZIPは収集済みの環境同士で照合します。</td></tr>
       <tr><th scope="row">なし</th><td>使う</td><td>収集した範囲やGitの配布予定に、その資材がありません。</td></tr>
       <tr><th scope="row">あり</th><td>使う</td><td>環境にフォルダがあるか、Gitの配布予定にフォルダが含まれています。</td></tr>
@@ -294,7 +298,7 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
     <dt>!/</dt><dd>アーカイブ名と中のファイル名を区切ります。</dd>
     <dt>（IT1）など</dt><dd>その行で比較する環境を表します。</dd>
     <dt>table:・sequence:</dt><dd>DB(DDL)のテーブル定義とシーケンス定義を表します。DB(DML)のテーブル名は登録データを表します。</dd>
-    <dt>JAR・ZIP本体と内部</dt><dd>内部ファイルが一致していても、タイムスタンプや圧縮情報が違うと本体は不一致になることがあります。</dd>
+    <dt>JAR・ZIP本体と内部</dt><dd>内部比較を設定したJAR・ZIPは、本体の有無と、展開したファイルのパス・内容を比較します。本体のSHA-256は参考表示です。</dd>
   </dl>
 </details>
 </section>

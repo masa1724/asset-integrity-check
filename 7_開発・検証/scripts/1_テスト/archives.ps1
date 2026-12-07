@@ -137,9 +137,9 @@ $details=@(Get-ReportDifferencePages $report)
 $textDifference=@($details|Where-Object{$_.Name -ceq 'app/service.jar!/conf/app.json' -and $_.Environment -ceq 'IT2'})
 if(-not $textDifference.Count -or -not $textDifference[0].Text.Contains('mode') -or -not $textDifference[0].Text.Contains('IT1 → IT2')){throw 'Archive text differences were not included in the difference page.'}
 $archiveIndex=$textDifference[0].Html.OwnerDocument.SelectSingleNode("//nav//li[@class='index-folder']/details[summary/@title='app/service.jar!/']")
-if(-not $archiveIndex -or -not $archiveIndex.SelectSingleNode("./ul/li[a[@class='index-file-link' and .='本体']]/ul/li/a") -or
+if(-not $archiveIndex -or $archiveIndex.SelectSingleNode("./ul/li[a[@class='index-file-link' and .='本体']]/ul/li/a") -or
     -not $archiveIndex.SelectSingleNode(".//li[a[@class='index-file-link' and .='app.json']]/ul/li/a[@href='#$($textDifference[0].Anchor)']")){
-    throw 'A JAR difference and its internal entries must share a sidebar group.'
+    throw 'The sidebar must link the changed JAR entries without a duplicate body-hash difference.'
 }
 $className='app/service.jar!/pkg/Main.class'
 $classRow=@($rows|Where-Object B -ceq $className)[0]
@@ -206,33 +206,62 @@ Write-Host 'PASS: archive text, binary, added and removed entries appear in the 
 
 Remove-Item -LiteralPath (Join-Path $targets.IT2.Files 'service.jar');$it2=Save-TestResult IT2
 $report=Test-ArchiveComparison 'missing-jar' 1
-if(-not @(Get-ReportRows $report|Where-Object{$_.B -eq 'app/service.jar' -and $_.F -eq '（なし）'}).Count){throw 'Missing archive was treated as an unavailable environment.'}
+if(-not @(Get-ReportRows $report|Where-Object{$_.B -eq 'app/service.jar' -and $_.F -eq '（なし）' -and $_.Decision -ceq '不一致'}).Count -or
+    -not @(Get-ReportDifferencePages $report|Where-Object{$_.Name -ceq 'app/service.jar' -and $_.Text.Contains('片側のみ')}).Count){
+    throw 'Missing archive was not reported as a presence difference.'
+}
 Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $entries;$it2=Save-TestResult IT2
 [void](Test-ArchiveComparison 'one-environment' 2 -Files @($it1))
 [void](Test-ArchiveComparison 'environment-only' 0 -NoLocal)
 Remove-Item -LiteralPath (Join-Path $targets.IT1.Files 'service.jar'),(Join-Path $targets.IT2.Files 'service.jar')
 $it1=Save-TestResult IT1;$it2=Save-TestResult IT2
-$missingReport=Test-ArchiveComparison 'missing-everywhere' 2
-if(-not @(Get-ReportRows $missingReport|Where-Object{$_.B -eq 'app/service.jar' -and $_.E -eq '（なし）' -and $_.F -eq '（なし）'}).Count){throw 'A configured archive missing everywhere disappeared from the report.'}
+$missingReport=Test-ArchiveComparison 'missing-everywhere' 1
+if(-not @(Get-ReportRows $missingReport|Where-Object{$_.B -eq 'app/service.jar' -and $_.E -eq '（なし）' -and $_.F -eq '（なし）' -and $_.Decision -ceq '不一致'}).Count){throw 'A configured archive missing everywhere must be reported as a mismatch.'}
 foreach($name in @('IT1','IT2')){Write-TestArchive (Join-Path $targets[$name].Files 'service.jar') $entries}
 $it1=Save-TestResult IT1;$it2=Save-TestResult IT2
 Write-Host 'PASS: missing target assets differ; a single applicable environment cannot claim a match'
 
-Write-TestArchive (Join-Path $targets.IT2.Files 'release.zip') $entries 1;$it2=Save-TestResult IT2
-$report=Test-ArchiveComparison 'packaging-only' 1
+Write-TestArchive (Join-Path $targets.IT2.Files 'release.zip') $entries 1
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') ($entries+@{Name='empty-dir/';Value=''}) 1
+Write-TestArchive (Join-Path $targets.IT2.S3 'remote.zip') $entries 1
+$it2=Save-TestResult IT2
+$report=Test-ArchiveComparison 'packaging-only' 0
 $rows=@(Get-ReportRows $report)
-if(-not @($rows|Where-Object{$_.B -eq 'app/release.zip' -and $_.C -cne $_.F}).Count -or @($rows|Where-Object{$_.B.StartsWith('app/release.zip!/') -and $_.C -cne $_.F}).Count){throw 'Packaging differences changed internal content hashes.'}
+foreach($name in @('app/release.zip','app/service.jar','assets/remote.zip')){
+    $body=$rows | Where-Object B -CEQ $name
+    if(-not $body -or $body.Decision -cne '一致' -or $body.E -ceq $body.F -or
+        -not $body.Element.SelectSingleNode('./td[@data-environment="IT2"]/small[@class="hash-reference"]') -or
+        $body.Element.SelectSingleNode('./td[contains(@class,"changed-cell")]')){
+        throw 'Repackaged archives must match and show both original hashes as reference values.'
+    }
+}
+if(@(Get-ReportDifferencePages $report).Count){throw 'Packaging-only archive differences appeared in the difference navigation.'}
 Copy-Item -LiteralPath (Join-Path $localFiles 'release.zip') -Destination $targets.IT2.Files -Force
-$it2=Save-TestResult IT2 -OmitBodies;[void](Test-ArchiveComparison 'missing-body' 2)
+Copy-Item -LiteralPath (Join-Path $localS3 'remote.zip') -Destination $targets.IT2.S3 -Force
+Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $entries
+$it2=Save-TestResult IT2 -OmitBodies
+$missingBody=Test-ArchiveComparison 'missing-body' 2
+$missingBodyRow=Get-ReportRows $missingBody | Where-Object B -CEQ 'app/release.zip'
+if($missingBodyRow.Decision -cne '比較不可' -or -not $missingBodyRow.Element.InnerText.Contains('再収集してください')){
+    throw 'An archive with no collected body must show the recollection message.'
+}
 $it2=Save-TestResult IT2
 Write-Host 'PASS: archive timestamps do not affect entry hashes; missing archive bodies require recollection'
 
 foreach($case in @(@{Name='invalid-path';Entries=@(@{Name='../escape.txt';Value='bad'})},@{Name='duplicate-entry';Entries=@(@{Name='same.txt';Value='a'},@{Name='same.txt';Value='b'})},@{Name='symlink-entry';Entries=@(@{Name='link';Value='target';Attributes=-1610612736})})){
     Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $case.Entries;$it2=Save-TestResult IT2
-    [void](Test-ArchiveComparison $case.Name 2)
+    $invalidReport=Test-ArchiveComparison $case.Name 2
+    $invalidRows=@(Get-ReportRows $invalidReport)
+    if(-not ($invalidRows|Where-Object{$_.B -ceq 'app/service.jar' -and $_.Decision -ceq '比較不可'}) -or
+        ($invalidRows|Where-Object{$_.B -ceq 'app/service.jar!/same.txt' -or ($_.B.StartsWith('app/service.jar!/') -and $_.F -cne '比較不可')})){
+        throw 'Unreadable archives must not publish partial entries or show their entries as missing.'
+    }
 }
 [IO.File]::WriteAllText((Join-Path $targets.IT2.Files 'service.jar'),'not a zip');$it2=Save-TestResult IT2
-[void](Test-ArchiveComparison 'corrupt-archive' 2)
+$corruptReport=Test-ArchiveComparison 'corrupt-archive' 2
+$corruptRow=Get-ReportRows $corruptReport | Where-Object B -CEQ 'app/service.jar'
+if($corruptRow.Decision -cne '比較不可' -or -not $corruptRow.Element.SelectSingleNode('./td[@data-environment="IT2"]/span[@class="archive-error"]') -or
+    @(Get-ReportDifferencePages $corruptReport).Count){throw 'A corrupt archive must report its read error without creating content differences.'}
 Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $entries;$it2=Save-TestResult IT2
 $original=$local.ArchiveFiles;$local.ArchiveFiles=@($original|Where-Object{$_.Path -ne 'release.zip'});Save-TestConfig $local
 [void](Test-ArchiveComparison 'changed-collection-plan' 2)

@@ -192,9 +192,12 @@ try {
         Write-TaskProgress '資材比較' $item.Asset.Name $itemNumber $items.Count -Throttle $comparisonProgress
         $key=$item.TargetKey;$asset=$item.Asset
         $directoryRow=$key.StartsWith('R|',[StringComparison]::Ordinal)
+        $archiveBody=$archiveOwners.ContainsKey($key)
+        $ownerKey=Get-ReleaseAssetOwner $key $asset
         $useReference=$true;$archiveRow=$false
-        if($archiveOwners.ContainsKey($key)){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
+        if($archiveBody){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
+        $archiveErrors=@{}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
         $expectedMarker=$expectedMarkers.ContainsKey($key)
         if($expectedMarker){
@@ -207,19 +210,28 @@ try {
             $physicalSource=if($item.ReferenceKey -and $rawReference.ContainsKey($item.ReferenceKey)){Get-AssetPhysicalName $rawReference[$item.ReferenceKey]}
             $inLocalScope=if($physicalSource){Test-AssetInCollectionScope $refPolicies $asset.Scope $physicalSource}
                           else{Test-AssetInCollectionScope $refPolicies $asset.Scope $sourceName -Logical}
-            if(-not $inLocalScope -and $releasePlan.Excluded.Contains((Get-ReleaseAssetOwner $key $asset))){
+            if(-not $inLocalScope -and $releasePlan.Excluded.Contains($ownerKey)){
                 $id=$sourceName.Substring(0,$sourceName.IndexOf('/'))
                 $inLocalScope=$refPolicies.ContainsKey($asset.Scope+'|'+$id)
             }
             $refApplicable=$refMeta -and $asset.Scope -in $refMeta.Scopes -and $useReference -and ($item.Environment -or $inLocalScope)
             $hash=if(-not $useReference){'（比較元なし）'}elseif(-not $refMeta -or ($item.Mapping -and $asset.Scope -notin $refMeta.Scopes)){'未収集'}elseif(-not $refApplicable){'（点検対象外）'}elseif($item.ReferenceKey){$rawReference[$item.ReferenceKey].Hash}else{'（なし）'}
         }
+        if($archiveRow -and $refApplicable){
+            $referenceOwner=if($item.Mapping){$item.Mapping.SourceKey}else{$ownerKey}
+            $readError=$refSnapshot.ArchiveErrors[$referenceOwner]
+            if($readError){
+                $archiveErrors['LOCAL']=$readError
+                if(-not $archiveBody){$hash='比較不可';$refApplicable=$false}
+            }
+        }
         $values=New-Object 'Collections.Generic.List[string]'
         $participants=New-Object 'Collections.Generic.List[string]'
-        if($refApplicable){$values.Add($hash);$participants.Add('LOCAL')}
+        if($refApplicable){$values.Add($(if($archiveBody -and $item.ReferenceKey){'（あり）'}else{$hash}));$participants.Add('LOCAL')}
         $present=if($refApplicable -and ($item.ReferenceKey -or ($directoryRow -and $hash -ceq '（あり）'))){1}else{0}
         $displayName=$asset.Name+$(if($item.Environment){'（'+$item.Environment+'）'})
-        $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;OwnerKey=(Get-ReleaseAssetOwner $key $asset);ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
+        $row=[ordered]@{Category=$asset.Category;Name=$displayName;AssetName=$asset.Name;SourceName=$sourceName;Key=$item.Key;TargetKey=$key;OwnerKey=$ownerKey;ReferenceKey=$item.ReferenceKey;Scope=$asset.Scope;Reference=$hash;EnvironmentHashes=@{};UseReference=$useReference}
+        if($archiveBody){$row.ArchiveBody=$true}
         if($expectedMarker){$row.ExpectedMarker=$true}
         $directoryEnvironments=if($directoryRow -and $item.DirectoryEnvironments){,$item.DirectoryEnvironments}
         foreach($profile in $profiles){
@@ -231,21 +243,37 @@ try {
                      else{Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName -Logical}
             if($asset.Scope -notin $scopes -or -not $inScope){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
-            $value=if(-not $assets[$name].ContainsKey($key)){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
-            if($assets[$name].ContainsKey($key)){$present++}
-            $row.EnvironmentHashes[$name]=$value;$values.Add($value);$participants.Add($name)
+            if($archiveRow){
+                $readError=$snapshots[$name].Snapshot.ArchiveErrors[$ownerKey]
+                if($readError){
+                    $archiveErrors[$name]=$readError
+                    if(-not $archiveBody){$row.EnvironmentHashes[$name]='比較不可';continue}
+                }
+            }
+            $exists=$assets[$name].ContainsKey($key)
+            $value=if(-not $exists){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
+            if($exists){$present++}
+            $row.EnvironmentHashes[$name]=$value
+            $values.Add($(if($archiveBody -and $exists){'（あり）'}else{$value}));$participants.Add($name)
         }
+        if($archiveBody -and $archiveErrors.Count){$row.ArchiveErrors=$archiveErrors}
         $row.Status='一致';$row.Reason='';$row.Basis='';$row.BasisHash=''
-        if($values.Count -ge 2 -and $present -gt 0){
+        if($values.Count -ge 2 -and ($present -gt 0 -or $archiveBody)){
             $row.Basis=$participants[0];$row.BasisHash=$values[0]
-            foreach($value in $values){if($value -cne $values[0]){$row.Status='不一致';$different=$true;break}}
+            foreach($value in $values){if($value -cne $values[0]){$row.Status='不一致';break}}
             if($participants.Count -eq 2){$row.Reason=($participants -join '・')+'で比較'}
             elseif($row.Status -eq '不一致'){$row.Reason='基準は'+$row.Basis}
+            if($archiveBody){
+                if(-not $present){$row.Status='不一致';$row.Reason='比較対象のJAR・ZIPがいずれの収集元にもありません。'}
+                elseif($row.Status -eq '一致' -and $archiveErrors.Count){$row.Status='比較不可';$row.Reason='内部ファイルを読み取れないJAR・ZIPがあります。'}
+                else{$row.Reason='本体の有無を比較。内部ファイルは別行で表示。'}
+            }
         }else{
             $row.Status='比較不可'
-            $row.Reason=if($item.Environment -and $hash -eq '未収集'){'環境別のGit資材が未収集'}elseif($values.Count -eq 1){'比較対象が'+$participants[0]+'のみ'}elseif($values.Count -eq 0){'比較対象が未収集'}elseif($archiveRow){'比較対象のJAR／ZIPが未配置'}else{'比較対象の資材が未配置'}
-            if($archiveRow){$uncomparedArchives++}
+            $row.Reason=if($archiveErrors.Count){'内部ファイルを読み取れないJAR・ZIPがあります。'}elseif($item.Environment -and $hash -eq '未収集'){'環境別のGit資材が未収集'}elseif($values.Count -eq 1){'比較対象が'+$participants[0]+'のみ'}elseif($values.Count -eq 0){'比較対象が未収集'}elseif($archiveRow){'比較対象のJAR／ZIPが未配置'}else{'比較対象の資材が未配置'}
         }
+        if($row.Status -ceq '不一致'){$different=$true}
+        if($archiveRow -and ($row.Status -ceq '比較不可' -or $archiveErrors.Count)){$uncomparedArchives++}
         $row.Participants=$participants.ToArray()
         $rows+=[pscustomobject]$row
     }
@@ -280,7 +308,7 @@ try {
     $stagingDirectory=$null
     Write-TaskProgress '比較レポート作成' ("完了しました: {0} 件" -f $rows.Count) 7 7
     Write-Host "HTMLレポート: $(Join-Path $runDirectory 'diff.html')"
-    if($different){Write-Host '不一致';exit 1};if($uncomparedArchives){Write-Host '比較不可: アーカイブの比較には比較対象が2件以上あり、アーカイブが配置されている必要があります。';exit 2};Write-Host '一致';exit 0
+    if($different){Write-Host '不一致';exit 1};if($uncomparedArchives){Write-Host '比較不可: JAR・ZIPの収集状況や内部ファイルの読込結果をHTMLレポートで確認してください。';exit 2};Write-Host '一致';exit 0
 }catch{
     $failure=$_
     if($stagingDirectory){

@@ -100,7 +100,7 @@
     # S3 の Exclude にはファイルの相対パスを指定します。PathMapping の右辺は各環境の Collect_S3Roots のプレフィックスが起点です。
     Compare_S3Sets = @{ assets='../2_Git資材の取得/outputs/assets' }
 
-    # 指定したJAR/ZIPのみ本体も収集し、比較時に内部ファイルのハッシュを別行で表示します。
+    # 指定したJAR/ZIPは本体の有無と内部ファイルを比較します。本体のSHA-256は参考として表示します。
     # TypeはFILE/S3、Idは比較ID、Pathは起点からの相対パス（/区切り）。PathAliasesを使う場合は右辺の照合名を指定します。
     # UseReferenceはGit正本と比較するか。対象環境にだけあるIDはfalseにして環境間で比較します。
     # 例：@{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }

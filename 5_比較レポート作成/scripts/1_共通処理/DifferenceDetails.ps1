@@ -315,8 +315,8 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     } elseif($kind -eq 'R') {
         $text='フォルダが存在します。'+"`n"+'収集元: '+$hint;$note='フォルダの有無'
     } elseif($kind -in @('F','S') -and $SourceName -match '(?i)\.(jar|zip)\z' -and $null -ne $records[0].Body) {
-        $text='アーカイブ本体のハッシュに差分があります。内部ファイルの比較結果を確認してください。'+"`n"+'収集元: '+$hint
-        $canDiff=$false;$note='アーカイブ本体のバイト列差分。内部ファイルは !/ を含む行で比較します。'
+        $text='アーカイブ本体が存在します。'+"`n"+'収集元: '+$hint
+        $note='アーカイブ本体の有無'
     } elseif($kind -ceq 'A' -and $SourceName -match '(?i)\.jar\z' -and $Name.EndsWith('.class',[StringComparison]::OrdinalIgnoreCase)) {
         try{
             $text=Get-JavaClassDecompilation $Details $Source $records[0]
@@ -398,10 +398,11 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
             $basis=$available[0]
             $basisKey=if($basis.Name -ceq 'LOCAL'){$referenceKey}else{$targetKey}
             $plannedDirectory=$basis.Name -ceq 'LOCAL' -and $targetKey.StartsWith('R|',[StringComparison]::Ordinal) -and $asset.PSObject.Properties['Participants']
+            $archiveBody=$asset.PSObject.Properties['ArchiveBody'] -and $asset.ArchiveBody
             $basisHash=if($plannedDirectory){$asset.Reference}elseif($basis.Assets.ContainsKey($basisKey)){$basis.Assets[$basisKey].Hash}else{'（なし）'}
             foreach($target in @($available|Select-Object -Skip 1)){
                 $targetHash=if($plannedDirectory){$asset.EnvironmentHashes[$target.Name]}elseif($target.Assets.ContainsKey($targetKey)){$target.Assets[$targetKey].Hash}else{'（なし）'}
-                if($basisHash -ceq $targetHash){continue}
+                if($basisHash -ceq $targetHash -or ($archiveBody -and '（なし）' -cnotin @($basisHash,$targetHash))){continue}
                 $left=if($plannedDirectory){
                     $text=if($basisHash -ceq '（あり）'){'配布予定のフォルダです。'}else{'配布予定にないフォルダです。'}
                     [pscustomobject]@{Id='';Lines=[string[]]@($text);Note=$text;CanDiff=$true;Missing=$false;Decompiled=$false}
@@ -414,7 +415,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     Key=$asset.Key;TargetKey=$targetKey;OwnerKey=$ownerKey;AssetName=$assetName;OwnerName=$sourceName
                     Category=$asset.Category;Name=$asset.Name;Type=$type;Basis=$basis.DisplayName;Target=$target.DisplayName
                     BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id
-                    BlockIndex=-1;Position='';ShowLineNumbers=$targetKey -cnotmatch '^[RZ]\|'
+                    BlockIndex=-1;Position='';ShowLineNumbers=(-not $archiveBody -and $targetKey -cnotmatch '^[RZ]\|')
                 }
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){
