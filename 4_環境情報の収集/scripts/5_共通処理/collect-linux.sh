@@ -37,7 +37,14 @@ else
     fi
 fi
 scopes=${COLLECT_SCOPES:-ddl,data,files,s3}
-case "$scopes" in ddl,data|ddl,data,files|ddl,data,s3|ddl,data,files,s3) ;; *) printf 'MC_ERROR: 収集範囲が無効です。\n' >&2; exit 2;; esac
+if [[ ! $scopes =~ ^ddl,data(,files)?(,s3)?(,glue)?$ ]]; then
+    printf 'MC_ERROR: 収集範囲が無効です。\n' >&2
+    exit 2
+fi
+if [[ ,$scopes, == *,glue,* ]] && ! command -v aws >/dev/null; then
+    printf 'MC_ERROR: Glue収集には収集先LinuxのAWS CLIが必要です。\n' >&2
+    exit 2
+fi
 if [[ ,$scopes, == *,s3,* ]]; then
     for tool in aws awk rm wc; do
         command -v "$tool" >/dev/null || { printf 'MC_ERROR: 必要なコマンドが見つかりません: %s\n' "$tool"; exit 2; }
@@ -136,12 +143,16 @@ collect_sql() {
 : > "$work/records"
 collect_sql ddl
 collect_sql data
+unset SQLCMDPASSWORD
 printf 'DML collection complete.\n' >&2
 
 if [[ ,$scopes, == *,files,* ]]; then printf 'Collecting FILE...\n' >&2; fi
 source scripts/linux/collect-files.sh
 if [[ ,$scopes, == *,s3,* ]]; then printf 'Collecting S3...\n' >&2; fi
 source scripts/linux/collect-s3.sh
+if [[ ,$scopes, == *,glue,* ]]; then
+    source scripts/linux/collect-glue.sh
+fi
 
 printf 'Packaging collection result...\n' >&2
 plan_id=$(tr -d '\r\n' < plan.id)

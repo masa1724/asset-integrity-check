@@ -13,6 +13,10 @@
         Write-Utf8 (Join-Path $payload ('scripts/linux/'+$source.To)) ([IO.File]::ReadAllText((Join-Path $collectionRoot $source.From)).Replace("`r`n","`n"))
     }
     Write-Utf8 (Join-Path $payload 'scripts/common/input.records') @(New-InfoRecords ('input:'+$cfg.Name) $Info)
+    if('glue' -in $Scopes){
+        Write-Utf8 (Join-Path $payload 'scripts/linux/collect-glue.sh') ([IO.File]::ReadAllText((Join-Path $collectionRoot '5_共通処理/collect-glue.sh')).Replace("`r`n","`n"))
+        Write-Utf8 (Join-Path $payload 'scripts/common/glue-job-names.sh') ($cfg.Glue.JobNamesCommand.Replace("`r`n","`n"))
+    }
     $lines=@(('ENV_NAME='+(Quote-Sh $cfg.Name)),('COLLECT_SCOPES='+(Quote-Sh ($Scopes -join ','))),('DB_SERVER='+(Quote-Sh $cfg.Server)),('DB_NAME='+(Quote-Sh $cfg.Database)),('DB_USER='+(Quote-Sh $cfg.User)),('DB_PASSWORD='+(Quote-Sh $cfg.Password)))
     $lines+='DB_TRUST_SERVER_CERTIFICATE='+$(if($cfg['TrustServerCertificate']){'1'}else{'0'})
     $lines+='COLLECT_SQLCMD_PATH='+(Quote-Sh $sqlcmdPath)

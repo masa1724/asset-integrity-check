@@ -231,6 +231,7 @@ function Assert-DifferenceDirectory([string]$Path) {
 }
 
 function Get-DifferenceSourceHint($Source,[string]$Kind,[string]$Name) {
+    if($Kind -ceq 'G'){return $Source.DisplayName+' / '+$Name}
     $slash=$Name.IndexOf('/');$id=if($slash -ge 0){$Name.Substring(0,$slash)}else{''};$within=if($slash -ge 0){$Name.Substring($slash+1)}else{$Name}
     foreach($info in $Source.Metadata) {
         if($info.Type -eq 'LocalSource' -and $info.Id -ceq $id -and (($Kind -eq 'F' -and $info.Scope -eq 'files') -or ($Kind -in @('S','Z') -and $info.Scope -eq 's3'))){return ([string]$info.SourcePath).TrimEnd('\','/')+'/'+$within}
@@ -293,6 +294,10 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind (Get-AssetPhysicalName $records[0])
     if($kind -eq 'D') {
         $text=[AssetIntegrityDiff.Engine]::FormatJson([Text.Encoding]::Unicode.GetString($records[0].Body));$extension='.json';$note='DDLの構造化定義'
+    } elseif($kind -ceq 'G') {
+        $text=[AssetIntegrityDiff.Engine]::FormatJson($records[0].GlueDefinition.Json)
+        $extension='.json'
+        $note='Glueのジョブ定義'
     } elseif($kind -eq 'M') {
         $map=@($records|Where-Object{$_.Kind -eq 'L'})[0];$metadata=[Text.Encoding]::Unicode.GetString($map.Body)|ConvertFrom-Json
         $rows=New-Object 'Collections.Generic.List[string]'
@@ -419,6 +424,9 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     Category=$asset.Category;Name=$asset.Name;Type=$type;Basis=$basis.DisplayName;Target=$target.DisplayName
                     BasisId=$basis.Name;TargetId=$target.Name;LeftReference=$left.Id;RightReference=$right.Id
                     BlockIndex=-1;Position='';ShowLineNumbers=(-not $archiveBody -and $targetKey -cnotmatch '^[RZ]\|')
+                }
+                if($asset.Category -ceq 'Glue'){
+                    $common.ChangeLabel=if($left.Missing){'ジョブ追加'}elseif($right.Missing){'ジョブ欠落'}else{'定義変更'}
                 }
                 $reason='';$edits=$null
                 if(-not $left.CanDiff -or -not $right.CanDiff){

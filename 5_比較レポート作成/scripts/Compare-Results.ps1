@@ -112,7 +112,7 @@ try {
         foreach($key in $rawReference.Keys){$reference.Add($key,$rawReference[$key])}
     }
     Write-TaskProgress '比較レポート作成' '各環境の収集結果を読み込んでいます' 3 7
-    $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3'}
+    $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3';G='glue'}
     $selectedResults=@(Select-LatestEnvironmentResults $Results $Environment)
     $resultNumber=0
     foreach($selected in $selectedResults){
@@ -201,7 +201,10 @@ try {
         $archiveErrors=@{}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
         $expectedMarker=$expectedMarkers.ContainsKey($key)
-        if($expectedMarker){
+        if($asset.Scope -ceq 'glue'){
+            $refApplicable=$false
+            $hash='（点検対象外）'
+        }elseif($expectedMarker){
             $refApplicable=$true
             $hash=$expectedMarkers[$key].Hash
         }elseif($directoryRow){
@@ -242,6 +245,10 @@ try {
             $physicalTarget=if($assets.ContainsKey($name) -and $assets[$name].ContainsKey($key)){Get-AssetPhysicalName $assets[$name][$key]}
             $inScope=if($physicalTarget){Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $physicalTarget}
                      else{Test-AssetInCollectionScope $profilePolicies[$name] $asset.Scope $sourceName -Logical}
+            if($asset.Scope -ceq 'glue' -and 'glue' -cin $profile.Scopes -and 'glue' -cnotin $scopes){
+                $row.EnvironmentHashes[$name]='未収集'
+                continue
+            }
             if($asset.Scope -notin $scopes -or -not $inScope){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
             if($archiveRow){
@@ -277,7 +284,7 @@ try {
         $row.Participants=$participants.ToArray()
         $rows+=[pscustomobject]$row
     }
-    $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
+    $order=@{FILE=1;S3=2;'DB(DDL)'=3;'DB(DML)'=4;Glue=5};$rows=@($rows|Sort-Object @{Expression={$order[$_.Category]}},Name)
     $detailSources=@()
     if($refSnapshot){
         $localScopes=if($refMeta){$refMeta.Scopes}else{@('s3')}
@@ -300,7 +307,7 @@ try {
     $reportInputs.AliasRows=@(Get-ComparisonAliasRows $detailSources)
     $reportEnvironments=$profiles
     if($refMeta -or $expectedMarkers.Count){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
-    $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments
+    $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments $assets
     $createdJst=[DateTime]::UtcNow.AddHours(9)
     Write-TaskProgress '比較レポート作成' 'HTMLレポートを書き出しています' 6 7
     Write-HtmlReport $details $rows $reportEnvironments $reportInputs $assetTimestamps $createdJst

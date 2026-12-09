@@ -84,7 +84,7 @@ function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$
             [void]$rootKeys.Add($key)
         }
     }
-    $scopeNames=@{ddl='DB(DDL)';data='DB(DML)';files='FILE';s3='S3'}
+    $scopeNames=@{ddl='DB(DDL)';data='DB(DML)';files='FILE';s3='S3';glue='Glue'}
     $environmentRows=@(foreach($profile in $Profiles){
         $capture=$Snapshots[$profile.Name]
         if($capture){$labels=@($capture.Scopes|ForEach-Object{$scopeNames[$_]}) -join '・'}else{
@@ -120,7 +120,7 @@ function Get-ComparisonInputs([object[]]$Inputs,[object[]]$Profiles,$Snapshots,$
     return @{GitRows=$gitRows;EnvironmentRows=$environmentRows;RootHeaders=(@('区分','比較ID','リポジトリ名','Git内の起点')+@($rootProfiles|ForEach-Object{$_.Name+'の起点'}));RootRows=$rootRows;IndexRoots=$indexRoots}
 }
 
-function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[object[]]$Environments) {
+function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[object[]]$Environments,$Assets) {
     $timestamps=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $tableDates=New-Object 'Collections.Generic.Dictionary[string,datetime]' ([StringComparer]::Ordinal)
     $culture=[Globalization.CultureInfo]::InvariantCulture
@@ -139,12 +139,19 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
         $name=$row.Name
         if($kind -ceq 'D' -and $name.StartsWith('table:',[StringComparison]::Ordinal)){
             $name=$name.Substring(6)
-        }elseif($kind -cnotin @('F','S','Z')){continue}
+        }elseif($kind -cnotin @('F','S','Z','G')){continue}
 
         $values=@(foreach($environment in $Environments){
             if($environment.Name -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){'—';continue}
             $status=if($environment.Name -eq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$environment.Name]}
             if($status -cin @('未収集','（なし）','（点検対象外）','（比較元なし）')){$status;continue}
+            if($kind -ceq 'G'){
+                $job=$Assets[$environment.Name][$targetKey].GlueDefinition
+                $created=if($job.Created){$job.Created}else{'未取得'}
+                $modified=if($job.Modified){$job.Modified}else{'未取得'}
+                "作成 $created ／ 更新 $modified"
+                continue
+            }
             if($kind -ceq 'D'){
                 $tableKey=$environment.Name+'|'+$name
                 if($tableDates.ContainsKey($tableKey)){$tableDates[$tableKey]}else{'未取得'}

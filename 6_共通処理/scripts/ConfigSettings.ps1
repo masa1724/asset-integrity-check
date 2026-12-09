@@ -71,6 +71,19 @@ function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
         if($Config.Contains('Role') -and $Config.Role -cne $role){throw 'Common_Role が Common_EnvironmentId と矛盾しています。LOCAL は Reference、ほかは Target を指定してください。'}
         $Config.Role=$role
     }
+    if($Config.Contains('Glue')){
+        if($Config['Platform'] -ne 'Linux' -or $Config['Role'] -ne 'Target'){
+            throw 'Collect_Glue は Linux の収集環境に指定してください。'
+        }
+        $glue=$Config.Glue
+        if($glue -isnot [Collections.IDictionary] -or $glue['JobNamesCommand'] -isnot [string] -or
+           [string]::IsNullOrWhiteSpace($glue['JobNamesCommand']) -or $glue['JobNamesCommand'].Contains([char]0)){
+            throw 'Collect_Glue.JobNamesCommand にジョブ名一覧を取得するコマンドを指定してください。'
+        }
+        foreach($key in $glue.Keys){
+            if($key -ne 'JobNamesCommand'){throw "Collect_Glue に不明な項目があります: $key"}
+        }
+    }
     foreach($pair in @(@{Key='FileSets';Public='Compare_FileSets'},@{Key='S3Sets';Public='Compare_S3Sets'})){
         $Config[$pair.Key]=@(ConvertTo-LocalAssetSets $Config[$pair.Key] $pair.Public)
     }

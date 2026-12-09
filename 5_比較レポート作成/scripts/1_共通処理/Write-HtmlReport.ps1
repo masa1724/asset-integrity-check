@@ -171,6 +171,7 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         }
         $allowance=if($pair.PSObject.Properties['Allowance']){$pair.Allowance}
         $typeLabel=switch($pair.Type){'presence'{'片側のみ'} 'allowed'{'許容差分'} default{if($allowance){'内容変更（一部許容）'}else{'内容変更'}}}
+        if($pair.PSObject.Properties['ChangeLabel']){$typeLabel=$pair.ChangeLabel}
         $summary=$pair.Basis+' → '+$pair.Target+'・'+$typeLabel
         if($allowance){$summary+='。'+($allowance.Reasons -join '／')}
         if($pair.Position){$summary+='。'+$pair.Position}

@@ -2,6 +2,8 @@
     $sha=[Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','') } finally { $sha.Dispose() }
 }
+. (Join-Path $PSScriptRoot 'GlueJobs.ps1')
+
 function Convert-HexBytes([string]$Hex) {
     if ($Hex.Length % 2 -or $Hex -cnotmatch '^[0-9A-F]*$') { throw '16進数のデータ形式が無効です。' }
     $bytes=New-Object byte[] ($Hex.Length/2)
@@ -121,10 +123,10 @@ function Read-SnapshotDocument([string[]]$Lines) {
         $metadata.PlanId -isnot [string] -or $metadata.PlanId -cnotmatch '^[0-9A-F]{64}\z') {
         throw '収集結果の環境IDまたは収集条件IDが無効です。'
     }
-    if ($metadata.Scopes -isnot [array] -or @($metadata.Scopes | Where-Object { $_ -cnotin @('ddl','data','files','s3') }).Count) {
+    if ($metadata.Scopes -isnot [array] -or @($metadata.Scopes | Where-Object { $_ -cnotin @('ddl','data','files','s3','glue') }).Count) {
         throw '収集結果の対象範囲が無効です。'
     }
-    $scopePattern = if ($metadata.Environment -ceq 'LOCAL') { '^(?:ddl,data(?:,files)?(?:,s3)?|files(?:,s3)?|s3)$' } else { '^ddl,data(?:,files)?(?:,s3)?$' }
+    $scopePattern = if ($metadata.Environment -ceq 'LOCAL') { '^(?:ddl,data(?:,files)?(?:,s3)?|files(?:,s3)?|s3)$' } else { '^ddl,data(?:,files)?(?:,s3)?(?:,glue)?$' }
     if (($metadata.Scopes -join ',') -cnotmatch $scopePattern) { throw '収集結果の対象範囲が無効です。' }
     if ($metadata.PSObject.Properties['FileDirectoriesCollected']) {
         if ($metadata.FileDirectoriesCollected -isnot [bool] -or ($metadata.FileDirectoriesCollected -and ($metadata.Environment -ceq 'LOCAL' -or 'files' -notin $metadata.Scopes))) {
@@ -156,7 +158,7 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
             continue
         }
         if ($line.StartsWith('B|')) {
-            if ($line -cnotmatch '^B\|[DMTLFSI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw '本文の分割データの形式が無効です。' }
+            if ($line -cnotmatch '^B\|[DMTLFSIG]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}\|[1-9][0-9]*\|(?:[0-9A-F]{2})*$') { throw '本文の分割データの形式が無効です。' }
             $p=$line.Split('|'); $id=$p[1]+'|'+$p[2]+'|'+$p[3]; $sequence=[int]::Parse($p[4])
             if (-not $chunks.ContainsKey($id)) { $chunks[$id]=New-Object 'Collections.Generic.SortedDictionary[int,string]' }
             if ($chunks[$id].ContainsKey($sequence)) {
@@ -164,7 +166,7 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
             } else { $chunks[$id].Add($sequence,$p[5]) }
             continue
         }
-        if ($line -cnotmatch '^[DMTLFRSZI]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw '収集結果のレコード形式が無効です。' }
+        if ($line -cnotmatch '^[DMTLFRSZIG]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw '収集結果のレコード形式が無効です。' }
         $p=$line.Split('|'); $id=$line
         $name=$unicode.GetString((Convert-HexBytes $p[1]))
         if ($p[0] -ne 'M') {
@@ -197,13 +199,14 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
             $logical=Get-AssetLogicalName $AssetPolicies $scope $r.Name
         }
         $textAsset=(Test-TextAsset $r.Name) -or (Test-TextAsset $logical)
-        $required=$r.Kind -in @('D','M','T','L','I') -or ($r.Kind -in @('F','S') -and $textAsset)
+        $required=$r.Kind -in @('D','M','T','L','I','G') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
         if ($required -and $null -eq $body) { throw "必要な本文がありません: $($r.Name)" }
         $archive=$r.Kind -in @('F','S') -and ($r.Name -match '(?i)\.(jar|zip)\z' -or $logical -match '(?i)\.(jar|zip)\z')
         $renamedBody=$AdditionalBodySources -and $AdditionalBodySources.Contains($r.Kind+'|'+$r.Name)
         if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "ハッシュのみ収集する資材に本文が含まれています: $($r.Name)" }
         $r.Body=$body
+        if($r.Kind -ceq 'G'){$r | Add-Member -NotePropertyName GlueDefinition -NotePropertyValue (Read-GlueJobDefinition $body $r.Name)}
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
         if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw '0バイトのS3マーカーの形式が無効です。' }
         if ($r.Kind -eq 'R' -and ($r.Name -cnotmatch '\A[a-z][a-z0-9_]*/[\s\S]+/\z' -or $r.Hash -cne $emptyHash)) { throw 'FILEのフォルダレコードが無効です。' }
@@ -249,6 +252,10 @@ function Get-SnapshotAssets($Snapshot) {
     $assets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($r in $Snapshot.Records) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
+        if($r.Kind -ceq 'G'){
+            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$r.GlueDefinition.Hash;Scope='glue';GlueDefinition=$r.GlueDefinition})
+            continue
+        }
         if($r.Kind -eq 'A'){
             $assets.Add(('A|'+$r.Key),[pscustomobject]@{Category=$r.ArchiveType;Name=$r.Name;SourceName=$r.ArchiveName;PhysicalName=$r.PhysicalName;Hash=$r.Hash;Scope=$(if($r.ArchiveKind -eq 'F'){'files'}else{'s3'});ArchiveOwner=$r.ArchiveOwner;UseReference=$r.UseReference})
             continue

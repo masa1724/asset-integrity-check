@@ -239,6 +239,7 @@ flowchart LR
 | `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。パスワードを設定する場合は必須。 | `'app_user'`、`''` |
 | `Collect_SecondSshPassword` | 二段階SSHのLinux環境 | 可 | `''`（実行時入力） | 2段目のSSHパスワード。 | `'REPLACE_WITH_SECOND_SSH_PASSWORD'` |
 | `Collect_SqlcmdPath` | Linux環境 | 可 | `''`（自動検出） | 収集先Linuxで実行する `sqlcmd` の絶対パス。 | `'/opt/mssql-tools18/bin/sqlcmd'` |
+| `Collect_Glue` | Linux環境 | 可 | 未設定（点検対象外） | `JobNamesCommand` の標準出力からジョブ名を取得し、Glueのジョブ定義を収集。 | `IT1.example.psd1` の設定例を参照 |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -489,6 +490,12 @@ Collect_SecondSshPassword = 'REPLACE_WITH_SECOND_SSH_PASSWORD'
 直接接続では `Collect_SshUser` と `Collect_SshPassword` に収集先の値を指定します。パスワードにシングルクォートが含まれる場合は、設定ファイルでは `''` と重ねて書きます。
 
 DB認証は `Common_DBUser / Common_DBPassword`、S3認証は収集先LinuxのAWS CLI標準設定を使用します。
+
+#### ■ AWS Glueの収集と比較
+
+収集先Linuxで、`Collect_Glue.JobNamesCommand` をBashで実行します。標準出力には1行につき1件のジョブ名を出します。例の `aws glue list-jobs` を使う場合は、収集先LinuxのAWS CLI認証にジョブ名の一覧と個別定義の取得権限が必要です。個別定義は `aws glue get-job` で取得します。コマンドが失敗した場合は収集エラーになります。対象が0件の場合は警告を表示して、Glueを収集済みとして記録します。Linux以外で `Collect_Glue` を指定すると設定エラーになります。
+
+比較レポートでは `Glue` 区分にジョブ名を表示し、定義の変更・ジョブの追加・欠落を確認できます。差分詳細のJSONはキー順をそろえ、作成日時・更新日時は差分結果の資材日時欄に表示します。Glue設定済みの環境で旧収集結果を使った場合は、Glueを「未収集」と表示します。
 
 #### ■ Linuxへの転送・収集・結果受信
 

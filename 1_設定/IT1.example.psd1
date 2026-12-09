@@ -48,6 +48,10 @@
     # Collect_SshPassword = 'REPLACE_WITH_SSH_PASSWORD'
     # 非対話のSSHで sqlcmd を検出できない場合は、収集先Linux上の絶対パスを指定します。
     # Collect_SqlcmdPath = '/opt/mssql-tools18/bin/sqlcmd'
+    # Glueのジョブ名一覧は、Linuxで標準出力に1行1ジョブ名を出すコマンドで取得します。
+    # Collect_Glue = @{
+    #     JobNamesCommand = "aws glue list-jobs --query 'JobNames[]' --output text | tr '\t' '\n'"
+    # }
     # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
     # 二段階SSHを行う場合だけ、2段目の接続先とユーザー名を指定します。
     # Collect_SecondSshHost = 'it1.example.internal'
