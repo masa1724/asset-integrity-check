@@ -15,6 +15,7 @@ param(
 . (Join-Path $PSScriptRoot '1_共通処理/InputInformation.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/DifferenceDetails.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/Write-HtmlReport.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/EnvironmentSelection.ps1')
 $stagingDirectory=$null;$reportLock=$null
 try {
     Write-TaskProgress '比較レポート作成' '設定・比較条件・出力先を確認しています' 1 7
@@ -27,8 +28,10 @@ try {
     try{$reportLock=[IO.FileStream]::new($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose)}
     catch [IO.IOException]{if(($_.Exception.HResult -band 65535) -in @(32,33)){throw 'この出力先で別の比較処理が実行中です。'};throw}
     $profiles=@(Get-TargetConfigs $ConfigDirectory);$known=@($profiles|ForEach-Object{$_.Name})
-    if(-not $Environment){$Environment=$known}
-    foreach($name in $Environment){if($name -cnotin $known){throw "比較対象の環境IDが設定されていません: $name"}}
+    $Environment=@(Select-ComparisonEnvironments $known $Environment)
+    $profiles=@($profiles | Where-Object {$_.Name -cin $Environment})
+    $selectedResults=@(Select-LatestEnvironmentResults $Results $Environment $known)
+    if(-not $selectedResults.Count){throw '選択した環境の収集結果ファイルがありません。'}
     $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
     if(Test-Path -LiteralPath $localConfigPath){
@@ -50,7 +53,6 @@ try {
             throw "PathMapping の配置先が収集範囲外です: $($mapping.Environment) / $($mapping.TargetName)"
         }
     }
-    if(-not $profiles.Count){throw '対象環境の設定ファイルが見つかりません。'}
     $runStamp=[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff',[Globalization.CultureInfo]::InvariantCulture)
     $runDirectory=Join-Path $ReportDirectory $runStamp
     $runNumber=2
@@ -113,7 +115,6 @@ try {
     }
     Write-TaskProgress '比較レポート作成' '各環境の収集結果を読み込んでいます' 3 7
     $snapshots=@{};$assets=@{};$scopeFor=@{D='ddl';M='data';T='data';L='data';F='files';R='files';S='s3';Z='s3';G='glue'}
-    $selectedResults=@(Select-LatestEnvironmentResults $Results $Environment)
     $resultNumber=0
     foreach($selected in $selectedResults){
         $path=$selected.Path
@@ -301,7 +302,7 @@ try {
     $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory -AllowedDifferences $allowedDifferences
     $different=$rows.Where({$_.Status -ceq '不一致'},'First').Count -gt 0
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
-    $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
+    $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $Environment}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
     })
     $reportInputs.AliasRows=@(Get-ComparisonAliasRows $detailSources)

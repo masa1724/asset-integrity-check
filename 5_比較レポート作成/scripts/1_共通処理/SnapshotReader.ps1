@@ -91,12 +91,13 @@ function Get-SnapshotCollectionTime($Metadata) {
         [Globalization.DateTimeStyles]::AssumeUniversal)
 }
 
-function Select-LatestEnvironmentResults([string[]]$Paths,[string[]]$Environments) {
+function Select-LatestEnvironmentResults([string[]]$Paths,[string[]]$Environments,[string[]]$KnownEnvironments=$Environments) {
     $selected=@{}
     foreach($path in $Paths){
         $metadata=Read-ArchiveSnapshot $path -MetadataOnly
         $name=$metadata.Environment
-        if($name -cnotin $Environments){throw "比較対象に指定されていない環境の収集結果です: $name / $path"}
+        if($name -cnotin $KnownEnvironments){throw "比較対象に指定されていない環境の収集結果です: $name / $path"}
+        if($name -cnotin $Environments){continue}
         $time=Get-SnapshotCollectionTime $metadata
         $current=$selected[$name]
         if(-not $current -or $time -gt $current.Time -or

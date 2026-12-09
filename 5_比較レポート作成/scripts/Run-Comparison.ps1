@@ -1,22 +1,37 @@
 ﻿[CmdletBinding()]
-param([string[]]$Environment,[string]$ConfigDirectory,[string[]]$Results,[string]$ReportDirectory)
+param([string[]]$Environment,[string]$ConfigDirectory,[string[]]$Results,[string]$ReportDirectory,[switch]$Interactive)
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/EnvironmentSelection.ps1')
 try{
     Write-TaskProgress '比較レポート作成' '設定と収集結果ファイルを確認しています'
     $locations=Get-ToolLocations
     if(-not $ConfigDirectory){$ConfigDirectory=$locations.Config};if(-not $ReportDirectory){$ReportDirectory=$locations.Report}
+    $known=@(Get-TargetConfigs $ConfigDirectory | ForEach-Object {$_.Name})
+    $selected=@(Select-ComparisonEnvironments $known $Environment)
+    $choose=$Interactive -and -not $PSBoundParameters.ContainsKey('Environment')
+    $available=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     if(-not $Results){
-        $files=@()
-        foreach($profile in @(Get-TargetConfigs $ConfigDirectory)){
-            if($Environment -and $profile.Name -cnotin $Environment){continue}
-            $folder=Join-Path $locations.Returned $profile.Name;New-Item -ItemType Directory -Force -Path $folder|Out-Null
-            $found=@(Get-ChildItem -LiteralPath $folder -File|Where-Object{$_.Name.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase) -or $_.Name.EndsWith('.tar.gz',[StringComparison]::OrdinalIgnoreCase)})
-            $files+=@($found|Select-Object -ExpandProperty FullName)
-        };$Results=$files
+        $byEnvironment=@{}
+        foreach($name in $selected){
+            $folder=Join-Path $locations.Returned $name
+            if(-not (Test-Path -LiteralPath $folder -PathType Container)){continue}
+            $files=@(Get-ChildItem -LiteralPath $folder -File | Where-Object {$_.Name -match '\.(?:zip|tar\.gz)$'} | Select-Object -ExpandProperty FullName)
+            if($files.Count){$byEnvironment[$name]=$files;[void]$available.Add($name)}
+        }
+        if($choose){$selected=@(Read-ComparisonEnvironments $known $available)}
+        $Results=@(foreach($name in $selected){if($byEnvironment.ContainsKey($name)){$byEnvironment[$name]}})
+    }elseif($choose){
+        . (Join-Path $PSScriptRoot '1_共通処理/SnapshotReader.ps1')
+        foreach($path in $Results){[void]$available.Add((Read-ArchiveSnapshot $path -MetadataOnly).Environment)}
+        $selected=@(Read-ComparisonEnvironments $known $available)
     }
-    if(-not $Results.Count){throw '4_環境情報の収集/outputs 配下の環境フォルダに収集結果ファイルを置いてください。'}
+    if(-not $Results.Count){throw '選択した環境の収集結果を 4_環境情報の収集/outputs 配下の環境フォルダに置いてください。'}
+    if($Interactive){
+        Write-Host "`n比較対象  $($selected -join '、')"
+        Write-Host '比較を開始します。'
+    }
     Write-TaskProgress '比較レポート作成' ("収集結果の候補 {0} ファイルを確認します" -f @($Results).Count)
-    & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $Environment -Results $Results -ReportDirectory $ReportDirectory -CollectReference
+    & (Join-Path $PSScriptRoot 'Compare-Results.ps1') -ConfigDirectory $ConfigDirectory -Environment $selected -Results $Results -ReportDirectory $ReportDirectory -CollectReference
     exit $LASTEXITCODE
 }catch{Write-Error $_ -ErrorAction Continue;exit 2}

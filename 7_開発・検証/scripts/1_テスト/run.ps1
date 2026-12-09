@@ -633,6 +633,27 @@ if(-not (Test-Path -LiteralPath $defaultReport -PathType Leaf) -or
 if(Test-Path -LiteralPath (Join-Path $defaultRoot '4_環境情報の収集/scripts')){throw 'Environment-only comparison required collection scripts.'}
 if(Test-Path -LiteralPath (Join-Path $defaultRoot '5_比較レポート作成/inputs')){throw 'An unwanted comparison inputs folder was created.'}
 Write-Host 'PASS: discovery from collection outputs without collection scripts or a new inputs folder'
+$launcher=Join-Path $defaultRoot '5_比較レポート作成/実行.cmd'
+foreach($case in @(
+    @{Name='menu';InputLines=@('99','3,4','');Arguments=@();Expected='LOCAL,IT1,IT2'}
+    @{Name='ids';InputLines=@('');Arguments=@('-Environment','IT2,IT1');Expected='LOCAL,IT1,IT2'}
+    @{Name='all';InputLines=@('','');Arguments=@();Expected='LOCAL,CICD,STG,IT1,IT2'}
+)){
+    $destination=Join-Path $testRoot ('environment-selection-'+$case.Name)
+    $arguments=$case.Arguments+@('-ReportDirectory',$destination)
+    $menuLog=$case.InputLines | & $launcher @arguments
+    if($LASTEXITCODE -ne 0){throw "Environment selection failed: $($case.Name) $($menuLog -join ' ')"}
+    $created=Read-TestHtmlReport (Get-TestComparisonReport $destination)
+    $chosen=@($created.SelectNodes('//table[@id="results"]/thead/tr/th[@data-environment]') | ForEach-Object {$_.GetAttribute('data-environment')})
+    if(($chosen -join ',') -cne $case.Expected){throw "Environment selection produced unexpected columns: $($case.Name) $($chosen -join ',')"}
+    if($case.Name -cne 'all' -and $created.SelectSingleNode('//section[@id="inputs-view"]//td[.="CICD" or .="STG"]')){
+        throw 'A comparison included unselected environments in the input section.'
+    }
+    $selectionLog=$menuLog -join "`n"
+    if($case.Name -ceq 'menu' -and ($selectionLog -notmatch '未収集' -or $selectionLog -notmatch '一覧の番号')){throw 'Selection did not show availability or retry an invalid selection.'}
+    if($case.Name -ceq 'ids' -and $selectionLog -match 'Enterだけで'){throw 'Explicit environment IDs prompted for selection.'}
+}
+Write-Host 'PASS: CMD environment selection, defaults, explicit IDs and selected-only reports'
 # Local DB/FILE/S3 comparison also runs without collection scripts.
 foreach($name in @('DbUpdate','GitSync')){
     $source=Get-LocalMetadataPath $configs $name
