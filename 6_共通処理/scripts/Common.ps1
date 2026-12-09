@@ -101,7 +101,7 @@ function Get-ConfigKeyMap {
         CollectLocal='Compare_CollectLocal';FileSets='Compare_FileSets';S3Sets='Compare_S3Sets'
         # Accept this old key so existing configurations remain readable.
         DiffMaxLines='Compare_DiffMaxLines'
-        ArchiveFiles='Compare_ArchiveFiles';EclipseFolder='Compare_EclipseFolder'
+        ArchiveFiles='Compare_ArchiveFiles';AllowedDifferences='Compare_AllowedDifferences';EclipseFolder='Compare_EclipseFolder'
         ReportOrder='Compare_ReportOrder'
     }
 }

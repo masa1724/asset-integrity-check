@@ -165,6 +165,9 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 .verdict.match { background:#e5f3eb; color:#245c42; }
 .verdict.different { background:#fae6e3; color:#8a3934; }
 .verdict.unavailable { background:#fff1d4; color:#78501d; }
+.verdict.allowed, .allowed-label { background:#e9edf9; color:#324c86; }
+.allowed-text { background:#e9edf9; color:inherit; }
+.allowed-label { margin-inline:.35em; padding:.05em .3em; border-radius:.2em; font-size:.88em; }
 .changed-cell { background:#fff6f4; }
 .inactive-cell { background:#f5f7f7; color:var(--muted); }
 .asset-state,.hash-prefix,.hash-full,.asset-date { display:block; }
@@ -231,10 +234,10 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
     <div class="result-tools">
       <label class="result-search-label">資材名<input id="result-search" type="search" placeholder="資材名で検索"/></label>
       <label>区分<select id="result-category"><option value="">すべて</option><!-- RESULT_CATEGORIES --></select></label>
-      <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>比較不可</option></select></label>
+      <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>許容差分</option><option>比較不可</option></select></label>
       <label class="result-search-label">差分概要<input id="result-summary" type="search" placeholder="例: BOM"/></label>
       <label>比較先環境<select id="result-environment"><option value="">すべて</option><!-- RESULT_ENVIRONMENTS --></select></label>
-      <label>差分の種類<select id="result-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option></select></label>
+      <label>差分の種類<select id="result-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option><option value="allowed">許容差分</option></select></label>
       <button id="full-hashes" type="button" aria-pressed="false">全ハッシュを表示</button>
     </div>
     <p class="result-total" id="comparison-count" aria-live="polite"></p>
@@ -252,7 +255,7 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
 <label>資材名で検索<input id="search" type="search" placeholder="例: settings.conf"/></label>
 <label>比較先環境<select id="environment"><option value="">すべて</option><!-- ENVIRONMENTS --></select></label>
 <label>区分<select id="category"><option value="">すべて</option><!-- CATEGORIES --></select></label>
-<label>差分の種類<select id="difference-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option></select></label>
+<label>差分の種類<select id="difference-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option><option value="allowed">許容差分</option></select></label>
 </div>
 <p class="result-count" id="result-count" aria-live="polite"></p>
 </div>
@@ -448,7 +451,7 @@ function filterResults() {
     const target = resultEnvironment.value;
     const type = resultType.value;
     const filterSummary = Boolean(summaryQuery || target || type);
-    const totals = {'一致': 0, '不一致': 0, '比較不可': 0};
+    const totals = {'一致': 0, '不一致': 0, '比較不可': 0, '許容差分': 0};
     let visible = 0;
     for (const row of resultRows) {
         const match = normalize(row.dataset.asset).includes(query)
@@ -467,7 +470,7 @@ function filterResults() {
     if (!resultRows.length) comparisonCount.textContent = '比較対象の資材はありません。';
     else if (!visible) comparisonCount.textContent = '絞り込み条件に一致する資材はありません。';
     else comparisonCount.textContent = visible + '件表示（全' + resultRows.length + '件） · 一致 ' + totals['一致']
-        + ' ／ 不一致 ' + totals['不一致'] + ' ／ 比較不可 ' + totals['比較不可'];
+        + ' ／ 不一致 ' + totals['不一致'] + ' ／ 許容差分 ' + totals['許容差分'] + ' ／ 比較不可 ' + totals['比較不可'];
 }
 [resultSearch, resultSummary].forEach(control => control.addEventListener('input', filterResults));
 [resultCategory, resultVerdict, resultEnvironment, resultType].forEach(control => control.addEventListener('change', filterResults));

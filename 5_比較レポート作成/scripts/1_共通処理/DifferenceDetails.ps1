@@ -367,7 +367,7 @@ function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart
     }
 }
 
-function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,$EclipseFolder,[string]$ConfigDirectory) {
+function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,$EclipseFolder,[string]$ConfigDirectory,$AllowedDifferences) {
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
     $details=[pscustomobject]@{
@@ -400,9 +400,12 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
             $plannedDirectory=$basis.Name -ceq 'LOCAL' -and $targetKey.StartsWith('R|',[StringComparison]::Ordinal) -and $asset.PSObject.Properties['Participants']
             $archiveBody=$asset.PSObject.Properties['ArchiveBody'] -and $asset.ArchiveBody
             $basisHash=if($plannedDirectory){$asset.Reference}elseif($basis.Assets.ContainsKey($basisKey)){$basis.Assets[$basisKey].Hash}else{'（なし）'}
+            $rules=if($AllowedDifferences){$AllowedDifferences[$targetKey.Substring(0,1)+'|'+$asset.Category+'|'+$assetName]}
+            $changedPairs=$allowedPairs=0
             foreach($target in @($available|Select-Object -Skip 1)){
                 $targetHash=if($plannedDirectory){$asset.EnvironmentHashes[$target.Name]}elseif($target.Assets.ContainsKey($targetKey)){$target.Assets[$targetKey].Hash}else{'（なし）'}
                 if($basisHash -ceq $targetHash -or ($archiveBody -and '（なし）' -cnotin @($basisHash,$targetHash))){continue}
+                $changedPairs++
                 $left=if($plannedDirectory){
                     $text=if($basisHash -ceq '（あり）'){'配布予定のフォルダです。'}else{'配布予定にないフォルダです。'}
                     [pscustomobject]@{Id='';Lines=[string[]]@($text);Note=$text;CanDiff=$true;Missing=$false;Decompiled=$false}
@@ -442,6 +445,14 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     }
                     if($edit.Kind -eq '-'){$current.Left.Add($edit);$leftLine++}else{$current.Right.Add($edit);$rightLine++}
                 }
+                if($rules -and $type -eq 'modified' -and $edits.Exact){
+                    $allowance=Get-PairAllowedChanges $rules $basis.Name $target.Name $left $right $blocks
+                    if($allowance){
+                        $common.Allowance=$allowance
+                        if($allowance.Complete){$common.Type='allowed';$allowedPairs++}
+                        elseif($allowance.ByteDifference){$common.Position='改行コード・BOM等のバイト列にも差分があります。'}
+                    }
+                }
                 $leftEnd=$rightEnd=0
                 for($i=0;$i -lt $blocks.Count;$i++){
                     $block=$blocks[$i]
@@ -467,6 +478,7 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     }
                 }
             }
+            if($changedPairs -gt 0 -and $changedPairs -eq $allowedPairs){$asset.Status='許容差分'}
         }
         return $details
     }finally{
@@ -523,7 +535,11 @@ function Write-DifferenceHtmlRow($Writer,$Block) {
             if(-not $Block.LeftEdits.Count){$leftText='（なし）'}
             if(-not $Block.RightEdits.Count){$rightText='（なし）'}
         }
-        if($Block.PairLines -and $leftText.Length -le 200 -and $rightText.Length -le 200){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
+        $allowance=if($Block.PSObject.Properties['Allowance']){$Block.Allowance}
+        $leftMarks=if($allowance -and $i -lt $Block.LeftEdits.Count){$allowance.Left[$left.LeftLine]}
+        $rightMarks=if($allowance -and $i -lt $Block.RightEdits.Count){$allowance.Right[$right.RightLine]}
+        if($leftMarks -or $rightMarks){$leftHtml=Format-AllowedText $leftText $leftMarks;$rightHtml=Format-AllowedText $rightText $rightMarks}
+        elseif($Block.PairLines -and $leftText.Length -le 200 -and $rightText.Length -le 200){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
         else{$leftHtml=[Net.WebUtility]::HtmlEncode($leftText);$rightHtml=[Net.WebUtility]::HtmlEncode($rightText)}
         $leftStyle=if($i -lt $Block.LeftEdits.Count){'diff-removed'}else{'diff-blank'}
         $rightStyle=if($i -lt $Block.RightEdits.Count){'diff-added'}else{'diff-blank'}
@@ -535,3 +551,4 @@ function Write-DifferenceHtmlRow($Writer,$Block) {
 
 . (Join-Path $PSScriptRoot 'AssetPolicies.ps1')
 . (Join-Path $PSScriptRoot 'JavaClassDetails.ps1')
+. (Join-Path $PSScriptRoot 'AllowedDifferences.ps1')

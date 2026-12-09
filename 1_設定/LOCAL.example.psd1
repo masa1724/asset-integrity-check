@@ -107,8 +107,18 @@
     # 例：@{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$true }
     # 対象追加・Path変更時は各環境で再収集してください。UseReferenceだけの変更は再収集不要です。
     # Compare_ArchiveFiles = @(
-    #     @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false }
+    #     @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false; Exclude=@('META-INF/MANIFEST.MF') }
     #     @{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$false }
+    # )
+    # 許容差分は各環境の実際の文字列を指定します。通常ファイルの Path は起点からの相対パスです。
+    # Compare_AllowedDifferences = @(
+    #     @{
+    #         Type = 'FILE'
+    #         Id = 'app'
+    #         Path = 'lib/app.jar!/conf/app.conf'
+    #         AllowedText = @{ IT1='api-it1.example.test'; IT2='api-it2.example.test' }
+    #         Reason = '接続先ホスト名が環境ごとに異なるため'
+    #     }
     # )
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====

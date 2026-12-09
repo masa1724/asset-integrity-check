@@ -36,6 +36,7 @@ try {
         $expectedArchivePlan=Get-CollectionPlanId (Get-InspectionPlan $localConfig $ConfigDirectory)
         foreach($spec in $archiveSpecs){$archiveOwners.Add(($spec.Kind+'|'+(Get-HexKey $spec.Name)),$spec)}
     }
+    $allowedDifferences=Get-AllowedDifferenceRules $localConfig $known $archiveSpecs
     $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
     $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
     $localAliases=Get-ReferenceAssetAliases $localConfig
@@ -185,7 +186,7 @@ try {
         Get-AssetComparisonItems ($keys.Where({-not $_.StartsWith('R|',[StringComparison]::Ordinal)})) $reference $rawReference $assets $profiles $releasePlan $mappedAssets $configuredAssets
         Get-DirectoryComparisonItems ($keys.Where({$_.StartsWith('R|',[StringComparison]::Ordinal)})) $assets $directoryPlan $releasePlan $refPolicies
     )
-    $rows=@();$different=$false;$uncomparedArchives=0
+    $rows=@();$uncomparedArchives=0
     $itemNumber=0;$comparisonProgress=@{}
     foreach($item in $items){
         $itemNumber++
@@ -272,7 +273,6 @@ try {
             $row.Status='比較不可'
             $row.Reason=if($archiveErrors.Count){'内部ファイルを読み取れないJAR・ZIPがあります。'}elseif($item.Environment -and $hash -eq '未収集'){'環境別のGit資材が未収集'}elseif($values.Count -eq 1){'比較対象が'+$participants[0]+'のみ'}elseif($values.Count -eq 0){'比較対象が未収集'}elseif($archiveRow){'比較対象のJAR／ZIPが未配置'}else{'比較対象の資材が未配置'}
         }
-        if($row.Status -ceq '不一致'){$different=$true}
         if($archiveRow -and ($row.Status -ceq '比較不可' -or $archiveErrors.Count)){$uncomparedArchives++}
         $row.Participants=$participants.ToArray()
         $rows+=[pscustomobject]$row
@@ -291,7 +291,8 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 7
-    $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory
+    $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory -AllowedDifferences $allowedDifferences
+    $different=$rows.Where({$_.Status -ceq '不一致'},'First').Count -gt 0
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $known}|Sort-Object Kind,Id,Environment,To)){
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)

@@ -167,6 +167,8 @@ function Get-PathMappedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
             $mappedKey=Get-ReleaseArchiveEntryKey $key $mapping.TargetKey
             if($expected.ContainsKey($mappedKey)){continue}
             $asset=$RawReference[$key]
+            $entryPath=$asset.Name.Substring($asset.SourceName.Length+2)
+            if($ArchiveOwners[$mapping.TargetKey].Exclude.Contains($entryPath)){continue}
             $expected.Add($mappedKey,[pscustomobject]@{
                 Category=$asset.Category;Name=$mapping.TargetName+$asset.Name.Substring($asset.SourceName.Length);SourceName=$mapping.TargetName
                 Scope=$asset.Scope;ArchiveOwner=$mapping.TargetKey;UseReference=$true

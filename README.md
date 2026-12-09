@@ -265,7 +265,8 @@ flowchart LR
 | `Compare_CollectLocal` | LOCAL | 可 | `$true` | 比較時にローカルDB・比較元フォルダも収集するかを指定。`$false` でも、設定済みのS3マーカーは各環境の収集結果と照合する。 | `$true`、`$false` |
 | `Compare_FileSets` | LOCAL | 可 | 空（比較IDなし） | 比較実行Windows上にあるFILEの比較元フォルダ。比較IDごとにパス文字列、または下表の `Path`・追加項目を持つ連想配列で指定。※6 | `@{ app='C:/source/shell/scripts' }` |
 | `Compare_S3Sets` | LOCAL | 可 | 空（比較IDなし） | 比較IDごとに、S3の比較元ローカルフォルダや、S3に存在してほしいマーカーを指定。※6 | `@{ assets=@{ Markers=@('', 'logs/') } }` |
-| `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference` を持つ連想配列を `@(...)` に列挙 |
+| `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference`・`Exclude` |
+| `Compare_AllowedDifferences` | LOCAL | 可 | `@()` | FILE・S3のテキストの指定部分を許容。 | `Type`・`Id`・`Path`・`AllowedText`・`Reason`。`LOCAL.example.psd1` を参照 |
 | `Compare_EclipseFolder` | LOCAL | 可 | 自動検索 | JAR内のクラスを逆コンパイルするEclipseのフォルダ。省略時は `PATH` の `eclipse.exe`、次に `%LOCALAPPDATA%/Programs/Eclipse` とその直下を検索し、1つに特定できた配置を使用。※3 | `'C:/tools/eclipse'` |
 | `Compare_ReportOrder` | 対象環境 | 可 | `0` | HTMLレポートの環境列の順序。整数で指定し、小さい順。同値なら環境ID順。 | `10`、`20`、`30` |
 
@@ -285,6 +286,7 @@ flowchart LR
 | `Id` | 不可 | — | FILE・S3の比較ID。環境間だけで比較する場合は、対象環境の起点に設定したIDを指定し、`UseReference=$false` にする。 | `'app'`、`'assets'` |
 | `Path` | 不可 | — | アーカイブ本体の照合名。`/` 区切りの相対パスで `.jar`・`.zip` を指定。`PathAliases` を使う場合は右辺の名前を指定する。 | `'lib/app.jar'`、`'release.zip'` |
 | `UseReference` | 可 | `$true` | Git正本と比較するか。Gitに比較元がないJAR等はfalseにして環境間で比較。アーカイブ本体と内部ファイルの両方に適用。 | `$true`、`$false` |
+| `Exclude` | 可 | `@()` | すべての比較環境で除外する内部ファイルの相対パス。大文字小文字を含めて完全一致。 | `@('META-INF/MANIFEST.MF')` |
 
 ### 共通の記述ルール
 
@@ -768,6 +770,8 @@ JAR内で差分がある `.class` は、比較実行WindowsのEclipseに入っ�
 Gitに比較元がないJARには `UseReference=$false`、GitのZIPを正本にする場合は `$true` を指定します。収集済みの比較対象が2つ以上ある場合、対象アーカイブの欠落は不一致です。比較対象が2つ未満の場合や、破損・本文未収集で内部を読み取れない場合は「比較不可」と理由を表示します。不一致がなく、比較不可のアーカイブがある場合は終了コード2です。
 
 アーカイブ本体のハッシュは圧縮情報・タイムスタンプ等でも変わるため、内容の判定は内部ファイルの比較結果を使います。空ディレクトリは内部比較から除外し、内部にさらにJAR・ZIPがある場合は、そのファイルのハッシュまでを比較します。再帰的な展開はしません。`Compare_ArchiveFiles` の対象を増やす場合は、新たな対象の本体を取得するために再収集してください。
+
+`Compare_AllowedDifferences` の `Path` は、通常ファイルなら起点からの相対パス、内部ファイルなら `lib/app.jar!/conf/app.conf` 形式です。`AllowedText` には比較する2環境のIDと、各ファイルの同じ変更箇所に一意に現れる文字列を指定します。指定部分だけが異なる場合は「許容差分」と判定します。ほかの変更がある場合は「不一致」と判定し、どちらの場合も該当箇所と `Reason` を表示します。許容差分と内部パスの除外設定は、取得済みの収集結果に適用できます。
 
 ### 実行手順
 

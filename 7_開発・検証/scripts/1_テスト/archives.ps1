@@ -302,4 +302,37 @@ Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') $changed
 Write-TestArchive (Join-Path $targets.IT2.S3 'remote.zip') $changed
 $it2=Save-TestResult IT2
 $final=Test-ArchiveComparison 'final' 1
+Copy-Item -LiteralPath (Join-Path $localS3 'remote.zip') -Destination $targets.IT2.S3 -Force
+$local.ArchiveFiles[0].Exclude=@('META-INF/MANIFEST.MF')
+$local.AllowedDifferences=@(
+    @{Type='FILE';Id='app';Path='service.jar!/conf/app.conf';AllowedText=@{IT1='api-it1';IT2='api-it2'};Reason='接続先が異なる'}
+    @{Type='S3';Id='assets';Path='ordinary.txt';AllowedText=@{IT1='only-it1';IT2='only-it2'};Reason='環境名が異なる'}
+)
+Save-TestConfig $local
+Write-TestArchive (Join-Path $targets.IT1.Files 'service.jar') @(
+    @{Name='conf/app.conf';Value='host=api-it1/v1'}
+    @{Name='META-INF/MANIFEST.MF';Value='IT1'}
+)
+Write-Utf8 (Join-Path $targets.IT1.S3 'ordinary.txt') 'only-it1'
+Write-Utf8 (Join-Path $targets.IT2.S3 'ordinary.txt') 'only-it2'
+$it1=Save-TestResult IT1
+foreach($case in @(
+    @{Name='allowed';Value='host=api-it2/v1';Code=0;Decision='許容差分';Mark=$true}
+    @{Name='mixed';Value='host=api-it2/v2';Code=1;Decision='不一致';Mark=$true}
+    @{Name='ambiguous';Value='host=api-it2/api-it2';Code=1;Decision='不一致';Mark=$false}
+)){
+    Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') @(@{Name='conf/app.conf';Value=$case.Value})
+    $it2=Save-TestResult IT2
+    $report=Test-ArchiveComparison $case.Name $case.Code -NoLocal
+    $rows=Get-ReportRows $report
+    $entry=$rows | Where-Object B -CEQ 'app/service.jar!/conf/app.conf'
+    $ordinary=$rows | Where-Object B -CEQ 'assets/ordinary.txt'
+    $detail=Get-ReportDifferencePages $report | Where-Object Name -CEQ $entry.B
+    if($entry.Decision -cne $case.Decision -or $ordinary.Decision -cne '許容差分' -or
+       ($rows | Where-Object B -Match 'MANIFEST\.MF') -or
+       ([bool]$detail.Html.SelectSingleNode('.//mark[@class="allowed-text"]') -ne $case.Mark)){
+        throw "Archive exclusion or allowance failed: $($case.Name)"
+    }
+}
+Write-Host 'PASS: exact archive exclusions, FILE/S3 partial allowances, mixed and ambiguous changes'
 Write-Host "All archive checks passed. Report: $final"

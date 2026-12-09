@@ -14,7 +14,7 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
     }
     $Writer.WriteLine('</tr></thead><tbody>')
     $display=@{'（点検対象外）'='対象外';'（なし）'='なし';'（あり）'='あり';'（比較元なし）'='比較元なし'}
-    $verdictClasses=@{'一致'='match';'不一致'='different';'比較不可'='unavailable'}
+    $verdictClasses=@{'一致'='match';'不一致'='different';'比較不可'='unavailable';'許容差分'='allowed'}
     $rowNumber=0;$rowProgress=@{}
     foreach($row in $Rows){
         $rowNumber++
@@ -169,8 +169,10 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         if(-not $entriesByAsset.ContainsKey($pair.Key)){
             $entriesByAsset[$pair.Key]=[Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
         }
-        $typeLabel=if($pair.Type -eq 'presence'){'片側のみ'}else{'内容変更'}
+        $allowance=if($pair.PSObject.Properties['Allowance']){$pair.Allowance}
+        $typeLabel=switch($pair.Type){'presence'{'片側のみ'} 'allowed'{'許容差分'} default{if($allowance){'内容変更（一部許容）'}else{'内容変更'}}}
         $summary=$pair.Basis+' → '+$pair.Target+'・'+$typeLabel
+        if($allowance){$summary+='。'+($allowance.Reasons -join '／')}
         if($pair.Position){$summary+='。'+$pair.Position}
         $entry=[pscustomobject]@{
             Anchor=$anchor;Pair=$pair;Rows=$group.Group;Title=[Net.WebUtility]::HtmlEncode($pair.Name)

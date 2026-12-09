@@ -36,6 +36,7 @@
                 if($unixKind -notin @(0,32768,16384)){throw 'アーカイブ内のシンボリックリンクや特殊な項目には対応していません。'}
                 if(-not $seen.Add($name)){throw 'アーカイブ内の項目名が重複しています。'}
                 if($name.EndsWith('/')){if($entry.Length -ne 0){throw 'アーカイブ内のフォルダにデータが含まれています。'};continue}
+                if($spec.PSObject.Properties['Exclude'] -and $spec.Exclude.Contains($name)){continue}
                 if($entry.Length -gt 134217728L){throw 'アーカイブ内の項目が 128 MiB を超えています。'}
                 $total+=$entry.Length
                 if($total -gt 536870912L){throw 'アーカイブの展開後の合計が 512 MiB を超えています。'}

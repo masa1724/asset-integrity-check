@@ -3,7 +3,7 @@
     $specs=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach($item in $items){
         if($item -isnot [Collections.IDictionary]){throw 'Compare_ArchiveFiles の各項目はハッシュテーブルで指定してください。'}
-        foreach($key in $item.Keys){if($key -cnotin @('Type','Id','Path','UseReference')){throw "Compare_ArchiveFiles に不明な項目があります: $key"}}
+        foreach($key in $item.Keys){if($key -cnotin @('Type','Id','Path','UseReference','Exclude')){throw "Compare_ArchiveFiles に不明な項目があります: $key"}}
         $type=[string]$item.Type;$id=[string]$item.Id;$path=[string]$item.Path
         if($type -cnotin @('FILE','S3')){throw 'アーカイブの Type には FILE または S3 を指定してください。'}
         $sets=if($type -eq 'FILE'){@($Config.FileSets)}else{@($Config.S3Sets)}
@@ -16,10 +16,21 @@
         }
         $name=$id+'/'+$path;$key=$type+'|'+$name
         if($specs.ContainsKey($key)){throw 'アーカイブの指定が重複しています。'}
-        $specs.Add($key,[pscustomobject]@{Type=$type;Kind=$(if($type -eq 'FILE'){'F'}else{'S'});Id=$id;Path=$path;Name=$name;UseReference=$reference})
+        $exclude=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if($item.Contains('Exclude')){
+            if($item.Exclude -isnot [array]){throw "Compare_ArchiveFiles.Exclude は内部パスの配列で指定してください: $name"}
+            foreach($entry in $item.Exclude){
+                if($entry -isnot [string] -or -not (Test-ComparisonRelativePath $entry)){throw "Compare_ArchiveFiles.Exclude に無効な内部パスがあります: $name"}
+                if(-not $exclude.Add($entry)){throw "Compare_ArchiveFiles.Exclude の内部パスが重複しています: $name / $entry"}
+            }
+        }
+        $specs.Add($key,[pscustomobject]@{Type=$type;Kind=$(if($type -eq 'FILE'){'F'}else{'S'});Id=$id;Path=$path;Name=$name;UseReference=$reference;Exclude=$exclude})
     }
     $keys=[string[]]@($specs.Keys);[Array]::Sort($keys,[StringComparer]::Ordinal)
     return @(foreach($key in $keys){$specs[$key]})
+}
+function Test-ComparisonRelativePath([string]$Path) {
+    return $Path -and $Path -notmatch '[\\:*?\x00-\x1f\x7f]' -and -not @($Path.Split('/') | Where-Object {$_ -in @('','.','..')}).Count
 }
 function Get-InspectionPlan($Config,[string]$ConfigDirectory,[string]$ExpectedDdlCommit) {
     $plan=@{Schemas=@($Config.Schemas);DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config.Schemas);FileSetIds=@($Config.FileSets|ForEach-Object{$_.Id});S3SetIds=@($Config.S3Sets|Where-Object{$_ -and ($_.Contains('SourcePath') -or $_.Contains('GitPath'))}|ForEach-Object{$_.Id})}
