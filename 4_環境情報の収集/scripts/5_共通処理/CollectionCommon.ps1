@@ -39,34 +39,55 @@ function Get-InputMetadata($Config,$Plan,[string[]]$Scopes) {
     if($Plan.ContainsKey('DdlTables')){$info.DdlTables=@($Plan.DdlTables)}
     return $info
 }
+function Write-WindowsCollectionSnapshot([string]$Path,$Request) {
+    $database=$Request.Database
+    $user=if($database.Credential){$database.Credential.UserName}else{''}
+    $password=if($database.Credential){$database.Credential.GetNetworkCredential().Password}else{''}
+    $activity='環境収集: '+$Request.Metadata.Environment
+    $records=@(
+        Write-TaskProgress $activity 'DB定義を収集しています' 1 3
+        Invoke-CheckSql $Request.Sql.ddl $database.Server $database.Name $user $password -TrustServerCertificate $database.TrustServerCertificate
+        Write-TaskProgress $activity 'DB登録済みデータを収集しています' 2 3
+        Invoke-CheckSql $Request.Sql.data $database.Server $database.Name $user $password -TrustServerCertificate $database.TrustServerCertificate
+    )
+    $records+=@(New-InfoRecords ('input:'+$Request.Metadata.Environment) $Request.Info)
+    $Request.Metadata.CollectedUTC=[DateTime]::UtcNow.ToString('o')
+    Write-TaskProgress $activity '収集結果をZIPに保存しています' 3 3
+    Write-SnapshotZip $Path (@(New-SnapshotHeader $Request.Metadata)+$records)
+}
+
 function Invoke-EnvironmentCollection([string]$Environment,[string]$ConfigDirectory,[string]$OutputDirectory) {
     Write-TaskProgress '環境情報の収集' '設定と収集対象を確認しています'
     $context=Get-CollectionContext $Environment $ConfigDirectory $OutputDirectory
     $cfg=$context.Config;$scopes=@(Get-TargetScopes $cfg)
+    $remoting=if($cfg.ContainsKey('WinRm')){Get-CollectionWinRmSettings $cfg}
     $info=Get-InputMetadata $cfg $context.Plan $scopes
     Write-TaskProgress ('環境収集: '+$cfg.Name) 'DDL・DML収集用のSQLを準備しています'
     # Linux uses sqlcmd stderr for progress; Windows writes sqlcmd output directly to a file.
     $sql=Get-CollectionSql $context.Plan -ShowDataProgress:($cfg.Platform -eq 'Linux')
     if($cfg.Platform -eq 'Linux'){return Invoke-LinuxCollection $context $sql $scopes $info}
-    $records=@(
-        Write-TaskProgress ('環境収集: '+$cfg.Name) 'DB定義を収集しています' 1 3
-        Invoke-CheckSql $sql.ddl $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
-        Write-TaskProgress ('環境収集: '+$cfg.Name) 'DB登録済みデータを収集しています' 2 3
-        Invoke-CheckSql $sql.data $cfg.Server $cfg.Database $cfg.User $cfg.Password -TrustServerCertificate $cfg.TrustServerCertificate
-    )
-    $records+=@(New-InfoRecords ('input:'+$cfg.Name) $info)
-    New-Item -ItemType Directory -Force -Path $context.OutputDirectory|Out-Null
-    $output=Join-Path $context.OutputDirectory ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.zip')
-    $header = @(New-SnapshotHeader ([ordered]@{
-        Environment = $cfg.Name
-        PlanId = $context.PlanId
-        Scopes = $scopes
-        CollectedUTC = [DateTime]::UtcNow.ToString('o')
-    }))
-    Write-TaskProgress ('環境収集: '+$cfg.Name) '収集結果をZIPに保存しています' 3 3
-    Write-SnapshotZip ($output+'.partial') ($header+$records)
-    Move-Item -LiteralPath ($output+'.partial') -Destination $output
+    $dbCredential=if($cfg.User){
+        [pscredential]::new($cfg.User,(ConvertTo-SecureString $cfg.Password -AsPlainText -Force))
+    }
+    $request=@{
+        Sql=$sql;Info=$info
+        Database=@{Server=$cfg.Server;Name=$cfg.Database;Credential=$dbCredential;TrustServerCertificate=$cfg.TrustServerCertificate}
+        Metadata=[ordered]@{Environment=$cfg.Name;PlanId=$context.PlanId;Scopes=$scopes;CollectedUTC=''}
+    }
+    $outputDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($context.OutputDirectory)
+    New-Item -ItemType Directory -Force -Path $outputDirectory|Out-Null
+    $partial=Join-Path $outputDirectory ('.'+[Guid]::NewGuid().ToString('N')+'.zip.partial')
+    try{
+        if($remoting){Invoke-WinRmWindowsCollection $remoting $request $partial}
+        else{Write-WindowsCollectionSnapshot $partial $request}
+        $output=Join-Path $outputDirectory ($cfg.Name+'-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'.zip')
+        [IO.File]::Move($partial,$output)
+    }finally{
+        Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+    }
     Write-TaskProgress ('環境収集: '+$cfg.Name) '完了しました' 3 3
     Write-Host "SUCCESS: Return $output"
     return $output
 }
+
+. (Join-Path $PSScriptRoot 'WindowsBridge.ps1')

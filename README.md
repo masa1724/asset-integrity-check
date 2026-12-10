@@ -240,6 +240,7 @@ flowchart LR
 | `Collect_SecondSshPassword` | 二段階SSHのLinux環境 | 可 | `''`（実行時入力） | 2段目のSSHパスワード。 | `'REPLACE_WITH_SECOND_SSH_PASSWORD'` |
 | `Collect_SqlcmdPath` | Linux環境 | 可 | `''`（自動検出） | 収集先Linuxで実行する `sqlcmd` の絶対パス。 | `'/opt/mssql-tools18/bin/sqlcmd'` |
 | `Collect_Glue` | Linux環境 | 可 | 未設定（点検対象外） | `JobNamesCommand` の標準出力からジョブ名を取得し、Glueのジョブ定義を収集。 | `IT1.example.psd1` の設定例を参照 |
+| `Collect_WinRm` | Windows環境 | 可 | 起動元でDBを収集 | WinRMによるDB収集。`Jump` は踏み台、`Target` は必要な場合に指定する2段目の収集先。 | [Windowsへの接続と認証](#windows-winrm) |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
 | --- | --- | --- | --- | --- |
@@ -475,9 +476,36 @@ DDL比較対象テーブル一覧は `2_Git資材の取得/実行.cmd` でGitの
 
 #### ■ 収集に使う設定ファイル
 
-収集時は `1_設定` にある2つの設定ファイルを使います。`LOCAL.psd1` で、各環境でそろえるDDL・DMLの対象と、内部まで比較するJAR・ZIPを指定します。`<環境ID>.psd1` で、その環境のDB・SSHの接続先と、FILE・S3の比較IDごとの収集起点を指定します。
+収集時は `1_設定` にある2つの設定ファイルを使います。`LOCAL.psd1` で、各環境でそろえるDDL・DMLの対象と、内部まで比較するJAR・ZIPを指定します。`<環境ID>.psd1` で、その環境のDB・WinRM・SSHの接続先と、FILE・S3の比較IDごとの収集起点を指定します。
 
 対象環境の設定ファイルが1つなら環境IDを自動選択し、複数ある場合は起動時に入力します。
+
+<a id="windows-winrm"></a>
+
+#### ■ Windowsへの接続と認証
+
+WinRMでDBを収集する場合は、起動元の `1_設定/<環境ID>.psd1` に `Collect_WinRm` を追加します。`Jump` だけを指定すると踏み台で、`Target` も指定すると踏み台を経由して2段目で `sqlcmd` を実行します。各接続に、その接続先のユーザー名とパスワードを使用します。Git管理対象外の実設定ファイルにパスワードを平文で記載します。
+
+```powershell
+Collect_WinRm = @{
+    Jump = @{
+        HostName = 'jump.example.com'
+        UserName = 'DOMAIN\jump_user'
+        Password = 'REPLACE_WITH_JUMP_PASSWORD'
+    }
+    Target = @{
+        HostName = 'target.example.com'
+        UserName = 'DOMAIN\collector'
+        Password = 'REPLACE_WITH_TARGET_PASSWORD'
+    }
+}
+```
+
+- `HostName` には各接続先のWindowsホスト名を指定します。起動元から踏み台、2段目を使う場合は踏み台から収集先へ、WinRMで接続できる必要があります。それぞれの接続先でWinRMのPowerShellリモート処理を有効にし、指定したアカウントに接続を許可します。
+- 標準はHTTPのTCP 5985です。HTTPSリスナーを使う接続先には `UseSSL = $true` を指定します。その場合の既定ポートはTCP 5986です。標準以外は `Port` を指定します。IPアドレス指定やワークグループなどでKerberos認証が使えない場合は、HTTPSまたはその区間の接続元で接続先を指定した `TrustedHosts` の設定が必要です。[Microsoft Learnの接続トラブルシューティング](https://learn.microsoft.com/ja-jp/powershell/module/microsoft.powershell.core/about/about_remote_troubleshooting?view=powershell-5.1)
+- `sqlcmd` は収集を実行するWindowsに用意し、WinRMセッションのPATHから利用できるようにします。SQL Serverの接続先と認証は `Common_DBServer`、`Common_DBName`、`Common_DBUser`、`Common_DBPassword` を使用します。Windows統合認証で別ホストのSQL Serverへ接続する場合は、DBへの認証に別途資格情報の委任が必要になることがあります。[Microsoft Learnの資格情報委任の説明](https://learn.microsoft.com/ja-jp/powershell/scripting/security/remoting/ps-remoting-second-hop)
+
+起動元で `4_環境情報の収集/実行.cmd` を実行すると、結果ZIPを取得し、SHA-256を照合したうえで同じPCの `4_環境情報の収集/outputs/<環境ID>/` に保存します。
 
 #### ■ Linuxへの接続と認証
 
@@ -554,12 +582,13 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
    | `LOCAL.psd1` | [比較レポート作成（Compare_）](#config-compare) | `Compare_ArchiveFiles`（内部も比較するJAR・ZIPのType・Id・Path。指定変更後は各環境で再収集） |
    | `<環境ID>.psd1` | [共通設定（Common_）](#config-common) | `Common_EnvironmentId`、`Common_Platform`、DB接続先・認証の `Common_DBServer`・`Common_DBName`・`Common_DBUser`・`Common_DBPassword`、必要に応じて `Common_DBTrustServerCertificate` |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | `Collect_FileRoots`、`Collect_S3Roots` の起点（対象外は `@{}`） |
+   | `<環境ID>.psd1` | [Windowsへの接続と認証](#windows-winrm) | WindowsでWinRMを使う場合は `Collect_WinRm` |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | Linuxでは `Collect_SshHost`、必要に応じて `Collect_SshUser` と `Collect_SshPort` |
    | `<環境ID>.psd1` | [環境情報の収集（Collect_）](#config-collect) | 二段階の場合は `Collect_SecondSshHost`、必要に応じて `Collect_SecondSshUser` と `Collect_SecondSshPort` |
 
 2. `LocalDb_SqlFiles.DDL` を指定している場合は、比較実行Windowsで `2_Git資材の取得/実行.cmd` を実行し、`1_設定/ddl-targets.json` を作成します。
 
-3. 対象環境の踏み台WindowsへRDPで入り、次の3フォルダを同じ親フォルダ配下にコピーします。Linux用も置き先は踏み台Windowsです。`1_設定` にはLOCALと対象環境のconfig、DDLのSQLを指定した場合は `ddl-targets.json` を含め、各 `scripts` 配下をすべてコピーします。LOCALに記載したDB接続先・認証情報・Git URLもそのまま配置されますが、環境収集でLOCALから参照するのはDDL・DMLの対象、JAR・ZIPの指定と `PlanId` の計算に使うLOCAL側の比較IDです。LOCALのDB・Gitには接続しません。`4_環境情報の収集/outputs` にある過去の収集結果はコピー対象外です。
+3. WindowsでWinRMを使う場合は、踏み台へWinRM接続できる起動元PCで手順4へ進みます。踏み台Windowsでツールを起動する場合は、次の3フォルダをそのPCの同じ親フォルダ配下にコピーします。`1_設定` にはLOCALと対象環境のconfig、DDLのSQLを指定した場合は `ddl-targets.json` を含め、各 `scripts` 配下をすべてコピーします。LOCALに記載したDB接続先・認証情報・Git URLもそのまま配置されますが、環境収集でLOCALから参照するのはDDL・DMLの対象、JAR・ZIPの指定と `PlanId` の計算に使うLOCAL側の比較IDです。LOCALのDB・Gitには接続しません。`4_環境情報の収集/outputs` にある過去の収集結果はコピー対象外です。
 
    ```text
    配置先の任意フォルダ/
@@ -586,9 +615,9 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 
    DDL・DMLの収集SQLは、XMLの参照などに必要な `QUOTED_IDENTIFIER` を収集時の接続内で有効にします。
 
-5. SUCCESSが表示され、**踏み台Windows上**の `4_環境情報の収集/outputs/<環境ID>/` に今回の収集アーカイブ（ZIP／tar.gz）が出力されたことを確認します。再実行すると日時付きで別ファイルが増えます。`.partial` は未確定のファイルのため、比較に使用しません。
+5. SUCCESSが表示され、**ツールを起動したPC**の `4_環境情報の収集/outputs/<環境ID>/` に今回の収集アーカイブ（ZIP／tar.gz）が出力されたことを確認します。再実行すると日時付きで別ファイルが増えます。`.partial` は未確定のファイルのため、比較に使用しません。
 
-6. 今回使用するアーカイブ1つを、**比較実行Windows上**の `4_環境情報の収集/outputs/<環境ID>/` へコピーします。比較側のこのフォルダには1環境につき1つだけ配置し、以前のアーカイブは必要に応じて別の場所へ保管します。複数あると5はエラーになります。配置後は[5_比較レポート作成](#compare)を実行します。
+6. 別のPCで収集した場合は、今回使用するアーカイブを **比較実行Windows上**の `4_環境情報の収集/outputs/<環境ID>/` へコピーします。比較実行WindowsからWinRMで収集した場合は、取得済みの結果を使って[5_比較レポート作成](#compare)を実行します。
 
 ### モジュール構成
 
@@ -599,6 +628,7 @@ S3の起点は末尾に `/` を付けます。収集範囲内に実在する0byt
 | `4_環境情報の収集/scripts/3_FILE/collect-files.sh` | 配置先から相対パス・ハッシュ・指定テキストの本文を取得 |
 | `4_環境情報の収集/scripts/4_S3/collect-s3.sh` | オブジェクトと0byte・末尾/マーカーを取得 |
 | `4_環境情報の収集/scripts/5_共通処理/CollectionCommon.ps1` | config選択、共通SQL生成の呼び出し、Windows実行、ZIP化 |
+| `4_環境情報の収集/scripts/5_共通処理/WindowsBridge.ps1` | WinRMでのWindows収集、結果ZIPの取得と検証 |
 | `6_共通処理/scripts/DdlTableSelection.ps1` | configと生成済みのDDL対象一覧を照合し、Gitへ接続せずに対象テーブルを決定 |
 | `6_共通処理/scripts/Common.ps1` | configの読み込み、DB認証、sqlcmd実行、ハッシュ計算、ZIP出力 |
 | `6_共通処理/scripts/Paths.ps1` | 出力先の解決と共通収集範囲の識別ハッシュ生成 |
@@ -996,6 +1026,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scr
 ```
 
 模擬SSH・SFTPで、直接接続と二段階接続のパスワード出し分け、正常な送受信、転送中断・ハッシュ不一致・削除未確認で収集結果が確定しないことを検証します。
+
+Windows収集では、模擬WinRMで1段・2段の接続とZIPの取得、破損時の出力と一時ファイルの削除を確認できます。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File './7_開発・検証/scripts/1_テスト/winrm-collection.ps1'
+```
 
 #### ■ DBエクスポートの検証
 

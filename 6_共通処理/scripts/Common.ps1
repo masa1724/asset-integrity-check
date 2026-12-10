@@ -96,8 +96,7 @@ function Get-ConfigKeyMap {
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
         SshHost='Collect_SshHost';SshPort='Collect_SshPort';SshUser='Collect_SshUser';SshPassword='Collect_SshPassword'
         SecondSshHost='Collect_SecondSshHost';SecondSshPort='Collect_SecondSshPort';SecondSshUser='Collect_SecondSshUser';SecondSshPassword='Collect_SecondSshPassword'
-        # Old collection keys remain readable when users update an existing config.
-        TeraTermPath='Collect_TeraTermPath';SshPrompt='Collect_SshPrompt';SecondSshPrompt='Collect_SecondSshPrompt'
+        WinRm='Collect_WinRm'
         CollectLocal='Compare_CollectLocal';FileSets='Compare_FileSets';S3Sets='Compare_S3Sets'
         # Accept this old key so existing configurations remain readable.
         DiffMaxLines='Compare_DiffMaxLines'

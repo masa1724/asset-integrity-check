@@ -15,6 +15,20 @@
     Common_DBTrustServerCertificate = $false
 
     # ===== 4_環境情報の収集（Collect_） =====
+    # WinRM経由でWindowsのDBを収集する場合に設定します。Targetは踏み台で直接収集する場合は省略します。
+    # Collect_WinRm = @{
+    #     Jump = @{
+    #         HostName = 'jump.example.com'
+    #         UserName = 'DOMAIN\jump_user'
+    #         Password = 'REPLACE_WITH_JUMP_PASSWORD'
+    #     }
+    #     Target = @{
+    #         HostName = 'target.example.com'
+    #         UserName = 'DOMAIN\collector'
+    #         Password = 'REPLACE_WITH_TARGET_PASSWORD'
+    #     }
+    # }
+    # HTTPSリスナーには接続先ごとに UseSSL = $true を指定します。標準以外のポートでは Port も指定します。
     # 空の起点は点検対象外です。Windows収集はDBのみです。
     Collect_FileRoots = @{}
     Collect_S3Roots = @{}
