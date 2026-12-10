@@ -69,6 +69,20 @@ function Resolve-DmlTableSettings($Tables,$Schemas) {
     }
     return $resolved.ToArray()
 }
+function Resolve-TextExtensions($Value,[string]$Setting='Collect_TextExtensions') {
+    if($Value -isnot [array]){throw "$Setting は拡張子の配列で指定してください。"}
+    $extensions=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($item in $Value){
+        if($item -isnot [string] -or $item -cnotmatch '\A\.?[a-zA-Z0-9][a-zA-Z0-9_-]*\z'){
+            throw "$Setting に無効な拡張子があります。拡張子は properties または .properties の形式で指定してください。"
+        }
+        $extension=$item.TrimStart('.').ToLowerInvariant()
+        if($extension -cin @('class','jar','zip')){throw "$Setting に $extension は指定できません。JAR・ZIPの内部を確認するには Compare_ArchiveFiles を使ってください。"}
+        [void]$extensions.Add($extension)
+    }
+    $sorted=[string[]]@($extensions);[Array]::Sort($sorted,[StringComparer]::Ordinal)
+    return $sorted
+}
 function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
     if($Config.Contains('Name')){
         $role=if($Config.Name -ceq 'LOCAL'){'Reference'}else{'Target'}
@@ -99,6 +113,10 @@ function Normalize-EnvironmentConfig([Collections.IDictionary]$Config) {
         }
     }
     if($Config.Contains('DmlTables')){$Config.DmlTables=@(Resolve-DmlTableSettings $Config.DmlTables $Config['Schemas'])}
+    if($Config.Contains('TextExtensions')){
+        if($Config['Name'] -cne 'LOCAL'){throw 'Collect_TextExtensions は LOCAL.psd1 に指定してください。'}
+        $Config.TextExtensions=@(Resolve-TextExtensions $Config.TextExtensions)
+    }
     if(-not $Config.Contains('DatabaseCollation')){$Config.DatabaseCollation=''}
     if(-not $Config.Contains('TrustServerCertificate')){$Config.TrustServerCertificate=$false}
     if($Config.TrustServerCertificate -isnot [bool]){throw 'Common_DBTrustServerCertificate は $true または $false を指定してください。'}

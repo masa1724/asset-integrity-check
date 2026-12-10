@@ -33,7 +33,7 @@ function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true,$Directo
     $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
     return $sorted
 }
-function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{},[string[]]$Include=@(),$Directories=$null) {
+function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{},[string[]]$Include=@(),$Directories=$null,[string[]]$TextExtensions) {
     Write-TaskProgress 'ファイル収集' ("ファイル一覧を取得しています: {0}" -f $Directory)
     $paths=@(Get-FolderAssetPaths $Directory $Recursive $Directories)
     $prefix=$Directory.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
@@ -78,7 +78,7 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
         $body=$null
         $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         try {
-            if ((Test-TextAsset $within) -or (Test-TextAsset $logical) -or $within -cin $BodyPaths -or $logical -cin $BodyPaths) {
+            if ((Test-TextAsset $within $TextExtensions) -or (Test-TextAsset $logical $TextExtensions) -or $within -cin $BodyPaths -or $logical -cin $BodyPaths) {
                 $buffer=New-Object IO.MemoryStream
                 try { $stream.CopyTo($buffer); $body=$buffer.ToArray() } finally { $buffer.Dispose() }
                 $hash=Get-BytesSha $body

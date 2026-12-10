@@ -62,6 +62,10 @@
     Collect_DmlTables = @(
         @{ Table='CodeMaster'; ExcludeColumns=@('UpdatedAt', 'UpdatedBy') }
     )
+    # .txt を含め、本文を取得する拡張子をすべて列挙します。省略または空配列ならハッシュのみです。
+    # 'txt' で .txt、.TXT、.txT のどれも対象になります。
+    # 通常ファイルと、Compare_ArchiveFiles で指定したJAR・ZIPの内部に適用します。
+    # Collect_TextExtensions = @('properties', 'sh', 'json', 'py', 'txt', 'conf', 'env')
 
     # ===== 5_比較レポート作成（Compare_） =====
     # キーが比較ID。値はconfig起点のフォルダパス、または絶対パス。
@@ -114,6 +118,7 @@
     #     @{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$false }
     # )
     # 許容差分は各環境の実際の文字列を指定します。通常ファイルの Path は起点からの相対パスです。
+    # 差分許容に使うファイルの拡張子は Collect_TextExtensions に指定します。
     # Compare_AllowedDifferences = @(
     #     @{
     #         Type = 'FILE'

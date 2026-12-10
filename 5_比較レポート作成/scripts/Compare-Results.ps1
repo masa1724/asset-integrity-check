@@ -34,15 +34,17 @@ try {
     $selectedResults=@(Select-LatestEnvironmentResults $Results $Environment $known)
     if(-not $selectedResults.Count){throw '選択した環境の収集結果ファイルがありません。'}
     $archiveSpecs=@();$archiveOwners=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-    $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan=''
+    $localConfigPath=Join-Path $ConfigDirectory 'LOCAL.psd1';$localConfig=$null;$expectedArchivePlan='';$textExtensions=@()
     if(Test-Path -LiteralPath $localConfigPath){
         $localConfig=Import-EnvironmentConfigData $localConfigPath;$archiveSpecs=@(Get-ArchiveFileSpecs $localConfig)
-        $expectedArchivePlan=Get-CollectionPlanId (Get-InspectionPlan $localConfig $ConfigDirectory)
+        $inspectionPlan=Get-InspectionPlan $localConfig $ConfigDirectory
+        $expectedArchivePlan=Get-CollectionPlanId $inspectionPlan
+        if($inspectionPlan.ContainsKey('TextExtensions')){$textExtensions=$inspectionPlan.TextExtensions}
         foreach($spec in $archiveSpecs){$archiveOwners.Add(($spec.Kind+'|'+(Get-HexKey $spec.Name)),$spec)}
     }
     $allowedDifferences=Get-AllowedDifferenceRules $localConfig $known $archiveSpecs
     $profilePolicies=@{};foreach($profile in $profiles){$profilePolicies[$profile.Name]=Get-EnvironmentAssetPolicies $profile.Config}
-    $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs
+    $releasePlan=Get-AssetReleasePlan $localConfig $archiveSpecs $textExtensions
     $localAliases=Get-ReferenceAssetAliases $localConfig
     $expectedMarkers=Get-ExpectedS3Markers $localConfig
     foreach($mapping in $releasePlan.Mappings){
@@ -85,7 +87,11 @@ try {
         if($refMeta.Environment -cne 'LOCAL'){throw 'ローカルの収集結果の環境IDには LOCAL を指定してください。'}
         $capturedReleaseRules=if($refMeta.PSObject.Properties['ReleaseRulesSHA256']){$refMeta.ReleaseRulesSHA256}else{''}
         if(($capturedReleaseRules -or $releasePlan.HasAliases -or $releasePlan.SelectionRoots.Count) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'LOCALを収集した後に Exclude、PathMapping、PathAliases の設定が変更されています（Includeによる選択も含む）。LOCALを再収集してください。'}
-        $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources $localAliases
+        $bodySources=$releasePlan.BodySources
+        if(-not $refMeta.PSObject.Properties['TextExtensions'] -and $releasePlan.Mappings.Count){
+            $bodySources=(Get-AssetReleasePlan $localConfig $archiveSpecs @(Get-SnapshotTextExtensions $refMeta)).BodySources
+        }
+        $refSnapshot=Read-SnapshotRecords $document.RecordLines $bodySources $localAliases -Metadata $refMeta
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
         foreach($record in $refSnapshot.Records.Where({$_.Kind -ceq 'R'})){
             $key='R|'+$record.Key
@@ -98,7 +104,7 @@ try {
         }
         Convert-SnapshotAssetAliases $refSnapshot $localAliases 'LOCAL'
         if($localConfig){Set-ExpectedS3Markers $refSnapshot $expectedMarkers}
-        $refSnapshot=Expand-SnapshotArchives $refSnapshot $releasePlan.ReferenceArchives $true
+        $refSnapshot=Expand-SnapshotArchives $refSnapshot $releasePlan.ReferenceArchives $true -TextExtensions $textExtensions
         $rawReference=Get-SnapshotAssets $refSnapshot
         foreach($key in $rawReference.Keys){
             $asset=$rawReference[$key];$owner=Get-ReleaseAssetOwner $key $asset
@@ -134,7 +140,7 @@ try {
             throw "選択後に収集結果ファイルが変更されました: $path"
         }
         $currentPlan=$document.Metadata.PlanId
-        if($expectedArchivePlan -and $expectedArchivePlan -cne $currentPlan){throw '収集設定が変更されています。現在のスキーマ・テーブル・比較ID・Compare_ArchiveFiles の設定で再収集してください。'}
+        if($expectedArchivePlan -and $expectedArchivePlan -cne $currentPlan){throw '収集設定が変更されています。現在のスキーマ・テーブル・比較ID・Compare_ArchiveFiles・Collect_TextExtensions の設定で再収集してください。'}
         if($planId -and $planId -cne $currentPlan){throw '収集条件が一致しません。同じスキーマ・テーブル・比較IDの設定で再収集してください。'};$planId=$currentPlan
         $timestamp=$document.Metadata.CollectedUTC
         $scopes=$document.Metadata.Scopes;$profile=@($profiles|Where-Object{$_.Name -ceq $name})[0]
@@ -143,7 +149,7 @@ try {
         [IO.File]::WriteAllBytes((Join-Path $snapshotDirectory ($name+'_snapshot.txt')),$archiveBytes)
         $archiveBytes=$null
         $configuredPolicies=$profilePolicies[$name]
-        $snapshot=Read-SnapshotRecords $document.RecordLines -AssetPolicies $configuredPolicies
+        $snapshot=Read-SnapshotRecords $document.RecordLines -AssetPolicies $configuredPolicies -Metadata $document.Metadata
         $policies=Get-SnapshotAssetPolicies $snapshot
         Assert-SnapshotAssetPolicies $policies $configuredPolicies $name
         foreach($record in $snapshot.Records){
@@ -155,7 +161,7 @@ try {
         Convert-SnapshotAssetAliases $snapshot $configuredPolicies $name
         $modifiedTimes=$snapshot.ModifiedTimes
         Write-TaskProgress '収集結果の読込' ("{0}: JAR・ZIPの内部ファイルを確認しています" -f $name) $resultNumber $selectedResults.Count
-        $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs
+        $snapshot=Expand-SnapshotArchives $snapshot $archiveSpecs -TextExtensions $textExtensions
         $snapshots[$name]=[pscustomobject]@{Timestamp=$timestamp;Scopes=$scopes;Snapshot=$snapshot;Policies=$configuredPolicies;ModifiedTimes=$modifiedTimes;FileDirectoriesCollected=$fileDirectoriesCollected};$assets[$name]=Get-SnapshotAssets $snapshot
         $inputs+=@(Get-InputInformation $snapshot $profile.Name)
         Write-CollectionDestinationWarnings $snapshot $profile.Config
@@ -324,7 +330,7 @@ try {
     }
     $eclipseFolder=if($localConfig){$localConfig['EclipseFolder']}
     Write-TaskProgress '比較レポート作成' '変更箇所の詳細を作成しています' 5 7
-    $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory -AllowedDifferences $allowedDifferences
+    $details=New-DifferenceReport $rows $detailSources $stagingDirectory -EclipseFolder $eclipseFolder -ConfigDirectory $ConfigDirectory -AllowedDifferences $allowedDifferences -TextExtensions $textExtensions
     $different=$rows.Where({$_.Status -ceq '不一致'},'First').Count -gt 0
     $reportInputs=Get-ComparisonInputs $inputs $profiles $snapshots $profilePolicies $refMeta $localConfig
     $reportInputs.PathMappingRows=@(foreach($mapping in ($releasePlan.Mappings|Where-Object{$_.Environment -cin $Environment}|Sort-Object Kind,Id,Environment,To)){

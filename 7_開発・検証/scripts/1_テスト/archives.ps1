@@ -41,6 +41,7 @@ $legacyPlan=@{Schemas=@($local.Schemas);DmlTables=@($local.DmlTables);FileSetIds
 if((Get-CollectionPlanId (Get-InspectionPlan $noArchives)) -cne (Get-CollectionPlanId $legacyPlan)){throw 'Archive-free configurations changed the existing collection plan identity.'}
 $toggled=$local.Clone();$toggled.ArchiveFiles=@(foreach($spec in $local.ArchiveFiles){$copy=$spec.Clone();$copy.UseReference=-not $copy.UseReference;$copy})
 if((Get-CollectionPlanId (Get-InspectionPlan $toggled)) -cne (Get-CollectionPlanId (Get-InspectionPlan $local))){throw 'Comparison-only UseReference settings require unnecessary target recollection.'}
+$local.TextExtensions=@('sh','json','py','txt','conf','env')
 $javac=Get-Command 'javac.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $testCfr=$false
 try{
@@ -89,7 +90,7 @@ function Save-TestResult([string]$Name,[switch]$OmitBodies){
         $folder=if($kind -eq 'F'){$targets[$Name].Files}else{$targets[$Name].S3}
         $id=if($kind -eq 'F'){'app'}else{'assets'}
         $paths=@($specs|Where-Object{$_.Kind -ceq $kind}|ForEach-Object{$_.Path})
-        foreach($file in @(Get-FolderAssets $folder $paths)){
+        foreach($file in @(Get-FolderAssets $folder $paths -TextExtensions $local.TextExtensions)){
             $key=Get-HexKey ($id+'/'+$file.Within);$records.Add($kind+'|'+$key+'|'+$file.SHA256)
             if(-not $OmitBodies -and $null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $kind $key $file.SHA256 $file.Body))}
         }
@@ -296,8 +297,8 @@ if(Test-Path -LiteralPath $Bash){
         }
         $archive=Invoke-LinuxArchiveFixture 'linux-session'
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
-        $snapshot=Read-SnapshotRecords $document.RecordLines
-        $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs)
+        $snapshot=Read-SnapshotRecords $document.RecordLines -Metadata $document.Metadata
+        $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs -TextExtensions $local.TextExtensions)
         if(@($expanded.Values|Where-Object{$_.Name -like '*!*'}).Count -ne 9){throw 'Linux FILE/S3 archive bodies were not captured.'}
         [void](Test-ArchiveComparison 'linux-collection' 0 -Files @($archive,$it2))
         Write-Host 'PASS: Linux collects selected FILE/S3 archive bodies using only existing tools and cleans up'
@@ -335,7 +336,7 @@ exec /usr/bin/cp "$@"
 '@
         $permissionArchive=Invoke-LinuxArchiveFixture 'linux-permissions'
         $permissionCapture=Read-SnapshotDocument (Read-ArchiveSnapshot $permissionArchive)
-        $permissionRecords=Read-SnapshotRecords $permissionCapture.RecordLines
+        $permissionRecords=Read-SnapshotRecords $permissionCapture.RecordLines -Metadata $permissionCapture.Metadata
         $failed=@($permissionRecords.Records | Where-Object {$_.PSObject.Properties['CollectionError']})
         $later=$permissionRecords.Records | Where-Object Name -CEQ 'app/zz-after.txt'
         if(($failed.Name -join ',') -cne 'app/denied.txt,app/service.jar' -or

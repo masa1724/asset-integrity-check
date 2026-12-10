@@ -16,6 +16,9 @@ environment=${1:?環境IDを指定してください（例 IT1）}
 [[ $environment =~ ^[A-Za-z][A-Za-z0-9_-]*$ && $environment != LOCAL ]]
 source "./config/$environment.env"
 [[ $ENV_NAME == "$environment" ]]
+for extension in "${TEXT_EXTENSIONS[@]-}"; do
+    [[ -z $extension || $extension =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+done
 sqlcmd_bin=${COLLECT_SQLCMD_PATH:-}
 if [[ -n $sqlcmd_bin ]]; then
     if [[ $sqlcmd_bin != /* || ! -f $sqlcmd_bin || ! -x $sqlcmd_bin ]]; then
@@ -75,7 +78,13 @@ esac
 unset SQLCMDINI
 hexkey() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
 hashfile() { sha256sum < "$1" | cut -d' ' -f1 | tr 'a-f' 'A-F'; }
-is_text() { case "${1,,}" in *.sh|*.json|*.py|*.txt|*.conf|*.env) return 0;; *) return 1;; esac; }
+is_text() {
+    local name=${1,,} extension
+    for extension in "${TEXT_EXTENSIONS[@]-}"; do
+        [[ -n $extension && $name == *."$extension" ]] && return 0
+    done
+    return 1
+}
 is_excluded() {
     local kind=$1 id=$2 relative=$3 entry
     local paths="${kind}_EXCLUDE_PATHS_${id}[@]" trees="${kind}_EXCLUDE_TREES_${id}[@]"
@@ -182,6 +191,14 @@ IFS=, read -r -a scope_names <<< "$scopes"
     if [[ ,$scopes, == *,files,* ]]; then
         printf '  "FileDirectoriesCollected": true,\n'
     fi
+    printf '  "TextExtensions": ['
+    separator=''
+    for extension in "${TEXT_EXTENSIONS[@]-}"; do
+        [[ -n $extension ]] || continue
+        printf '%s"%s"' "$separator" "$extension"
+        separator=', '
+    done
+    printf '],\n'
     printf '  "CollectedUTC": "%s"\n' "$collected_utc"
     printf '%s\n' '}' '---' 'V|2'
     cat scripts/common/input.records

@@ -228,6 +228,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | `Collect_Schemas` | LOCAL | 不可 | — | DDL収集対象のスキーマ名。1件以上指定。※4 | `@('dbo')` |
 | `Collect_DmlTables` | LOCAL | 不可 | — | 登録済みデータを収集するテーブルの配列。1件以上指定。※4 | 下表の項目を持つ連想配列を `@(...)` に列挙 |
+| `Collect_TextExtensions` | LOCAL | 可 | `@()`（ハッシュのみ） | 本文を保持する拡張子をすべて列挙する。FILE・S3のファイルと、比較対象のJAR・ZIP内部に共通で適用。先頭のドットは省略でき、`'txt'` で `.txt`・`.TXT`・`.txT` が対象になる。 | `@('txt', 'properties', 'conf')` |
 | `Collect_FileRoots` | 対象環境 | 可 | `@{}`（対象外） | 各Linux環境でファイルとフォルダを収集する起点。比較IDごとにLinuxの絶対パスを指定。※5・※6 | `@{ app=@{ Path='/opt/app'; Recursive=$false } }` |
 | `Collect_S3Roots` | 対象環境 | 可 | `@{}`（対象外） | 比較IDをキーにしたS3起点。URI末尾に `/` を付ける。※5・※6 | `@{ assets=@{ Path='s3://example-it1/assets/'; Recursive=$false } }` |
 | `Collect_SshHost` | Linux環境 | 不可 | — | 1段目SSH接続先。二段階SSHでは中継Linuxを指定。ホスト名またはIPアドレスで記載。 | `'it1.example.internal'`、`'gateway.example.internal'` |
@@ -442,7 +443,7 @@ DB最新化記録には、実際に適用したSQLファイルのパスが適用
 | DB(DDL) | テーブル | 列・型・NULL可否・既定値・計算列、主キー・一意制約・CHECK制約・外部キー制約、インデックス等の構造化定義。外部キーは参照先スキーマ・テーブル、列の対応と順序、更新・削除時の動作、有効・信頼状態も含む |
 | DB(DDL) | シーケンス | 型・開始値・増分・最小値・最大値・循環・キャッシュ設定。シーケンスごとに独立した資材として収集 |
 | DB(DML) | 指定テーブル | `IncludeColumns` と `ExcludeColumns` を適用した列の全登録行。行順に依存せず、重複行の件数も比較 |
-| FILE・S3 | 指定起点配下のファイル・オブジェクト | 相対パス・内容のSHA-256と、FILEの最終更新日時またはS3の `LastModified`。拡張子が `sh,json,py,txt,conf,env` のものは本文も保持。指定アーカイブ以外のバイナリはハッシュで比較 |
+| FILE・S3 | 指定起点配下のファイル・オブジェクト | 相対パス・内容のSHA-256と、FILEの最終更新日時またはS3の `LastModified`。`Collect_TextExtensions` で指定した拡張子の本文と、`Compare_ArchiveFiles` で指定したJAR・ZIPの本体も保持 |
 | FILE | Linuxの収集起点配下のフォルダ | 空フォルダを含むフォルダの相対パス。Gitの配布予定または同じ比較IDの収集先Linux間で有無を照合 |
 | FILE・S3 | `Compare_ArchiveFiles` で指定したJAR・ZIP | 内部比較用にアーカイブ本体のバイト列も保持。Linuxでは展開せず、比較実行Windowsで内部を読み取る |
 | S3 | 0byte・末尾 `/` オブジェクト | 実在するオブジェクトの相対パス・ハッシュ・`LastModified`。通常ファイルとは別に存在を比較 |
@@ -476,7 +477,7 @@ DDL比較対象テーブル一覧は `2_Git資材の取得/実行.cmd` でGitの
 
 #### ■ 収集に使う設定ファイル
 
-収集時は `1_設定` にある2つの設定ファイルを使います。`LOCAL.psd1` で、各環境でそろえるDDL・DMLの対象と、内部まで比較するJAR・ZIPを指定します。`<環境ID>.psd1` で、その環境のDB・WinRM・SSHの接続先と、FILE・S3の比較IDごとの収集起点を指定します。
+収集時は `1_設定` にある2つの設定ファイルを使います。`LOCAL.psd1` で、各環境でそろえるDDL・DMLの対象、本文を収集する拡張子、内部まで比較するJAR・ZIPを指定します。`<環境ID>.psd1` で、その環境のDB・WinRM・SSHの接続先と、FILE・S3の比較IDごとの収集起点を指定します。
 
 対象環境の設定ファイルが1つなら環境IDを自動選択し、複数ある場合は起動時に入力します。
 
@@ -721,6 +722,8 @@ Git側の比較IDを収集していない場合や、Git側の起点が `Recursi
 
 収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較ID、`PathAliases`、IncludeやExcludeを変更した場合は、その環境を収集し直してください。LOCALの比較設定やJAR・ZIP内部のInclude・Excludeだけを変更した場合は、対象環境の収集結果を再利用できます。
 
+`Collect_TextExtensions` の変更も収集条件に反映されます。`.properties` に加えて従来のテキストファイルも本文を確認する場合は、`@('properties', 'sh', 'json', 'py', 'txt', 'conf', 'env')` を設定します。
+
 収集結果に記録されたDBの接続先・DB名、FILEの起点、S3のバケット・プレフィックスが、比較時の環境設定と異なる場合は、コマンドウィンドウに対象環境、設定項目、収集時と現在の値を表示します。比較は配置済みの収集結果で続けます。現在の接続先や起点を点検する場合は、その環境を再収集してください。
 
 <a id="release-paths"></a>
@@ -834,11 +837,11 @@ S3の通常ファイルは `aws s3 cp --recursive` で比較IDごとに一括ダ
 
 #### ■ JAR・ZIPの内部比較
 
-`LOCAL.psd1` の `Compare_ArchiveFiles` に指定したJAR・ZIPは、本体の有無と、展開した内部ファイルの相対パス・SHA-256を照合します。本体のSHA-256は参考値として表示します。内部ファイルは `app/lib/app.jar!/conf/app.json` のように別行に表示し、追加・欠落・内容変更を不一致と判定します。`sh,json,py,txt,conf,env` の本文は差分詳細へ表示します。
+`LOCAL.psd1` の `Compare_ArchiveFiles` に指定したJAR・ZIPは、本体の有無と、展開した内部ファイルの相対パス・SHA-256を照合します。本体のSHA-256は参考値として表示します。内部ファイルは `app/lib/app.jar!/conf/app.properties` のように別行に表示し、追加・欠落・内容変更を不一致と判定します。`Collect_TextExtensions` に指定した拡張子の本文は差分詳細へ表示します。
 
 ##### ▸ JAR内のクラスの逆コンパイル
 
-JAR内で差分がある `.class` は、比較実行WindowsのEclipseに入っている Enhanced Class Decompiler 同梱のCFRをコマンドラインで実行し、Javaコードに復元します。差分を表示するHTMLから比較基準側と比較先側それぞれのJavaコードの全文を開けます。[Enhanced Class Decompiler](https://ecd-plugin.github.io/)
+`Compare_ArchiveFiles` に指定したJAR内で差分がある `.class` は、比較実行WindowsのEclipseに入っている Enhanced Class Decompiler 同梱のCFRをコマンドラインで実行し、Javaコードに復元します。`.class` にも内部パスのInclude・Excludeが適用されます。差分を表示するHTMLから比較基準側と比較先側それぞれのJavaコードの全文を開けます。[Enhanced Class Decompiler](https://ecd-plugin.github.io/)
 
 比較実行WindowsのEclipseに Enhanced Class Decompiler のCFRを入れ、必要に応じて `Compare_EclipseFolder` を設定します。CLIは `eclipse.ini` の `-vm`、`JAVA_HOME`、`PATH` の順で利用できる `java.exe` を探します。CFRを実行できない場合は、差分詳細に原因を表示します。一致判定には `.class` のSHA-256を使い、復元したコードが同じでもハッシュが違えば不一致です。収集済みのJARを使うため、CFRの導入や設定変更後はレポートを作り直すだけで反映できます。
 

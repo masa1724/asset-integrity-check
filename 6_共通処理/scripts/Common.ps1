@@ -45,7 +45,10 @@ function Invoke-CheckSql([string]$Query, [string]$Server, [string]$Database, [st
         return $lines
     } finally { Remove-Item -LiteralPath $tmp, $out -Force -ErrorAction SilentlyContinue }
 }
-function Test-TextAsset([string]$Name) { $Name -match '(?i)\.(sh|json|py|txt|conf|env)\z' }
+function Test-TextAsset([string]$Name,[string[]]$Extensions) {
+    $dot=$Name.LastIndexOf('.')
+    return $dot -ge 0 -and $Name.Substring($dot+1).ToLowerInvariant() -cin $Extensions
+}
 function Get-BodyRecords([string]$Kind, [string]$Key, [string]$Hash, [byte[]]$Bytes) {
     $hex = [BitConverter]::ToString($Bytes).Replace('-','')
     $sequence=1
@@ -91,7 +94,7 @@ function Get-ConfigKeyMap {
         TrustServerCertificate='Common_DBTrustServerCertificate'
         GitSources='Git_Sources'
         GitRoot='LocalDb_SqlGitRoot';DatabaseCollation='LocalDb_Collation';UpdateScripts='LocalDb_SqlFiles'
-        Schemas='Collect_Schemas';DmlTables='Collect_DmlTables'
+        Schemas='Collect_Schemas';DmlTables='Collect_DmlTables';TextExtensions='Collect_TextExtensions'
         SqlcmdPath='Collect_SqlcmdPath';Glue='Collect_Glue'
         CollectFILE='Collect_FileEnabled';CollectS3='Collect_S3Enabled';FileRoots='Collect_FileRoots';S3Roots='Collect_S3Roots'
         SshHost='Collect_SshHost';SshPort='Collect_SshPort';SshUser='Collect_SshUser';SshPassword='Collect_SshPassword'

@@ -24,6 +24,7 @@
     $s3Ids=@($Info.S3Roots.Keys | Sort-Object)
     $lines+='FILE_IDS=('+(@($fileIds|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
     $lines+='S3_IDS=('+(@($s3Ids|ForEach-Object{Quote-Sh $_}) -join ' ')+')'
+    $lines+='TEXT_EXTENSIONS=('+(@($Context.Plan['TextExtensions'] | Where-Object {$_} | ForEach-Object {Quote-Sh $_}) -join ' ')+')'
     $archiveSpecs=if($Context.Plan.ContainsKey('ArchiveFiles')){@($Context.Plan.ArchiveFiles)}else{@()}
     foreach($kind in @('FILE','S3')){
         $names=@($archiveSpecs|Where-Object{$_.Type -ceq $kind}|ForEach-Object{Quote-Sh ($_.Id+'/'+$_.Path)})

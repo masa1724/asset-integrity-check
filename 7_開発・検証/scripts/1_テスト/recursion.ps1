@@ -72,7 +72,7 @@ function Collect-TestResult([string]$Name,[switch]$HeadFailure,[switch]$ListingC
         $archive=Join-Path $output ($Name+'.tar.gz')
         [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
-        $snapshots[$Name]=Read-SnapshotRecords $document.RecordLines
+        $snapshots[$Name]=Read-SnapshotRecords $document.RecordLines -Metadata $document.Metadata
         return $archive
     }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_HEAD_ERROR=$null;$env:TEST_S3_LIST_CHANGED=$null}
 }

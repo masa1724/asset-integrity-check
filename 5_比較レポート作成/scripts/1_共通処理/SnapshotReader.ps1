@@ -145,7 +145,15 @@ function Read-SnapshotDocument([string[]]$Lines) {
     [Array]::Copy($Lines,$recordStart,$records,0,$records.Length)
     return [pscustomobject]@{Metadata=$metadata;RecordLines=$records}
 }
-function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPolicies) {
+function Get-SnapshotTextExtensions($Metadata) {
+    if($Metadata -and $Metadata.PSObject.Properties['TextExtensions']){
+        return (Resolve-TextExtensions $Metadata.TextExtensions '収集結果の TextExtensions')
+    }
+    # Snapshots created before this setting always collected these extensions.
+    return @('sh','json','py','txt','conf','env')
+}
+function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPolicies,$Metadata) {
+    $textExtensions=@(Get-SnapshotTextExtensions $Metadata)
     $records=New-Object 'Collections.Generic.List[object]'
     $byIdentity=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -210,7 +218,7 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
             $scope=if($r.Kind -ceq 'F'){'files'}else{'s3'}
             $logical=Get-AssetLogicalName $AssetPolicies $scope $r.Name
         }
-        $textAsset=(Test-TextAsset $r.Name) -or (Test-TextAsset $logical)
+        $textAsset=(Test-TextAsset $r.Name $textExtensions) -or (Test-TextAsset $logical $textExtensions)
         $required=$r.Kind -in @('D','M','T','L','I','G') -or ($r.Kind -in @('F','S') -and $textAsset)
         $body=$byIdentity[$r.Identity].Body
         if ($required -and $null -eq $body) { throw "必要な本文がありません: $($r.Name)" }

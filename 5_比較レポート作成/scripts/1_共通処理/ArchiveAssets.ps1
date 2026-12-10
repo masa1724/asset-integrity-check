@@ -1,4 +1,4 @@
-﻿function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSource=$false) {
+﻿function Expand-SnapshotArchives($Snapshot,[object[]]$Specs,[bool]$ReferenceSource=$false,[string[]]$TextExtensions) {
     $errors=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
     $Snapshot | Add-Member -NotePropertyName ArchiveErrors -NotePropertyValue $errors -Force
     if(-not $Specs.Count){return $Snapshot}
@@ -47,7 +47,7 @@
                 $total+=$entry.Length
                 if($total -gt 536870912L){throw 'アーカイブの展開後の合計が 512 MiB を超えています。'}
                 $input=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create();$bodyStream=$null
-                $text=Test-TextAsset $name
+                $text=Test-TextAsset $name $TextExtensions
                 if($text){$bodyStream=New-Object IO.MemoryStream}
                 try{
                     $buffer=New-Object byte[] 65536;$length=0L

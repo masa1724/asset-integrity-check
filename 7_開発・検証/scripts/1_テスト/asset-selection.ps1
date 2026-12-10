@@ -24,7 +24,7 @@ function Write-Asset([string]$Base,[string]$Relative,[string]$Content,[switch]$A
     if(-not $Archive){Write-Utf8 $path $Content;return}
     $zip=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
     try{
-        foreach($name in @('settings.conf','skip.conf','other.conf')){
+        foreach($name in @('settings.conf','settings.properties','skip.conf','other.conf')){
             $entry=$zip.CreateEntry($name)
             $writer=[IO.StreamWriter]::new($entry.Open(),[Text.UTF8Encoding]::new($false))
             try{$writer.Write($Content)}finally{$writer.Dispose()}
@@ -141,7 +141,7 @@ function Collect-TestArchive([string]$Name,[string]$Case) {
         $archive=Join-Path $output ($Case+'.tar.gz')
         [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
-        $captured[$Case]=Read-SnapshotRecords $document.RecordLines -AssetPolicies (Get-EnvironmentAssetPolicies $context.Config)
+        $captured[$Case]=Read-SnapshotRecords $document.RecordLines -AssetPolicies (Get-EnvironmentAssetPolicies $context.Config) -Metadata $document.Metadata
         return $archive
     }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory}
 }
@@ -209,6 +209,8 @@ try{
         throw 'S3 exclusions did not suppress downloads only in the configured environment.'
     }
     $report=Compare-Selection 'all-rules' $results 1 -WithReference
+    $hashOnly=$captured.IT2.Records | Where-Object Name -CEQ 'app/lib/info-v2.cfg'
+    if($hashOnly.Hash -cnotmatch '^[0-9A-F]{64}$' -or $null -ne $hashOnly.Body){throw 'The default should capture only the file hash.'}
     $rows=@(Get-ReportRows $report)
     foreach($name in @('app/lib/service.jar!/settings.conf','assets/packages/edge.zip!/settings.conf')){
         $row=@($rows|Where-Object B -CEQ $name)[0]
@@ -268,14 +270,17 @@ try{
     )
 
     $local.CollectLocal=$true
-    $local.FileSets[0].Include=@('lib/service.jar','lib/info.conf','draft.txt','empty/')
+    $local.TextExtensions=@('.PrOpErTiEs')
+    $local.FileSets[0].Include=@('lib/service.jar','lib/info.conf','lib/app.properties','draft.txt','empty/')
     $local.FileSets[0].Exclude=@('draft.txt')
+    Write-Asset $localApp 'lib/app.properties' 'property=LOCAL'
     [void][IO.Directory]::CreateDirectory((Join-Path $localApp 'empty'))
     $localAssets=Join-Path $output 'git/assets'
     Write-Asset $localAssets 'skip1.txt' 'excluded from comparison'
-    $local.S3Sets=@(@{Id='assets';SourcePath=$localAssets;Include=@('packages/edge.zip','skip1.txt');Exclude=@('skip1.txt')})
+    Write-Asset $localAssets 'flags.properties' 's3-property=LOCAL'
+    $local.S3Sets=@(@{Id='assets';SourcePath=$localAssets;Include=@('packages/edge.zip','skip1.txt','flags.properties');Exclude=@('skip1.txt')})
     foreach($spec in $local.ArchiveFiles){
-        $spec.Include=@('settings.conf','skip.conf')
+        $spec.Include=@('settings.conf','settings.properties','skip.conf')
         $spec.Exclude=@('skip.conf')
     }
     Save-Config $local
@@ -286,15 +291,20 @@ try{
         $cfg=Read-EnvironmentConfig $configs $name
         $app=$cfg.FileRoots.app
         $jar=if($name -ceq 'IT1'){'lib/service-[stable]-2.jar'}else{'lib/worker-2.jar'}
-        $app.IncludeFiles=@($jar,'draft.txt')
+        Write-Asset (Join-Path $output $name) 'lib/app-v2.PROPERTIES' "property=$name"
+        $app.PathAliases['lib/app-v2.PROPERTIES']='lib/app.properties'
+        $app.IncludeFiles=@($jar,'draft.txt','lib/app-v2.PROPERTIES')
         $app.IncludeFolders=@('empty')
         if($name -ceq 'IT2'){$app.IncludeFiles+=@('lib/info-v2.cfg')}
         [void][IO.Directory]::CreateDirectory((Join-Path $output ($name+'/empty')))
         $s3=$cfg.S3Roots.assets
         $path=if($name -ceq 'IT1'){'packages/remote-IT1.zip'}else{'other-release/deeper/artifact.zip'}
+        $propertyPath=if($name -ceq 'IT1'){'latest/flags.PROPERTIES'}else{'other-release/flags.properties'}
+        Write-Asset (Join-Path $objects ('fixture-'+$name.ToLowerInvariant())) $propertyPath "s3-property=$name"
         $s3.PathAliases=@{$path='packages/edge.zip'}
+        $s3.PathAliases[$propertyPath]='flags.properties'
         if($name -ceq 'IT1'){
-            $s3.IncludeObjects=@($path,'missing.zip','skip.txt')
+            $s3.IncludeObjects=@($path,$propertyPath,'missing.zip','skip.txt')
         }else{
             Write-Asset (Join-Path $objects 'fixture-it2') $path 'edge=IT2' -Archive
             Write-Asset (Join-Path $objects 'fixture-it2') 'other-release/skip.txt' 'excluded prefix'
@@ -311,7 +321,9 @@ try{
     $trace=[IO.File]::ReadAllLines($tracePath)
     $expectedDownloads=@(
         'fixture-it1/release/packages/remote-IT1.zip',
+        'fixture-it1/release/latest/flags.PROPERTIES',
         'fixture-it2/release/other-release/deeper/artifact.zip',
+        'fixture-it2/release/other-release/flags.properties',
         'fixture-it2/release/skip1.txt'
     )
     if(Compare-Object $expectedDownloads $trace){throw 'S3 downloaded an unselected object or skipped a selected one.'}
@@ -329,6 +341,14 @@ try{
     $info=$rows | Where-Object B -CEQ 'app/lib/info.conf'
     if($info.E -cne '（点検対象外）' -or $info.F -cnotmatch '^[0-9A-F]{64}$'){throw 'An unselected FILE was reported as missing.'}
     if(($rows | Where-Object B -CEQ 'app/empty/').Decision -cne '一致'){throw 'An explicitly selected empty directory was not matched.'}
+    $pages=@(Get-ReportDifferencePages $filteredReport)
+    foreach($key in @('app/lib/app.properties','assets/flags.properties','app/lib/service.jar!/settings.properties','assets/packages/edge.zip!/settings.properties')){
+        if(-not @($pages | Where-Object {$_.Name -ceq $key -and $_.Text.Contains('=IT2')}).Count){throw "The properties diff did not display the selected text: $key"}
+    }
+    $hashOnlyPages=@($pages | Where-Object {$_.Name.EndsWith('!/settings.conf')})
+    if(-not $hashOnlyPages.Count -or @($hashOnlyPages | Where-Object {-not $_.Text.Contains('ハッシュのみ')}).Count){
+        throw 'An archive entry without a selected extension should use only its hash.'
+    }
 }finally{
     $env:TEST_OBJECT_ROOT=$oldObjectRoot
     $env:TEST_AWS_TRACE=$oldAwsTrace

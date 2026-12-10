@@ -1,4 +1,4 @@
-﻿function Get-AssetReleasePlan($Config,[object[]]$ArchiveSpecs) {
+﻿function Get-AssetReleasePlan($Config,[object[]]$ArchiveSpecs,[string[]]$TextExtensions) {
     $excluded=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $included=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $selectionRoots=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -48,7 +48,7 @@
                         [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$kind+'|'+(Get-HexKey $physicalSource)]=$targetKey
                         $archive=$archives[$targetKey]
                         if($archive -and -not $archive.UseReference){throw "$targetName に PathMapping と Compare_ArchiveFiles の UseReference=false を同時に指定できません。"}
-                        $readBody=(Test-TextAsset $to) -or [bool]$archive
+                        $readBody=(Test-TextAsset $to $TextExtensions) -or [bool]$archive
                         if($readBody){
                             [void]$bodySources.Add($kind+'|'+$physicalSource)
                             [void]$bodySources.Add($kind+'|'+$sourceName)

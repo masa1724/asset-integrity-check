@@ -24,7 +24,9 @@
             if($archive[0].Exclude.Contains($textPath)){throw "同じ内部ファイルに除外と差分許容が設定されています: $id/$path"}
             $kind='A'
         }
-        if(-not (Test-TextAsset $textPath)){throw "差分許容には本文を比較するテキストファイルを指定してください: $id/$path"}
+        if(-not (Test-TextAsset $textPath $Config['TextExtensions'])){
+            throw "差分許容の対象拡張子を Collect_TextExtensions に指定してください: $id/$path"
+        }
         if($text -isnot [Collections.IDictionary] -or $text.Count -ne 2 -or $reason -isnot [string] -or [string]::IsNullOrWhiteSpace($reason)){
             throw "差分許容には2環境の AllowedText と Reason を指定してください: $id/$path"
         }

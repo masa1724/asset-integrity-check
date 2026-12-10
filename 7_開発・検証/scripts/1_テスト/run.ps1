@@ -36,6 +36,7 @@ $legacyFile=ConvertFrom-EnvironmentConfig @{CollectFS=$true}
 if(-not $legacyFile.CollectFILE){throw 'The legacy file-scope key was not normalized.'}
 Write-Host 'PASS: prefixed config, ambiguous/unknown key rejection and legacy config compatibility'
 $local=Import-EnvironmentConfigData (Join-Path $root '1_設定/LOCAL.example.psd1')
+$local.TextExtensions=@('sh','json','py','txt','conf','env')
 $local.GitRoot=$repo;$local.User='local_reader';$local.Password='local-secret'
 $local.TrustServerCertificate=$true
 $local.GitSources=@()
@@ -124,7 +125,7 @@ $localDdlQuery=$global:testCalls[-2].Query;$localDataQuery=$global:testCalls[-1]
 $baselinePath=Join-Path $comparison 'LOCAL_snapshot.txt'
 $referenceDocument=Read-SnapshotDocument ([IO.File]::ReadAllLines($baselinePath))
 $referenceRecords=$referenceDocument.RecordLines
-$reference=Read-SnapshotRecords $referenceRecords
+$reference=Read-SnapshotRecords $referenceRecords -Metadata $referenceDocument.Metadata
 if(Test-Path -LiteralPath $oldSources){throw 'The redundant sources file was left after local collection.'}
 $sourceBranch=& git -C $repo symbolic-ref --short HEAD
 $sourceCommit=& git -C $repo rev-parse HEAD
@@ -503,7 +504,7 @@ fi
     [IO.File]::Move($script:linuxArchive, $archive)
     $linuxBytes=$null
     $captured=Read-SnapshotDocument (Read-ArchiveSnapshot $archive -SnapshotBytes ([ref]$linuxBytes))
-    $collectedSnapshot=Read-SnapshotRecords $captured.RecordLines
+    $collectedSnapshot=Read-SnapshotRecords $captured.RecordLines -Metadata $captured.Metadata
     $actual=Get-SnapshotAssets $collectedSnapshot
     foreach($key in $assetMaps.Keys){if(-not $actual.ContainsKey($key) -or $actual[$key].Hash -cne $assetMaps[$key].Hash){throw 'Linux asset/hash/body differs.'}}
     if($captured.Metadata.PlanId -cne $planId -or $captured.Metadata.Environment -cne 'IT1'){throw 'Linux collection plan or environment identity is incorrect.'}

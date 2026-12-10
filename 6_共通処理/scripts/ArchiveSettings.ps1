@@ -50,5 +50,6 @@ function Get-InspectionPlan($Config,[string]$ConfigDirectory,[string]$ExpectedDd
     # Keep the original plan identity unchanged when archive comparison is unused.
     # UseReference controls comparison only; it does not require target recollection.
     if($archives.Count){$plan.ArchiveFiles=@(foreach($item in $archives){@{Type=$item.Type;Id=$item.Id;Path=$item.Path}})}
+    if($Config['TextExtensions']){$plan.TextExtensions=@(Resolve-TextExtensions $Config.TextExtensions)}
     return $plan
 }

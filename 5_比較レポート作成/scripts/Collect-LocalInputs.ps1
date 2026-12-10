@@ -52,7 +52,8 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
     $expectedDdlCommit=if($dbGit){$dbGit.Commit}
     $plan=Get-InspectionPlan $cfg $ConfigDirectory -ExpectedDdlCommit $expectedDdlCommit
     $archiveSpecs=@(Get-ArchiveFileSpecs $cfg)
-    $releasePlan=Get-AssetReleasePlan $cfg $archiveSpecs
+    $textExtensions=[string[]]@($plan['TextExtensions'] | Where-Object {$_})
+    $releasePlan=Get-AssetReleasePlan $cfg $archiveSpecs $textExtensions
     $records=New-Object 'Collections.Generic.List[string]';$scopes=@();$updated=''
     if($dbGit){
         $updated=if($state.UpdatedUTC -is [DateTime]){$state.UpdatedUTC.ToUniversalTime().ToString('o')}else{[string]$state.UpdatedUTC}
@@ -93,7 +94,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             if($scope.Kind -ceq 'F' -and $recursive -and @($include | Where-Object {$_.EndsWith('/')}).Count){
                 $directories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
             }
-            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded -PathAliases $aliases -Include $include -Directories $directories)){
+            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded -PathAliases $aliases -Include $include -Directories $directories -TextExtensions $textExtensions)){
                 $key=Get-HexKey ($set.Id+'/'+$file.Within)
                 $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
                 if($null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
@@ -118,6 +119,7 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
         Environment = $cfg.Name
         PlanId = Get-CollectionPlanId $plan
         Scopes = $scopes
+        TextExtensions = $textExtensions
         CollectedUTC = [DateTime]::UtcNow.ToString('o')
         LocalUpdatedUTC = $updated
     }

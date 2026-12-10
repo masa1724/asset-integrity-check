@@ -78,7 +78,7 @@ $rows=@(foreach($key in $keys){
     $asset=if($leftAssets.ContainsKey($key)){$leftAssets[$key]}else{$rightAssets[$key]}
     [pscustomobject]@{Key=$key;Scope=$asset.Scope;Category=$asset.Category;Name=$asset.Name;Reference='未収集';EnvironmentHashes=@{IT1=$(if($leftAssets.ContainsKey($key)){$leftAssets[$key].Hash}else{'（なし）'});IT2=$(if($rightAssets.ContainsKey($key)){$rightAssets[$key].Hash}else{'（なし）'})}}
 })
-$details=New-DifferenceReport $rows $sources $output
+$details=New-DifferenceReport $rows $sources $output -TextExtensions @('sh','json','py','txt','conf','env')
 if(@($details.Rows|Where-Object{$_.Name -eq 'app/same.txt'}).Count){throw 'An unchanged file was included.'}
 foreach($expected in @('app/changed.conf','app/added.txt','app/removed.txt','app/empty-added.txt','table:[dbo].[Example]','sequence:[dbo].[ExampleSequence]','[dbo].[CodeMaster]','assets/settings.json','assets/empty/（0byteマーカー）')){
     if(-not @($details.Rows|Where-Object{$_.Name -ceq $expected}).Count){throw "A changed asset was omitted: $expected"}
@@ -309,7 +309,7 @@ $manySources=@(
     (New-DifferenceSource IT1 IT1 $manyLeftSnapshot (Get-SnapshotAssets $manyLeftSnapshot) @('files'))
     (New-DifferenceSource IT2 IT2 $manyRightSnapshot (Get-SnapshotAssets $manyRightSnapshot) @('files'))
 )
-$manyDetails=New-DifferenceReport $manyRows.ToArray() $manySources (Join-Path $output 'over-2000')
+$manyDetails=New-DifferenceReport $manyRows.ToArray() $manySources (Join-Path $output 'over-2000') -TextExtensions @('txt')
 if($manyDetails.Rows.Count -ne 2001 -or $manyDetails.Rows[-1].BlockIndex -lt 0){
     throw 'The report omitted detailed differences after the first 2,000 rows.'
 }

@@ -13,7 +13,7 @@ $configs=Join-Path $output '1_設定';$files=Join-Path $output 'files';$s3=Join-
 foreach($path in @($configs,$files,$s3,(Join-Path $files 'nested'))){[void][IO.Directory]::CreateDirectory($path)}
 Write-Utf8 (Join-Path $files 'app.txt') 'root'
 Write-Utf8 (Join-Path $files 'nested/deep.txt') 'nested'
-Write-Utf8 (Join-Path $s3 'asset.txt') 's3'
+Write-Utf8 (Join-Path $s3 'asset.TXT') 's3'
 function Save-Config([string]$Name,$Data){[IO.File]::WriteAllText((Join-Path $configs ($Name+'.psd1')),(Convert-ConfigLiteral $Data),(New-Object Text.UTF8Encoding $true))}
 function Assert-Rejected([scriptblock]$Action,[string]$Message){$rejected=$false;try{& $Action|Out-Null}catch{$rejected=$true};if(-not $rejected){throw $Message}}
 $local=@{Common_EnvironmentId='LOCAL';Common_Platform='Windows';Common_DBServer='localhost';Common_DBName='ReferenceOnly';Common_DBUser='';Common_DBPassword='';LocalDb_SqlGitRoot=$output;Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster'});Compare_FileSets=@{app=@{Path=$files;Recursive=$false}};Compare_S3Sets=@{assets=@{Path=$s3;Markers=@('logs/')}}}
@@ -77,9 +77,24 @@ Write-Host 'PASS: common key compatibility, automatic roles, path dictionaries, 
 $reference=Join-Path $output 'reference';[void](Collect-LocalInputs $configs $reference)
 $document=Read-SnapshotDocument ([IO.File]::ReadAllLines((Join-Path $reference 'LOCAL_snapshot.txt')))
 if(($document.Metadata.Scopes -join ',') -cne 'files,s3'){throw 'Local snapshot without DB lost its collection scopes.'}
-$snapshot=Read-SnapshotRecords $document.RecordLines
+$snapshot=Read-SnapshotRecords $document.RecordLines -Metadata $document.Metadata
 $assets=Get-SnapshotAssets $snapshot
 if(-not $assets.ContainsKey('F|'+(Get-HexKey 'app/app.txt')) -or $assets.ContainsKey('F|'+(Get-HexKey 'app/nested/deep.txt')) -or -not $assets.ContainsKey('Z|'+(Get-HexKey 'assets/logs/'))){throw 'Normalized paths lost shallow traversal or S3 markers.'}
+$withText=$local.Clone()
+$withText.Collect_TextExtensions=@('.txT')
+Save-Config LOCAL $withText
+[void](Collect-LocalInputs $configs $reference)
+$withTextDocument=Read-SnapshotDocument ([IO.File]::ReadAllLines((Join-Path $reference 'LOCAL_snapshot.txt')))
+$withTextSnapshot=Read-SnapshotRecords $withTextDocument.RecordLines -Metadata $withTextDocument.Metadata
+foreach($name in @('app/app.txt','assets/asset.TXT')){
+    $hashOnly=$snapshot.Records | Where-Object Name -CEQ $name
+    $withBody=$withTextSnapshot.Records | Where-Object Name -CEQ $name
+    if(-not $hashOnly -or -not $withBody -or $null -ne $hashOnly.Body -or -not $withBody.Body.Length -or $hashOnly.Hash -cne $withBody.Hash){
+        throw "The configured extension did not control body collection independently of hashing: $name"
+    }
+}
+Save-Config LOCAL $local
+Write-Host 'PASS: TXT body collection is opt-in, case-insensitive and preserves the file hash'
 $policies=Get-EnvironmentAssetPolicies $t
 if($policies['files|app'].Recursive -or -not $policies['s3|assets'].Recursive){throw 'Comparison policies did not use root-derived scope and per-root recursion.'}
 $onlyDb=$target.Clone();$onlyDb.Collect_FileRoots=@{};$onlyDb.Collect_S3Roots=@{};Save-Config IT1 $onlyDb

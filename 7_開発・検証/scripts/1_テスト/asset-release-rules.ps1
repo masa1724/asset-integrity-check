@@ -37,6 +37,7 @@ $local=@{
     Common_EnvironmentId='LOCAL';Common_Platform='Windows';Common_DBServer='localhost';Common_DBName='ReferenceOnly'
     Common_DBUser='';Common_DBPassword='';LocalDb_SqlGitRoot=$output
     Collect_Schemas=@('dbo');Collect_DmlTables=@(@{Table='CodeMaster'})
+    Collect_TextExtensions=@('conf','txt')
     Compare_FileSets=@{app=@{Path=$gitFiles}}
     Compare_S3Sets=@{assets=@{Path=$gitS3}}
     Compare_ArchiveFiles=@(
@@ -111,7 +112,7 @@ function Save-Target([string]$Name,[switch]$Changed,[switch]$DirectoryChanges) {
     }
     $info=@{Type='Environment';Name=$Name;Server='sql';Database='app';Schemas=@('dbo');FileRoots=@{app='/srv/app'};S3Roots=@{assets='s3://sample-bucket/releases/'}}
     $records.AddRange([string[]]@(New-InfoRecords ('input:'+$Name) $info))
-    $header=New-SnapshotHeader ([ordered]@{Environment=$Name;PlanId=$planId;Scopes=@('ddl','data','files','s3');CollectedUTC=[DateTime]::UtcNow.ToString('o');FileDirectoriesCollected=$true})
+    $header=New-SnapshotHeader ([ordered]@{Environment=$Name;PlanId=$planId;Scopes=@('ddl','data','files','s3');CollectedUTC=[DateTime]::UtcNow.ToString('o');FileDirectoriesCollected=$true;TextExtensions=$local.Collect_TextExtensions})
     $archive=Join-Path $output ($Name+$(if($Changed){'-changed'}elseif($DirectoryChanges){'-directories'})+'.zip')
     Write-SnapshotZip $archive ($header+$records.ToArray())
     return $archive

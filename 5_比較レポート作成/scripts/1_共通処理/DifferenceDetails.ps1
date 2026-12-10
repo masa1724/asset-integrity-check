@@ -291,7 +291,10 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     $cacheKey=$Source.Name+'|'+$fileKey
     if($Details.Cache.ContainsKey($cacheKey)){return $Details.Cache[$cacheKey]}
     $hintKind=if($kind -eq 'A'){$records[0].ArchiveKind}else{$kind}
-    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind (Get-AssetPhysicalName $records[0])
+    $physicalName=Get-AssetPhysicalName $records[0]
+    $extension='.txt';$hint=Get-DifferenceSourceHint $Source $hintKind $physicalName
+    $showText=$kind -cnotin @('F','S') -or (Test-TextAsset $Name $Details.TextExtensions) -or
+        (Test-TextAsset $records[0].Name $Details.TextExtensions) -or (Test-TextAsset $physicalName $Details.TextExtensions)
     if($kind -eq 'D') {
         $text=[AssetIntegrityDiff.Engine]::FormatJson([Text.Encoding]::Unicode.GetString($records[0].Body));$extension='.json';$note='DDLの構造化定義'
     } elseif($kind -ceq 'G') {
@@ -332,7 +335,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
             $canDiff=$false
             $text=$note+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
         }
-    } elseif($null -eq $records[0].Body) {
+    } elseif(-not $showText -or $null -eq $records[0].Body) {
         $text='本文は収集していません（ハッシュのみ）。元のファイルを直接参照してください。'+"`n"+'収集元: '+$hint+"`n"+'SHA-256: '+$Source.Assets[$Key].Hash
         $canDiff=$false;$note='本文未収集（ハッシュのみ）。「全文・参照情報」にある収集元を確認してください。'
     } else {
@@ -372,13 +375,14 @@ function Get-DifferenceContext([string[]]$Lines,[int]$LeftStart,[int]$RightStart
     }
 }
 
-function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,$EclipseFolder,[string]$ConfigDirectory,$AllowedDifferences) {
+function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$ReportDirectory,$EclipseFolder,[string]$ConfigDirectory,$AllowedDifferences,[string[]]$TextExtensions) {
     $reportPath=[IO.Path]::GetFullPath($ReportDirectory)
     Assert-DifferenceDirectory $reportPath
     $details=[pscustomobject]@{
         Root=$reportPath;Rows=(New-Object 'Collections.Generic.List[object]')
         Cache=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
         EclipseFolder=$EclipseFolder;ConfigDirectory=$ConfigDirectory;Cfr=$null;CfrJar=$null;ClassInput=$null
+        TextExtensions=$TextExtensions
         ClassArchives=(New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal))
     }
     try {
