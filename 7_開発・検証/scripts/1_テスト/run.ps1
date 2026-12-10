@@ -609,7 +609,8 @@ $defaultRoot=Join-Path $testRoot 'default-paths'
 New-Item -ItemType Directory -Path $defaultRoot|Out-Null
 Copy-Item -LiteralPath $configs -Destination (Join-Path $defaultRoot '1_設定') -Recurse
 $defaultLocal=$local.Clone();$defaultLocal.CollectLocal=$false
-[IO.File]::WriteAllText((Join-Path $defaultRoot '1_設定/LOCAL.psd1'),(ConvertTo-EnvironmentConfigText $defaultLocal),(New-Object Text.UTF8Encoding $true))
+$defaultConfigPath=Join-Path $defaultRoot '1_設定/LOCAL.psd1'
+[IO.File]::WriteAllText($defaultConfigPath,(ConvertTo-EnvironmentConfigText $defaultLocal),(New-Object Text.UTF8Encoding $true))
 foreach($name in @('5_比較レポート作成','6_共通処理')){
     $destination=Join-Path $defaultRoot $name;New-Item -ItemType Directory -Path $destination|Out-Null
     Get-ChildItem -LiteralPath (Join-Path $root $name)|Where-Object{$_.Name -notin @('outputs','inputs')}|Copy-Item -Destination $destination -Recurse
@@ -635,15 +636,28 @@ if(Test-Path -LiteralPath (Join-Path $defaultRoot '5_比較レポート作成/in
 Write-Host 'PASS: discovery from collection outputs without collection scripts or a new inputs folder'
 $launcher=Join-Path $defaultRoot '5_比較レポート作成/実行.cmd'
 foreach($case in @(
-    @{Name='menu';InputLines=@('99','3,4','');Arguments=@();Expected='LOCAL,IT1,IT2'}
-    @{Name='ids';InputLines=@('');Arguments=@('-Environment','IT2,IT1');Expected='LOCAL,IT1,IT2'}
-    @{Name='all';InputLines=@('','');Arguments=@();Expected='LOCAL,CICD,STG,IT1,IT2'}
+    @{Name='menu';InputLines=@('99','3,4','','');Arguments=@();Expected='LOCAL,IT1,IT2';InitialLocal=$false;IncludesLocal=$false}
+    @{Name='ids';InputLines=@('');Arguments=@('-Environment','IT2,IT1');Expected='LOCAL,IT1,IT2';InitialLocal=$false;IncludesLocal=$false}
+    @{Name='all';InputLines=@('','','');Arguments=@();Expected='LOCAL,CICD,STG,IT1,IT2';InitialLocal=$false;IncludesLocal=$false}
+    @{Name='include-local';InputLines=@('3,4','99','1','');Arguments=@();Expected='LOCAL,IT1,IT2';InitialLocal=$false;IncludesLocal=$true}
+    @{Name='exclude-local';InputLines=@('3,4','2','');Arguments=@();Expected='LOCAL,IT1,IT2';InitialLocal=$true;IncludesLocal=$false}
+    @{Name='default-local';InputLines=@('3,4','','');Arguments=@();Expected='LOCAL,IT1,IT2';InitialLocal=$true;IncludesLocal=$true}
+    @{Name='implicit-local';InputLines=@('3,4','','');Arguments=@();Expected='LOCAL,IT1,IT2';InitialLocal=$null;IncludesLocal=$true}
 )){
+    if($null -eq $case.InitialLocal){$defaultLocal.Remove('CollectLocal')}
+    else{$defaultLocal.CollectLocal=$case.InitialLocal}
+    [IO.File]::WriteAllText($defaultConfigPath,(ConvertTo-EnvironmentConfigText $defaultLocal),(New-Object Text.UTF8Encoding $true))
+    $originalConfigHash=Get-Sha $defaultConfigPath
     $destination=Join-Path $testRoot ('environment-selection-'+$case.Name)
     $arguments=$case.Arguments+@('-ReportDirectory',$destination)
     $menuLog=$case.InputLines | & $launcher @arguments
     if($LASTEXITCODE -ne 0){throw "Environment selection failed: $($case.Name) $($menuLog -join ' ')"}
-    $created=Read-TestHtmlReport (Get-TestComparisonReport $destination)
+    $selectedReport=Get-TestComparisonReport $destination
+    $created=Read-TestHtmlReport $selectedReport
+    $localSnapshot=Join-Path (Split-Path $selectedReport -Parent) 'snapshots/LOCAL_snapshot.txt'
+    if((Test-Path -LiteralPath $localSnapshot -PathType Leaf) -ne $case.IncludesLocal -or (Get-Sha $defaultConfigPath) -cne $originalConfigHash){
+        throw "The LOCAL choice was ignored or changed the config: $($case.Name)"
+    }
     $chosen=@($created.SelectNodes('//table[@id="results"]/thead/tr/th[@data-environment]') | ForEach-Object {$_.GetAttribute('data-environment')})
     if(($chosen -join ',') -cne $case.Expected){throw "Environment selection produced unexpected columns: $($case.Name) $($chosen -join ',')"}
     if($case.Name -cne 'all' -and $created.SelectSingleNode('//section[@id="inputs-view"]//td[.="CICD" or .="STG"]')){
@@ -651,9 +665,15 @@ foreach($case in @(
     }
     $selectionLog=$menuLog -join "`n"
     if($case.Name -ceq 'menu' -and ($selectionLog -notmatch '未収集' -or $selectionLog -notmatch '一覧の番号')){throw 'Selection did not show availability or retry an invalid selection.'}
-    if($case.Name -ceq 'ids' -and $selectionLog -match 'Enterだけで'){throw 'Explicit environment IDs prompted for selection.'}
+    if($case.Name -ceq 'ids'){
+        if($selectionLog -match 'Enterだけで|今回の比較にLOCAL'){throw 'Explicit environment IDs prompted for selection.'}
+    }else{
+        $defaultLabel=if($case.InitialLocal -eq $false){'含めない'}else{'含める'}
+        if(-not $selectionLog.Contains("Enterで初期値を使います（$defaultLabel）。")){throw "Wrong LOCAL menu default: $($case.Name)"}
+    }
+    if($case.Name -ceq 'include-local' -and $selectionLog -notmatch 'LOCALの選択には1または2'){throw 'Invalid LOCAL input did not prompt again.'}
 }
-Write-Host 'PASS: CMD environment selection, defaults, explicit IDs and selected-only reports'
+Write-Host 'PASS: CMD environment selection, one-run LOCAL overrides, defaults, explicit IDs and selected-only reports'
 # Local DB/FILE/S3 comparison also runs without collection scripts.
 foreach($name in @('DbUpdate','GitSync')){
     $source=Get-LocalMetadataPath $configs $name
@@ -662,7 +682,7 @@ foreach($name in @('DbUpdate','GitSync')){
     Copy-Item -LiteralPath $source -Destination $target
 }
 $defaultLocal.CollectLocal=$true
-[IO.File]::WriteAllText((Join-Path $defaultRoot '1_設定/LOCAL.psd1'),(ConvertTo-EnvironmentConfigText $defaultLocal),(New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllText($defaultConfigPath,(ConvertTo-EnvironmentConfigText $defaultLocal),(New-Object Text.UTF8Encoding $true))
 $isolatedLog=Join-Path $testRoot 'isolated-local.log'
 & (Join-Path $defaultRoot '5_比較レポート作成/scripts/Run-Comparison.ps1') *> $isolatedLog
 if($LASTEXITCODE -ne 0){throw "Local comparison failed. See $isolatedLog"}

@@ -12,6 +12,28 @@
     return @($Known | Where-Object {$_ -cin $selected})
 }
 
+function Test-ComparisonLocalDefault($Config) {
+    return $null -ne $Config -and (-not $Config.ContainsKey('CollectLocal') -or [bool]$Config.CollectLocal)
+}
+
+function Read-ComparisonLocal([bool]$Default) {
+    $label=if($Default){'含める'}else{'含めない'}
+    Write-Host "`n今回の比較にLOCALの比較元（Git正本・ローカルDB）を含めますか。"
+    Write-Host '  1   含める'
+    Write-Host '  2   含めない'
+    Write-Host "Enterで初期値を使います（$label）。"
+    while($true){
+        Write-Host -NoNewline '> '
+        $answer=Read-Host
+        if([string]::IsNullOrWhiteSpace($answer)){return $Default}
+        switch($answer.Trim()){
+            '1' {return $true}
+            '2' {return $false}
+        }
+        Write-Warning 'LOCALの選択には1または2を入力してください。'
+    }
+}
+
 function Read-ComparisonEnvironments([string[]]$Known,$Available) {
     if(-not $Known){throw '対象環境の設定ファイルが見つかりません。'}
     $width=[Math]::Max(6,($Known | Measure-Object -Property Length -Maximum).Maximum)

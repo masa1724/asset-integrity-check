@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string[]]$Results,
     [string]$ReferenceDirectory,
     [string]$ReportDirectory,
-    [switch]$CollectReference
+    [switch]$CollectReference,
+    [Nullable[bool]]$IncludeLocal
 )
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Common.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Paths.ps1')
@@ -68,7 +69,7 @@ try {
     if($CollectReference){
         if($ReferenceDirectory){throw 'ローカル収集と既存の比較元フォルダはどちらか一方を選んでください。'}
         . (Join-Path $PSScriptRoot 'Collect-LocalInputs.ps1')
-        if(Collect-LocalInputs $ConfigDirectory $snapshotDirectory){$ReferenceDirectory=$snapshotDirectory}
+        if(Collect-LocalInputs $ConfigDirectory $snapshotDirectory -IncludeLocal $IncludeLocal){$ReferenceDirectory=$snapshotDirectory}
     }
     $reference=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $rawReference=@{};$refMeta=$null;$refSnapshot=$null;$inputs=@();$planId='';$refPolicies=@{}

@@ -3,6 +3,7 @@
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/Git.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/FolderAssets.ps1')
 . (Join-Path $PSScriptRoot '1_共通処理/AssetReleaseRules.ps1')
+. (Join-Path $PSScriptRoot '1_共通処理/EnvironmentSelection.ps1')
 . (Join-Path $PSScriptRoot '../../6_共通処理/scripts/DB/DbSnapshot.ps1')
 function Read-SourceGitValue([string]$Folder,[string[]]$Arguments) {
     $old=$ErrorActionPreference
@@ -34,11 +35,12 @@ function Get-SourceGitInfo([string]$Folder,$Config) {
     if(-not $relativePath){$relativePath='.'}
     return [ordered]@{Repository=$parent.FullName;RepositoryName=$repositoryName;RepositoryId=$repositoryId;RelativePath=$relativePath;Branch=$branch;Commit=$head}
 }
-function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirectory) {
+function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirectory,[Nullable[bool]]$IncludeLocal) {
     $path=Join-Path $ConfigDirectory 'LOCAL.psd1'
     if(-not (Test-Path -LiteralPath $path)){Write-TaskProgress 'ローカル資材収集' 'LOCAL設定がないため省略します';return $null}
     $cfg=Read-EnvironmentConfig $ConfigDirectory 'LOCAL'
-    if($cfg.ContainsKey('CollectLocal') -and -not $cfg.CollectLocal){Write-TaskProgress 'ローカル資材収集' '設定により省略します';return $null}
+    $enabled=if($null -eq $IncludeLocal){Test-ComparisonLocalDefault $cfg}else{$IncludeLocal}
+    if(-not $enabled){Write-TaskProgress 'ローカル資材収集' '今回の比較では省略します';return $null}
     Write-TaskProgress 'ローカル資材収集' 'GitコミットとDB最新化記録を確認しています'
     $localMetadata=Read-LocalExecutionMetadata $ConfigDirectory
     $dbGit=$null

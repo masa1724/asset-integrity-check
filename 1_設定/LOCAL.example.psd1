@@ -129,7 +129,7 @@
     # )
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====
-    # 環境間だけで比較する場合。省略時はローカル資材も収集します。
+    # 環境選択画面のLOCALの初期値です。省略時は含めます。画面から今回の比較だけ変更できます。
     # Compare_CollectLocal = $false
     # JAR内の差分クラスを逆コンパイルするEclipse。eclipse.exe があるフォルダを指定します。
     # Eclipseには Enhanced Class Decompiler の CFR が必要です。
