@@ -255,7 +255,7 @@ function Read-DifferenceText([byte[]]$Bytes) {
     if($text.IndexOf([char]0) -ge 0){throw 'テキストに NUL 文字が含まれています。'}
     $crlf=[regex]::Matches($text,"`r`n").Count;$lf=[regex]::Matches($text,'(?<!\r)\n').Count;$cr=[regex]::Matches($text,'\r(?!\n)').Count
     $note=$label+' / CRLF='+$crlf+' / LF='+$lf+' / CR='+$cr+' / 末尾改行='+$(if($text.EndsWith("`n") -or $text.EndsWith("`r")){'あり'}else{'なし'})
-    return [pscustomobject]@{Text=$text;Note=$note}
+    return [pscustomobject]@{Text=$text;Note=$note;EncodingLabel=$label}
 }
 
 function Get-DifferenceFileName([string]$Key,[string]$Name,[string]$Extension,[int]$MaxLength) {
@@ -285,7 +285,7 @@ function Get-DifferenceFileName([string]$Key,[string]$Name,[string]$Extension,[i
 
 function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[string]$SourceName) {
     if(-not $Source.Assets.ContainsKey($Key)){return [pscustomobject]@{Id='';Lines=[string[]]@();Note='（なし）';CanDiff=$true;Missing=$true;Decompiled=$false}}
-    $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null;$decompiled=$false
+    $kind=$Key.Substring(0,1);$records=$Source.Groups[$Key];$text='';$note='';$canDiff=$true;$raw=$null;$decompiled=$false;$encodingLabel=''
     $fileKey=$Key
     if($kind -in @('F','S','A') -and $Name -cne $records[0].Name){$fileKey+='|'+$Name}
     $cacheKey=$Source.Name+'|'+$fileKey
@@ -339,7 +339,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
         # Keep the .txt suffix for view-only copies, including exported scripts.
         $raw=$records[0].Body
         if($raw.Length -gt 1048576){$canDiff=$false;$note='本文が1MiBを超えています。「全文・参照情報」から元のデータを保存できます。'}
-        else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note}catch{$canDiff=$false;$note='文字コードを判別できません。「全文・参照情報」から元のデータを保存し、適切な文字コードで開いてください。'}}
+        else{try{$decoded=Read-DifferenceText $raw;$text=$decoded.Text;$note=$decoded.Note;$encodingLabel=$decoded.EncodingLabel}catch{$canDiff=$false;$note='文字コードを判別できません。「全文・参照情報」から元のデータを保存し、適切な文字コードで開いてください。'}}
     }
     $file=Get-DifferenceFileName $fileKey $records[0].Name $extension 160
     $id='source-'+(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($cacheKey)))
@@ -348,7 +348,7 @@ function Get-DifferenceContent($Details,$Source,[string]$Key,[string]$Name,[stri
     if($canDiff -and $text.Length){$lines=[string[]][regex]::Split($text,"`r`n|`n|`r")}
     if($lines.Length -and ($text.EndsWith("`n") -or $text.EndsWith("`r"))){$lines=[string[]]@($lines|Select-Object -First ($lines.Length-1))}
     $result=[pscustomobject]@{
-        Id=$id;File=$file;Text=$text;Raw=$raw;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false;Decompiled=$decompiled
+        Id=$id;File=$file;Text=$text;Raw=$raw;Lines=$lines;Note=$note;CanDiff=$canDiff;Missing=$false;Decompiled=$decompiled;EncodingLabel=$encodingLabel
     }
     $Details.Cache[$cacheKey]=$result
     return $result
@@ -464,7 +464,11 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                 $leftEnd=$rightEnd=0
                 for($i=0;$i -lt $blocks.Count;$i++){
                     $block=$blocks[$i]
-                    $count=[Math]::Max($block.Left.Count,$block.Right.Count)
+                    $displayEdits=$block
+                    if($common.ContainsKey('Allowance') -and ($allowance.WholeLines.Left.Count -or $allowance.WholeLines.Right.Count)){
+                        $displayEdits=Get-WholeLineDisplayEdits $block $allowance.WholeLines
+                    }
+                    $count=[Math]::Max($displayEdits.Left.Count,$displayEdits.Right.Count)
                     $before=$after=$null
                     if($type -eq 'modified' -and $common.ShowLineNumbers){
                         $leading=if($i -gt 0){2}else{0}
@@ -479,9 +483,9 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                         $row.StartBlock=$offset -eq 0
                         $row.Before=if($row.StartBlock){$before}
                         $row.After=if($offset+3 -ge $count){$after}
-                        $row.LeftEdits=@(if($offset -lt $block.Left.Count){$block.Left.GetRange($offset,[Math]::Min(3,$block.Left.Count-$offset))})
-                        $row.RightEdits=@(if($offset -lt $block.Right.Count){$block.Right.GetRange($offset,[Math]::Min(3,$block.Right.Count-$offset))})
-                        $row.PairLines=$type -eq 'modified' -and $common.ShowLineNumbers -and $block.Left.Count -eq $block.Right.Count
+                        $row.LeftEdits=@(if($offset -lt $displayEdits.Left.Count){$displayEdits.Left.GetRange($offset,[Math]::Min(3,$displayEdits.Left.Count-$offset))})
+                        $row.RightEdits=@(if($offset -lt $displayEdits.Right.Count){$displayEdits.Right.GetRange($offset,[Math]::Min(3,$displayEdits.Right.Count-$offset))})
+                        $row.PairLines=$type -eq 'modified' -and $common.ShowLineNumbers -and $displayEdits.Left.Count -eq $displayEdits.Right.Count
                         $details.Rows.Add([pscustomobject]$row)
                     }
                 }
@@ -531,11 +535,13 @@ function Write-DifferenceHtmlRow($Writer,$Block) {
     $count=[Math]::Max($Block.LeftEdits.Count,$Block.RightEdits.Count)
     for($i=0;$i -lt $count;$i++){
         $leftNumber='';$rightNumber='';$leftText='';$rightText=''
-        if($i -lt $Block.LeftEdits.Count){
+        $hasLeft=$i -lt $Block.LeftEdits.Count -and $null -ne $Block.LeftEdits[$i]
+        $hasRight=$i -lt $Block.RightEdits.Count -and $null -ne $Block.RightEdits[$i]
+        if($hasLeft){
             $left=$Block.LeftEdits[$i];$leftText=$left.Text
             if($Block.ShowLineNumbers){$leftNumber=$left.LeftLine}
         }
-        if($i -lt $Block.RightEdits.Count){
+        if($hasRight){
             $right=$Block.RightEdits[$i];$rightText=$right.Text
             if($Block.ShowLineNumbers){$rightNumber=$right.RightLine}
         }
@@ -544,13 +550,13 @@ function Write-DifferenceHtmlRow($Writer,$Block) {
             if(-not $Block.RightEdits.Count){$rightText='（なし）'}
         }
         $allowance=if($Block.PSObject.Properties['Allowance']){$Block.Allowance}
-        $leftMarks=if($allowance -and $i -lt $Block.LeftEdits.Count){$allowance.Left[$left.LeftLine]}
-        $rightMarks=if($allowance -and $i -lt $Block.RightEdits.Count){$allowance.Right[$right.RightLine]}
+        $leftMarks=if($allowance -and $hasLeft){$allowance.Left[$left.LeftLine]}
+        $rightMarks=if($allowance -and $hasRight){$allowance.Right[$right.RightLine]}
         if($leftMarks -or $rightMarks){$leftHtml=Format-AllowedText $leftText $leftMarks;$rightHtml=Format-AllowedText $rightText $rightMarks}
-        elseif($Block.PairLines -and $leftText.Length -le 200 -and $rightText.Length -le 200){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
+        elseif($Block.PairLines -and $hasLeft -and $hasRight -and $leftText.Length -le 200 -and $rightText.Length -le 200){$leftHtml,$rightHtml=[AssetIntegrityDiff.Engine]::HighlightLinePair($leftText,$rightText)}
         else{$leftHtml=[Net.WebUtility]::HtmlEncode($leftText);$rightHtml=[Net.WebUtility]::HtmlEncode($rightText)}
-        $leftStyle=if($i -lt $Block.LeftEdits.Count){'diff-removed'}else{'diff-blank'}
-        $rightStyle=if($i -lt $Block.RightEdits.Count){'diff-added'}else{'diff-blank'}
+        $leftStyle=if($hasLeft){'diff-removed'}else{'diff-blank'}
+        $rightStyle=if($hasRight){'diff-added'}else{'diff-blank'}
         $rowStyle=if($i -eq 0 -and $Block.StartBlock -and -not $Block.Before){'change-line block-start'}else{'change-line'}
         $Writer.WriteLine('<tr class="'+$rowStyle+'"><td class="diff-number '+$leftStyle+'">'+$leftNumber+'</td><td class="'+$leftStyle+'"><pre>'+$leftHtml+'</pre></td><td class="diff-number '+$rightStyle+'">'+$rightNumber+'</td><td class="'+$rightStyle+'"><pre>'+$rightHtml+'</pre></td></tr>')
     }

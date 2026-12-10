@@ -119,6 +119,13 @@
     #         AllowedText = @{ IT1='api-it1.example.test'; IT2='api-it2.example.test' }
     #         Reason = '接続先ホスト名が環境ごとに異なるため'
     #     }
+    #     @{
+    #         Type = 'FILE'
+    #         Id = 'app'
+    #         Path = 'lib/app.jar!/conf/app.conf'
+    #         AllowedText = @{ IT1='timeout=30'; IT2='' } # IT2に行自体がない場合は、IT1の行全体を指定します。
+    #         Reason = 'timeout はIT1だけ明示的に設定するため'
+    #     }
     # )
 
     # ===== 追加設定（必要な場合だけコメントを外す） =====

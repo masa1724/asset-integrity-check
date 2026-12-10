@@ -335,4 +335,51 @@ foreach($case in @(
     }
 }
 Write-Host 'PASS: exact archive exclusions, FILE/S3 partial allowances, mixed and ambiguous changes'
+
+$local.AllowedDifferences+=@(
+    @{Type='FILE';Id='app';Path='service.jar!/conf/app.conf';AllowedText=@{IT1='timeout=30';IT2=''};Reason='IT1のタイムアウト行'}
+    @{Type='FILE';Id='app';Path='service.jar!/conf/app.conf';AllowedText=@{IT1='debug=on';IT2=''};Reason='IT1のデバッグ行'}
+    @{Type='S3';Id='assets';Path='ordinary.txt';AllowedText=@{IT1='';IT2='flag=on'};Reason='IT2の追加行'}
+)
+Save-TestConfig $local
+[IO.File]::WriteAllText((Join-Path $targets.IT1.S3 'ordinary.txt'),'keep=1')
+[IO.File]::WriteAllText((Join-Path $targets.IT2.S3 'ordinary.txt'),"keep=1`nflag=on")
+
+foreach($case in @(
+    @{Name='whole-and-partial';Left="timeout=30`ndebug=on`nhost=api-it1/v1`n";Right="host=api-it2/v1`n";Code=0;Lines=2;Partial=$true}
+    @{Name='whole-and-unallowed';Left="timeout=30`nhost=api-it1/v1`n";Right="host=api-it2/v2`n";Code=1;Lines=1;Partial=$true}
+    @{Name='whole-line-replaced';Left="timeout=30`nkeep=1`n";Right="timeout=60`nkeep=1`n";Code=1;Lines=0;Partial=$false}
+    @{Name='whole-line-repeated';Left="timeout=30`ntimeout=30`nkeep=1`n";Right="keep=1`n";Code=1;Lines=0;Partial=$false}
+    @{Name='whole-line-partial-match';Left="timeout=300`nkeep=1`n";Right="keep=1`n";Code=1;Lines=0;Partial=$false}
+    @{Name='whole-line-last';Left="keep=1`ntimeout=30";Right='keep=1';Code=0;Lines=1;Partial=$false}
+    @{Name='whole-line-only';Left='timeout=30';Right='';Code=0;Lines=1;Partial=$false}
+    @{Name='whole-line-blank-neighbor';Left="`ntimeout=30";Right='';Code=1;Lines=1;Partial=$false}
+    @{Name='whole-line-newline-style';Left="timeout=30`r`nkeep=1`r`n";Right="keep=1`n";Code=1;Lines=1;Partial=$false}
+)){
+    Write-TestArchive (Join-Path $targets.IT1.Files 'service.jar') @(@{Name='conf/app.conf';Value=$case.Left})
+    Write-TestArchive (Join-Path $targets.IT2.Files 'service.jar') @(@{Name='conf/app.conf';Value=$case.Right})
+    $it1=Save-TestResult IT1;$it2=Save-TestResult IT2
+    $report=Test-ArchiveComparison $case.Name $case.Code -NoLocal
+    $rows=Get-ReportRows $report
+    $entry=$rows | Where-Object B -CEQ 'app/service.jar!/conf/app.conf'
+    $ordinary=$rows | Where-Object B -CEQ 'assets/ordinary.txt'
+    $detail=Get-ReportDifferencePages $report | Where-Object Name -CEQ $entry.B
+    $wholeMarks=$detail.Html.SelectNodes('.//tr[td[4]/@class="diff-blank"]/td[2]//mark')
+    $partialMark=$detail.Html.SelectSingleNode('.//tr[td[4]/@class="diff-added"]/td[2]//mark[.="api-it1"]')
+    $ordinaryDetail=Get-ReportDifferencePages $report | Where-Object Name -CEQ $ordinary.B
+    $expected=if($case.Code -eq 0){'許容差分'}else{'不一致'}
+    if($entry.Decision -cne $expected -or $wholeMarks.Count -ne $case.Lines -or [bool]$partialMark -ne $case.Partial -or
+       $ordinary.Decision -cne '許容差分' -or
+       -not $ordinaryDetail.Html.SelectSingleNode('.//tr[td[2]/@class="diff-blank"]/td[4]//mark[.="flag=on"]')){
+        throw "Whole-line allowance or diff alignment failed: $($case.Name)"
+    }
+}
+Write-Host 'PASS: whole-line additions/deletions, separate permission per line, mixed text changes, ambiguity and newline preservation'
+
+$local.AllowedDifferences[-1].AllowedText.IT2=''
+Save-TestConfig $local
+[void](Test-ArchiveComparison 'both-empty-allowed-text' 2 -NoLocal)
+if((Get-Content -LiteralPath (Join-Path $output 'reports/both-empty-allowed-text/test.log') -Raw) -notmatch '両環境に空文字'){
+    throw 'AllowedText accepted an empty string for both environments.'
+}
 Write-Host "All archive checks passed. Report: $final"
