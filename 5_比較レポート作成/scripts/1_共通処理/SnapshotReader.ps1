@@ -167,6 +167,16 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
             } else { $chunks[$id].Add($sequence,$p[5]) }
             continue
         }
+        if($line.StartsWith('E|',[StringComparison]::Ordinal)){
+            if($line -cnotmatch '\AE\|F\|((?:[0-9A-F]{4})+)\z'){throw '資材の取得失敗レコードの形式が無効です。'}
+            $key=$Matches[1]
+            $name=$unicode.GetString((Convert-HexBytes $key))
+            if(-not $unique.Add('F|'+$key)){throw "資材のレコードが重複しています: $name"}
+            $record=[pscustomobject]@{Kind='F';Key=$key;Name=$name;Hash='';Identity=$line;Body=$null;CollectionError='ファイルの収集に必要な権限がありません。'}
+            $records.Add($record)
+            $byIdentity.Add($line,$record)
+            continue
+        }
         if ($line -cnotmatch '^[DMTLFRSZIG]\|(?:[0-9A-F]{4})+\|[0-9A-F]{64}$') { throw '収集結果のレコード形式が無効です。' }
         $p=$line.Split('|'); $id=$line
         $name=$unicode.GetString((Convert-HexBytes $p[1]))
@@ -194,6 +204,7 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
     $emptyHash=Get-ContentHash ([byte[]]@())
     foreach ($r in $records) {
         if ($r.Kind -in @('F','S','Z') -and $modifiedTimes.ContainsKey($r.Kind+'|'+$r.Key)) { $matchedTimes++ }
+        if($r.PSObject.Properties['CollectionError']){continue}
         $logical=$r.Name
         if($AssetPolicies -and $r.Kind -cin @('F','S')){
             $scope=if($r.Kind -ceq 'F'){'files'}else{'s3'}
@@ -255,7 +266,7 @@ function Get-SnapshotAssets($Snapshot) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
         if($r.Kind -ceq 'G'){
             $hash=if(-not $r.GlueDefinition.Error){$r.GlueDefinition.Hash}else{''}
-            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$hash;Scope='glue';GlueDefinition=$r.GlueDefinition})
+            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$hash;Scope='glue';GlueDefinition=$r.GlueDefinition;CollectionError=$r.GlueDefinition.Error})
             continue
         }
         if($r.Kind -eq 'A'){
@@ -266,7 +277,9 @@ function Get-SnapshotAssets($Snapshot) {
         $name=$r.Name
         if ($r.Kind -eq 'Z') { $name+='（0byteマーカー）' }
         $physical=if($r.PSObject.Properties['PhysicalName']){$r.PhysicalName}else{$r.Name}
-        $assets.Add(($r.Kind+'|'+$r.Key),[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;PhysicalName=$physical;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})})
+        $asset=[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;PhysicalName=$physical;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})}
+        if($r.PSObject.Properties['CollectionError']){$asset | Add-Member -NotePropertyName CollectionError -NotePropertyValue $r.CollectionError}
+        $assets.Add(($r.Kind+'|'+$r.Key),$asset)
     }
     $unicode=[Text.Encoding]::Unicode
     foreach ($table in @($Snapshot.Records | Where-Object { $_.Kind -eq 'T' })) {

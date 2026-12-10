@@ -281,20 +281,103 @@ if(Test-Path -LiteralPath $Bash){
     try{
         $cfgFile=Join-Path $payload.Payload 'config/IT1.env';Write-Utf8 $cfgFile @([IO.File]::ReadAllText($cfgFile),('FILE_app='+(Quote-Sh $unixFiles)));[void](Write-PackageChecksums $payload.Payload)
         & tar.exe -czf $payload.Archive -C $payload.Payload .;if($LASTEXITCODE){throw 'Archive test payload creation failed.'}
-        $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh';$session=Join-Path $root '4_環境情報の収集/scripts/5_共通処理/linux-session.sh';$fixture=Join-Path $output 'linux-session'
-        $old=$ErrorActionPreference;$ErrorActionPreference='Continue'
-        $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') 2> (Join-Path $output 'linux.stderr'))
-        $rc=$LASTEXITCODE;$ErrorActionPreference=$old
-        if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux archive collection failed. See $output/linux.stderr"}
-        $archive=Join-Path $output 'IT1-linux.tar.gz'
-        [IO.File]::Move((Join-Path $fixture 'result.tar.gz'), $archive)
+        $driver=Join-Path $PSScriptRoot 'linux-cleanup.sh';$session=Join-Path $root '4_環境情報の収集/scripts/5_共通処理/linux-session.sh'
+        function Invoke-LinuxArchiveFixture([string]$Name){
+            $fixture=Join-Path $output $Name
+            $log=Join-Path $output ($Name+'.stderr')
+            $old=$ErrorActionPreference
+            try{
+                $ErrorActionPreference='Continue'
+                $wire=@(& $Bash -c 'export PATH="$1:$PATH"; bash "$2" "$3" "$4" collect "$5"' -- $unixBin $driver.Replace('\','/') $session.Replace('\','/') $fixture.Replace('\','/') $payload.Archive.Replace('\','/') 2> $log)
+                $rc=$LASTEXITCODE
+            }finally{$ErrorActionPreference=$old}
+            if($rc -ne 0 -or $wire[-1] -cne 'MC_DONE: IT1'){throw "Linux archive collection failed. See $log"}
+            return (Join-Path $fixture 'result.tar.gz')
+        }
+        $archive=Invoke-LinuxArchiveFixture 'linux-session'
         $document=Read-SnapshotDocument (Read-ArchiveSnapshot $archive)
         $snapshot=Read-SnapshotRecords $document.RecordLines
         $expanded=Get-SnapshotAssets (Expand-SnapshotArchives $snapshot $specs)
         if(@($expanded.Values|Where-Object{$_.Name -like '*!*'}).Count -ne 9){throw 'Linux FILE/S3 archive bodies were not captured.'}
         [void](Test-ArchiveComparison 'linux-collection' 0 -Files @($archive,$it2))
+        Write-Host 'PASS: Linux collects selected FILE/S3 archive bodies using only existing tools and cleans up'
+
+        foreach($files in @($targets.IT1.Files,$targets.IT2.Files)){
+            Write-Utf8 (Join-Path $files 'denied.txt') 'unreadable fixture'
+            Write-Utf8 (Join-Path $files 'zz-after.txt') 'collected after denied assets'
+        }
+        Write-Utf8 (Join-Path $bin 'chmod') @'
+#!/usr/bin/env bash
+set -eu
+/usr/bin/chmod "$@"
+if [[ $# == 3 && $1 == 777 && $3 == */work/asset ]]; then
+    : > "$3.mode-set"
+fi
+'@
+        Write-Utf8 (Join-Path $bin 'cp') @'
+#!/usr/bin/env bash
+set -eu
+if [[ $# == 3 && $1 == -- && $3 == */work/asset ]]; then
+    if [[ ! -f $3 || ! -f $3.mode-set ]]; then
+        printf 'The temporary file must be created and chmod run before copying.\n' >&2
+        exit 99
+    fi
+    rm -- "$3.mode-set"
+    case "$2" in
+        */denied.txt|*/service.jar)
+            printf '%s' 'incomplete copy' > "$3"
+            printf "cp: cannot open '%s' for reading: Permission denied\n" "$2" >&2
+            exit 1
+            ;;
+    esac
+fi
+exec /usr/bin/cp "$@"
+'@
+        $permissionArchive=Invoke-LinuxArchiveFixture 'linux-permissions'
+        $permissionCapture=Read-SnapshotDocument (Read-ArchiveSnapshot $permissionArchive)
+        $permissionRecords=Read-SnapshotRecords $permissionCapture.RecordLines
+        $failed=@($permissionRecords.Records | Where-Object {$_.PSObject.Properties['CollectionError']})
+        $later=$permissionRecords.Records | Where-Object Name -CEQ 'app/zz-after.txt'
+        if(($failed.Name -join ',') -cne 'app/denied.txt,app/service.jar' -or
+           -not $later -or [Text.Encoding]::UTF8.GetString($later.Body).TrimEnd() -cne 'collected after denied assets' -or
+           (Get-Content -LiteralPath (Join-Path $output 'linux-permissions/wire.txt') -Encoding UTF8 -Raw) -notmatch '権限がありません: app/denied.txt'){
+            throw 'FILE permission failures were not recorded or interrupted collection of a later file.'
+        }
+        $it2=Save-TestResult IT2
+        $permissionReport=Test-ArchiveComparison 'linux-file-permissions' 1 -Files @($permissionArchive,$it2) -NoLocal
+        $permissionRows=Get-ReportRows $permissionReport
+        foreach($name in @('app/denied.txt','app/service.jar')){
+            $row=$permissionRows | Where-Object B -CEQ $name
+            if($row.Decision -cne '不一致' -or
+               -not $row.Element.SelectSingleNode('./td[@data-environment="IT1"]/span[@class="asset-state" and .="取得失敗"]') -or
+               -not $row.Element.SelectSingleNode('./td[@class="comparison-summary"]/ul/li[@data-env="IT1" and @data-type="collection-error"]')){
+                throw "The report did not show the FILE permission failure as a mismatch: $name"
+            }
+        }
+        $entry=$permissionRows | Where-Object B -CEQ 'app/service.jar!/conf/app.json'
+        $laterRow=$permissionRows | Where-Object B -CEQ 'app/zz-after.txt'
+        if($entry.E -cne '比較不可' -or $laterRow.Decision -cne '一致'){
+            throw 'The report treated unreadable archive entries as missing or failed to compare a later file.'
+        }
+        [void](Test-ArchiveComparison 'linux-file-permissions-alone' 1 -Files @($permissionArchive) -NoLocal)
+        $originalReference=$reference
+        $reference=Join-Path $output 'permissions-reference'
+        Write-Utf8 (Join-Path $localFiles 'denied.txt') 'reference file'
+        $local.AllowedDifferences=@(@{Type='FILE';Id='app';Path='denied.txt';AllowedText=@{LOCAL='reference file';IT2='unreadable fixture'};Reason='許容差分と取得失敗の混在'})
+        Save-TestConfig $local
+        [void](Collect-LocalInputs $configs $reference)
+        $mixedReport=Test-ArchiveComparison 'linux-file-permissions-with-allowed' 1 -Files @($permissionArchive,$it2)
+        $mixedRow=Get-ReportRows $mixedReport | Where-Object B -CEQ 'app/denied.txt'
+        if($mixedRow.Decision -cne '不一致' -or
+           -not $mixedRow.Element.SelectSingleNode('./td[@class="comparison-summary"]/ul/li[@data-env="IT1" and @data-type="collection-error"]') -or
+           -not $mixedRow.Element.SelectSingleNode('./td[@class="comparison-summary"]/ul/li[@data-env="IT2" and @data-type="allowed"]')){
+            throw 'An allowed difference masked a FILE collection failure.'
+        }
+        $reference=$originalReference
+        $local.Remove('AllowedDifferences')
+        Save-TestConfig $local
+        Write-Host 'PASS: FILE copy permissions are set before copying and failures remain visible in reports'
     }finally{Remove-LinuxRuntime $payload.Runtime $context.OutputDirectory;$env:TEST_ARCHIVE_S3=$null}
-    Write-Host 'PASS: Linux collects selected FILE/S3 archive bodies using only existing tools and cleans up'
 }
 
 # Leave one representative report showing reference-free text/binary differences.

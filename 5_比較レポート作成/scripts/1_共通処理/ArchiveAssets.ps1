@@ -16,7 +16,8 @@
         Write-TaskProgress 'JAR・ZIP解析' ("内部ファイルを確認しています: {0}" -f $spec.Name)
         $physicalName=if($owner.PSObject.Properties['PhysicalName']){$owner.PhysicalName}else{$owner.Name}
         if($null -eq $owner.Body){
-            $errors.Add($ownerKey,'内部比較に必要な本体が収集結果にありません。同じ Compare_ArchiveFiles の設定で再収集してください。')
+            $message=if($owner.PSObject.Properties['CollectionError']){$owner.CollectionError}else{'内部比較に必要な本体が収集結果にありません。同じ Compare_ArchiveFiles の設定で再収集してください。'}
+            $errors.Add($ownerKey,$message)
             continue
         }
         $expanded=New-Object 'Collections.Generic.List[object]'

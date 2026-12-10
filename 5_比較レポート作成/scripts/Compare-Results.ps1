@@ -161,12 +161,12 @@ try {
                 Test-AssetInCollectionScope $capture.Policies 's3' $_.Name
             } | Select-Object -First 1).Count -gt 0
         }
-        $hasGlueFailure=@(
+        $hasCollectionFailure=@(
             foreach($map in $assets.Values){
-                $map.Values | Where-Object {$_.Scope -ceq 'glue' -and $_.GlueDefinition.Error} | Select-Object -First 1
+                $map.Values | Where-Object {$_.PSObject.Properties['CollectionError'] -and $_.CollectionError} | Select-Object -First 1
             }
         ).Count -gt 0
-        if(-not ($canCheckMarker -or $hasGlueFailure)){throw '比較には収集済みの対象が2件以上必要です。S3マーカーを照合する場合は、そのマーカーを収集範囲に含む環境1件で比較できます。'}
+        if(-not ($canCheckMarker -or $hasCollectionFailure)){throw '比較には収集済みの対象が2件以上必要です。S3マーカーを照合する場合は、そのマーカーを収集範囲に含む環境1件で比較できます。'}
     }
     Write-TaskProgress '比較レポート作成' '資材ごとの一致・不一致を判定しています' 4 7
     $keys=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
@@ -204,7 +204,7 @@ try {
         $useReference=$true;$archiveRow=$false
         if($archiveBody){$useReference=$archiveOwners[$key].UseReference;$archiveRow=$true}
         elseif($asset.PSObject.Properties['ArchiveOwner']){$useReference=$asset.UseReference;$archiveRow=$true}
-        $archiveErrors=@{};$glueErrors=@{}
+        $archiveErrors=@{};$collectionErrors=@{}
         $sourceName=if($asset.PSObject.Properties['SourceName']){$asset.SourceName}else{$asset.Name}
         $expectedMarker=$expectedMarkers.ContainsKey($key)
         if($asset.Scope -ceq 'glue'){
@@ -257,6 +257,12 @@ try {
             }
             if($asset.Scope -notin $scopes -or -not $inScope){$row.EnvironmentHashes[$name]='（点検対象外）';continue}
             if(-not $snapshots.ContainsKey($name) -or ($directoryRow -and -not $snapshots[$name].FileDirectoriesCollected)){$row.EnvironmentHashes[$name]='未収集';continue}
+            $currentAsset=$assets[$name][$key]
+            if($currentAsset -and $currentAsset.PSObject.Properties['CollectionError'] -and $currentAsset.CollectionError){
+                $collectionErrors[$name]=$currentAsset.CollectionError
+                $row.EnvironmentHashes[$name]='取得失敗'
+                continue
+            }
             if($archiveRow){
                 $readError=$snapshots[$name].Snapshot.ArchiveErrors[$ownerKey]
                 if($readError){
@@ -264,19 +270,10 @@ try {
                     if(-not $archiveBody){$row.EnvironmentHashes[$name]='比較不可';continue}
                 }
             }
-            $exists=$assets[$name].ContainsKey($key)
-            if($exists -and $asset.Scope -ceq 'glue'){
-                $errorMessage=$assets[$name][$key].GlueDefinition.Error
-                if($errorMessage){
-                    $glueErrors[$name]=$errorMessage
-                    $row.EnvironmentHashes[$name]='取得失敗'
-                    continue
-                }
-            }
-            $value=if(-not $exists){'（なし）'}elseif($directoryRow){'（あり）'}else{$assets[$name][$key].Hash}
-            if($exists){$present++}
+            $value=if(-not $currentAsset){'（なし）'}elseif($directoryRow){'（あり）'}else{$currentAsset.Hash}
+            if($currentAsset){$present++}
             $row.EnvironmentHashes[$name]=$value
-            $values.Add($(if($archiveBody -and $exists){'（あり）'}else{$value}));$participants.Add($name)
+            $values.Add($(if($archiveBody -and $currentAsset){'（あり）'}else{$value}));$participants.Add($name)
         }
         if($archiveBody -and $archiveErrors.Count){$row.ArchiveErrors=$archiveErrors}
         $row.Status='一致';$row.Reason='';$row.Basis='';$row.BasisHash=''
@@ -294,10 +291,10 @@ try {
             $row.Status='比較不可'
             $row.Reason=if($archiveErrors.Count){'内部ファイルを読み取れないJAR・ZIPがあります。'}elseif($item.Environment -and $hash -eq '未収集'){'環境別のGit資材が未収集'}elseif($values.Count -eq 1){'比較対象が'+$participants[0]+'のみ'}elseif($values.Count -eq 0){'比較対象が未収集'}elseif($archiveRow){'比較対象のJAR／ZIPが未配置'}else{'比較対象の資材が未配置'}
         }
-        if($glueErrors.Count){
+        if($collectionErrors.Count){
             $row.Status='不一致'
-            $row.Reason='ジョブ定義の取得に失敗しました。'
-            $row.GlueErrors=$glueErrors
+            $row.Reason=if($asset.Scope -ceq 'glue'){'ジョブ定義の取得に失敗しました。'}else{'ファイルの取得に失敗しました。'}
+            $row.CollectionErrors=$collectionErrors
             if(-not $row.Basis -and $participants.Count){
                 $row.Basis=$participants[0];$row.BasisHash=$values[0]
             }

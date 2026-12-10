@@ -6,7 +6,7 @@ export AWS_PAGER=''
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 trap 'printf "MC_ERROR: Linux収集に失敗しました（%s 行目）。\n" "$LINENO" >&2' ERR
-for tool in sha256sum iconv od tr find sort cmp stat mktemp sed grep cut date cp mv tar gzip; do
+for tool in sha256sum iconv od tr find sort cmp stat mktemp sed grep cut date cp chmod mv tar gzip; do
     command -v "$tool" >/dev/null || { printf 'MC_ERROR: 必要なコマンドが見つかりません: %s\n' "$tool"; exit 2; }
 done
 sha256sum --status -c checksums.txt

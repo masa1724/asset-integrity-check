@@ -144,9 +144,9 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
         $values=@(foreach($environment in $Environments){
             if($environment.Name -ceq 'LOCAL' -and $row.PSObject.Properties['ExpectedMarker']){'—';continue}
             $status=if($environment.Name -eq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$environment.Name]}
+            if($status -ceq '取得失敗'){'—';continue}
             if($status -cin @('未収集','（なし）','（点検対象外）','（比較元なし）')){$status;continue}
             if($kind -ceq 'G'){
-                if($status -ceq '取得失敗'){'—';continue}
                 $job=$Assets[$environment.Name][$targetKey].GlueDefinition
                 $created=if($job.Created){$job.Created}else{'未取得'}
                 $modified=if($job.Modified){$job.Modified}else{'未取得'}

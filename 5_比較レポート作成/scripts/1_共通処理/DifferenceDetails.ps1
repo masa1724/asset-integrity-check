@@ -490,7 +490,9 @@ function New-DifferenceReport([object[]]$Rows,[object[]]$Sources,[string]$Report
                     }
                 }
             }
-            if($changedPairs -gt 0 -and $changedPairs -eq $allowedPairs){$asset.Status='許容差分'}
+            if($changedPairs -gt 0 -and $changedPairs -eq $allowedPairs -and -not $asset.PSObject.Properties['CollectionErrors']){
+                $asset.Status='許容差分'
+            }
         }
         return $details
     }finally{

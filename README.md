@@ -501,6 +501,8 @@ DB認証は `Common_DBUser / Common_DBPassword`、S3認証は収集先LinuxのAW
 
 Windowsで収集用SQL・SH・設定を `payload.tar.gz` にまとめます。SSHで収集先に一時フォルダを作り、SFTPで圧縮ファイルを送信します。LinuxでSHA-256を照合して展開・収集し、結果の `result.tar.gz` をSFTPで取得します。受信側でもSHA-256を照合します。
 
+FILEの一時コピーでは、コピー前に `work/asset` の権限を `777` に設定します。個別ファイルを権限エラーで取得できなかった場合は、比較ID・相対パスを警告に表示して収集を続けます。レポートでは該当環境に「取得失敗」、資材に「不一致」を表示します。起点フォルダの一覧を取得できない場合は収集エラーになります。
+
 | 転送する内容 | アーカイブ内のファイル |
 |---|---|
 | DB・FILE・S3の収集用SH | `scripts/linux/collect-linux.sh`・`collect-files.sh`・`collect-s3.sh` |
