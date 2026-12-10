@@ -34,10 +34,12 @@ Write-Utf8 (Join-Path $bin 'aws') @'
 set -eu
 [[ $1 == glue && $2 == get-job && $3 == --job-name=* && $4 == --output && $5 == json ]]
 job=${3#--job-name=}
-if [[ $job == failed-job ]]; then exit 42; fi
+if [[ $job == both-failed-job || ($job == failed-job && $TEST_GLUE_ENV == IT2) ]]; then exit 42; fi
+if [[ $job == empty-job ]]; then exit 0; fi
+if [[ $job == malformed-job ]]; then printf '%s\n' 'not JSON'; exit 0; fi
 if [[ $TEST_GLUE_ENV == IT1 ]]; then
     printf '{"Job":{"Name":"%s","CreatedOn":"2026-01-01T00:00:00Z","LastModifiedOn":1767225600,"NumberOfWorkers":2,"DefaultArguments":{"--key":"x","--Key":"y"}}}\n' "$job"
-elif [[ $job == equal-job ]]; then
+elif [[ $job == equal-job || $job == zz-later-job ]]; then
     printf '{"Job":{"DefaultArguments":{"--Key":"y","--key":"x"},"LastModifiedOn":"2026-02-02T00:00:00Z","NumberOfWorkers":2,"Name":"%s"}}\n' "$job"
 else
     printf '{"Job":{"Name":"%s","NumberOfWorkers":5}}\n' "$job"
@@ -116,6 +118,45 @@ if('glue' -cnotin $empty.Metadata.Scopes -or ($empty.RecordLines -cmatch '^G\|')
 }
 $it2Config.Glue.JobNamesCommand='false | cat';Save-Config $it2Config
 Invoke-GlueFixture IT2 'list-failure' 'Collect_Glue.JobNamesCommand'
-$it2Config.Glue.JobNamesCommand="printf '%s\n' failed-job";Save-Config $it2Config
-Invoke-GlueFixture IT2 'get-failure' 'failed-job'
+$it1Config=Read-EnvironmentConfig $configs 'IT1'
+$it1Config.Glue.JobNamesCommand="printf '%s\n' failed-job both-failed-job zz-later-job";Save-Config $it1Config
+$it2Config.Glue.JobNamesCommand="printf '%s\n' failed-job both-failed-job empty-job malformed-job zz-later-job";Save-Config $it2Config
+$withFailures1=Invoke-GlueFixture IT1 'failures-it1'
+$withFailures2=Invoke-GlueFixture IT2 'failures-it2'
+$failedSnapshot=Read-SnapshotRecords (Read-SnapshotDocument (Read-ArchiveSnapshot $withFailures2)).RecordLines
+$jobs=@($failedSnapshot.Records | Where-Object Kind -CEQ 'G')
+if($jobs.Count -ne 5 -or @($jobs | Where-Object {$_.GlueDefinition.Error}).Count -ne 4 -or
+   ($jobs | Where-Object Name -CEQ 'zz-later-job').GlueDefinition.Error -or
+   (Get-Content -LiteralPath (Join-Path $output 'failures-it2/mock-linux.log') -Raw) -notmatch '取得できませんでした: failed-job'){
+    throw 'A failed Glue definition was not recorded or prevented collection of a later job.'
+}
+
+foreach($case in @(
+    @{Name='compare-failures';Environments=@('IT1','IT2');Returns=@($withFailures1,$withFailures2);LaterVerdict='一致'}
+    @{Name='single-with-failures';Environments=@('IT2');Returns=@($withFailures2);LaterVerdict='比較不可'}
+)){
+    $failureReports=Join-Path $output $case.Name
+    & (Join-Path $root '5_比較レポート作成/scripts/Compare-Results.ps1') -ConfigDirectory $configs -Environment $case.Environments -Results $case.Returns -ReportDirectory $failureReports
+    if($LASTEXITCODE -ne 1){throw "Collection failures must generate a report with exit code 1: $($case.Name)"}
+    $failureReport=Get-TestComparisonReport $failureReports
+    $failureRows=@(Get-ReportRows $failureReport)
+    foreach($name in @('failed-job','both-failed-job','empty-job','malformed-job')){
+        $row=$failureRows | Where-Object B -CEQ $name
+        if($row.Decision -cne '不一致' -or
+           -not $row.Element.SelectSingleNode('./td[@data-environment="IT2"]/span[@class="asset-state" and .="取得失敗"]') -or
+           -not $row.Element.SelectSingleNode('./td[@class="comparison-summary"]/ul/li[@data-env="IT2" and @data-type="collection-error"]') -or
+           $row.Element.SelectSingleNode('./td[@class="comparison-summary"]/ul/li[@data-type="presence"]')){
+            throw "The report treated a Glue failure as missing or equal: $name"
+        }
+    }
+    $afterFailure=$failureRows | Where-Object B -CEQ 'zz-later-job'
+    if($afterFailure.Decision -cne $case.LaterVerdict){throw 'The report did not process a subsequently collected job normally.'}
+    if($case.Environments.Count -eq 2){
+        $both=$failureRows | Where-Object B -CEQ 'both-failed-job'
+        if($both.Element.SelectNodes('./td[@class="comparison-summary"]/ul/li[@data-type="collection-error"]').Count -ne 2){
+            throw 'The report did not show failures for both environments.'
+        }
+    }
+}
+Write-Host 'PASS: Glue definition failures and invalid output keep collection running and publish mismatches'
 Write-Host "PASS: Glue Linux collection, errors, old result compatibility and job definition comparison. Report: $report"

@@ -146,6 +146,7 @@ function Get-AssetTimestamps([object[]]$Rows,$Snapshots,[object[]]$Inputs,[objec
             $status=if($environment.Name -eq 'LOCAL'){$row.Reference}else{$row.EnvironmentHashes[$environment.Name]}
             if($status -cin @('未収集','（なし）','（点検対象外）','（比較元なし）')){$status;continue}
             if($kind -ceq 'G'){
+                if($status -ceq '取得失敗'){'—';continue}
                 $job=$Assets[$environment.Name][$targetKey].GlueDefinition
                 $created=if($job.Created){$job.Created}else{'未取得'}
                 $modified=if($job.Modified){$job.Modified}else{'未取得'}

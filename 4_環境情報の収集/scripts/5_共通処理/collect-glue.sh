@@ -12,8 +12,8 @@ while IFS= read -r job; do
     [[ -n $job ]] || continue
     printf 'Glueのジョブ定義を取得しています: %s\n' "$job" >&2
     if ! aws glue get-job --job-name="$job" --output json > "$work/glue-job.json" || [[ ! -s $work/glue-job.json ]]; then
-        printf 'MC_ERROR: Glueのジョブ定義を取得できませんでした: %s\n' "$job" >&2
-        exit 2
+        printf '警告: Glueのジョブ定義を取得できませんでした: %s\n' "$job" >&2
+        printf '%s' '{"DefinitionUnavailable":true}' > "$work/glue-job.json"
     fi
     job_key=$(hexkey "$job")
     job_hash=$(hashfile "$work/glue-job.json")

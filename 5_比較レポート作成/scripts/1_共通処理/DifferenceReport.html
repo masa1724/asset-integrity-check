@@ -237,7 +237,7 @@ button { margin-top: .55rem; border: 1px solid #afc3d2; border-radius: .3rem; pa
       <label>判定<select id="result-verdict"><option value="">すべて</option><option>一致</option><option>不一致</option><option>許容差分</option><option>比較不可</option></select></label>
       <label class="result-search-label">差分概要<input id="result-summary" type="search" placeholder="例: BOM"/></label>
       <label>比較先環境<select id="result-environment"><option value="">すべて</option><!-- RESULT_ENVIRONMENTS --></select></label>
-      <label>差分の種類<select id="result-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option><option value="allowed">許容差分</option></select></label>
+      <label>差分の種類<select id="result-type"><option value="">すべて</option><option value="modified">内容変更</option><option value="presence">片側のみ</option><option value="allowed">許容差分</option><option value="collection-error">取得失敗</option></select></label>
       <button id="full-hashes" type="button" aria-pressed="false">全ハッシュを表示</button>
     </div>
     <p class="result-total" id="comparison-count" aria-live="polite"></p>

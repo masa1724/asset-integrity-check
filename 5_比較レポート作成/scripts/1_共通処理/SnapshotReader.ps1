@@ -254,7 +254,8 @@ function Get-SnapshotAssets($Snapshot) {
     foreach ($r in $Snapshot.Records) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
         if($r.Kind -ceq 'G'){
-            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$r.GlueDefinition.Hash;Scope='glue';GlueDefinition=$r.GlueDefinition})
+            $hash=if(-not $r.GlueDefinition.Error){$r.GlueDefinition.Hash}else{''}
+            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$hash;Scope='glue';GlueDefinition=$r.GlueDefinition})
             continue
         }
         if($r.Kind -eq 'A'){

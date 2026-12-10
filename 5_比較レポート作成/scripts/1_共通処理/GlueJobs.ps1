@@ -49,6 +49,10 @@ function Read-GlueJobDefinition([byte[]]$Bytes,[string]$JobName) {
         $quota.MaxArrayLength=[Math]::Max(4096,$Bytes.Length)
         $reader=[Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader($Bytes,$quota)
         try{$document=[Xml.XmlDocument]::new();$document.Load($reader)}finally{$reader.Dispose()}
+        if($document.DocumentElement.psbase.ChildNodes.Count -eq 1 -and
+           $document.SelectSingleNode('/root[@type="object"]/DefinitionUnavailable[@type="boolean" and text()="true"]')){
+            return [pscustomobject]@{Error='ジョブ定義を取得できませんでした。'}
+        }
         $jobs=$document.SelectNodes('/root[@type="object"]/Job[@type="object"]')
         if($jobs.Count -ne 1){throw 'Job オブジェクトがありません。'}
         $job=$jobs[0]
@@ -60,7 +64,7 @@ function Read-GlueJobDefinition([byte[]]$Bytes,[string]$JobName) {
         $json=Convert-GlueJobJson $job
         return [pscustomobject]@{
             Json=$json;Hash=(Get-ContentHash ([Text.Encoding]::UTF8.GetBytes($json)))
-            Created=$created;Modified=$modified
+            Created=$created;Modified=$modified;Error=''
         }
-    }catch{throw "Glueジョブ定義を読み取れません: $JobName。$($_.Exception.Message)"}
+    }catch{return [pscustomobject]@{Error='ジョブ定義のJSONを読み取れませんでした。'}}
 }

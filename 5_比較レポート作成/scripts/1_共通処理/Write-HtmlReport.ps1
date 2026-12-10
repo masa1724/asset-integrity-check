@@ -28,11 +28,20 @@ function Write-HtmlComparison($Writer,[object[]]$Rows,[object[]]$Environments,$E
         if(-not $comparisonDetail -and $row.Participants.Count){$comparisonDetail=($row.Participants -join '・')+'で比較'}
         $Writer.WriteLine('<tr data-asset="'+$name+'" data-category="'+$category+'" data-verdict="'+$verdict+'"><td class="asset-kind">'+$category+'</td><th scope="row" class="asset-name">'+$name+'</th><td><span class="verdict '+$verdictClasses[$row.Status]+'">'+$verdict+'</span></td><td class="comparison-status">'+(Get-HtmlReportText $comparisonDetail)+'</td>')
         $assetEntries=$EntriesByAsset[$row.Key]
-        if($assetEntries){
+        $glueErrors=if($row.PSObject.Properties['GlueErrors']){$row.GlueErrors}
+        if($assetEntries -or $glueErrors){
             $Writer.WriteLine('<td class="comparison-summary"><ul>')
-            foreach($entry in $assetEntries.Values){
-                $target=Get-HtmlReportText $entry.Pair.TargetId
-                $Writer.WriteLine('<li data-env="'+$target+'" data-type="'+$entry.Pair.Type+'">'+$entry.Summary+'</li>')
+            foreach($environment in $Environments){
+                $id=$environment.Name
+                $target=Get-HtmlReportText $id
+                if($glueErrors -and $glueErrors.ContainsKey($id)){
+                    $summary=Get-HtmlReportText ($id+'・'+$glueErrors[$id])
+                    $Writer.WriteLine('<li data-env="'+$target+'" data-type="collection-error">'+$summary+'</li>')
+                }
+                if($assetEntries -and $assetEntries.Contains($id)){
+                    $entry=$assetEntries[$id]
+                    $Writer.WriteLine('<li data-env="'+$target+'" data-type="'+$entry.Pair.Type+'">'+$entry.Summary+'</li>')
+                }
             }
             $Writer.WriteLine('</ul></td>')
         }else{$Writer.WriteLine('<td class="comparison-summary">—</td>')}
