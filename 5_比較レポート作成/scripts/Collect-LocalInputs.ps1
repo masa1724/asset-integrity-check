@@ -88,10 +88,20 @@ function Collect-LocalInputs([string]$ConfigDirectory,[string]$ReferenceDirector
             $bodyPaths=$archivePaths+@($mappings|Where-Object{$_.ReadBody}|ForEach-Object{$_.From})
             $recursive=Get-AssetSetRecursive $set
             $aliases=Get-AssetPathAliases $set $set.Id
-            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded -PathAliases $aliases)){
+            $include=[string[]]@($set['Include'] | Where-Object {$_})
+            $directories=$null
+            if($scope.Kind -ceq 'F' -and $recursive -and @($include | Where-Object {$_.EndsWith('/')}).Count){
+                $directories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+            }
+            foreach($file in @(Get-FolderAssets $folder $bodyPaths $recursive -ExplicitPaths $explicitPaths -Exclude $excluded -PathAliases $aliases -Include $include -Directories $directories)){
                 $key=Get-HexKey ($set.Id+'/'+$file.Within)
                 $records.Add($scope.Kind+'|'+$key+'|'+$file.SHA256)
                 if($null -ne $file.Body){$records.AddRange([string[]]@(Get-BodyRecords $scope.Kind $key $file.SHA256 $file.Body))}
+            }
+            foreach($directory in $directories){
+                $relative=$directory.Substring($folder.TrimEnd('\','/').Length+1).Replace('\','/')+'/'
+                if($relative -cnotin $include -or $relative -cin $set['Exclude']){continue}
+                $records.Add('R|'+(Get-HexKey ($set.Id+'/'+$relative))+'|'+(Get-BytesSha ([byte[]]@())))
             }
             $afterGit=Get-SourceGitInfo $folder $cfg
             if($afterGit.Commit -cne $git.Commit){throw 'ローカル資材の収集中に収集元のGit HEADが変更されました。'}

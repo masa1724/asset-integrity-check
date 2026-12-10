@@ -4,7 +4,7 @@ list_file_entries() {
         file=${entry:1}
         relative=${file#"${root%/}/"}
         if [[ ${entry:0:1} == d ]]; then relative+='/'; fi
-        if ! is_excluded FILE "$id" "$relative"; then printf '%s\0' "$entry"; fi
+        if is_selected FILE "$id" "$relative"; then printf '%s\0' "$entry"; fi
     done | sort -z
 }
 

@@ -246,8 +246,12 @@ flowchart LR
 | `Path` | 条件付き可 | — | この環境・比較IDの起点。FILEはLinuxの絶対パス、S3はバケット・プレフィックスのURI。値を連想配列で指定する場合は必須。パスだけなら文字列形式を使用可。 | `'/opt/app'`、`'s3://example-it1/assets/'` |
 | `Recursive` | 可 | `$true` | この環境・比較IDで再帰検索するか。falseは直下のみ。ほかの環境・IDへは適用しない。 | `$true`、`$false` |
 | `PathAliases` | 可 | `@{}` | 実際のファイル・オブジェクト名を照合名に読み替える。両側とも起点からの相対パス。左辺はファイル名部分に `*` を使える。[設定例](#collection-path-rules) | `@{ 'lib/app-*.jar'='lib/app.jar' }` |
+| `IncludeFiles` | 可 | `@()` | 収集するFILEの個別ファイル。`IncludeFolders` と合わせて候補を選ぶ。 | `@('lib/app.jar')` |
+| `IncludeFolders` | 可 | `@()` | 収集するFILEのフォルダと配下の資材。 | `@('conf')` |
 | `ExcludeFiles` | 可 | `@()` | FILEで収集しない個別ファイルの相対パス。 | `@('draft.txt')` |
 | `ExcludeFolders` | 可 | `@()` | FILEで収集しないフォルダの相対パス。フォルダと配下の資材が対象。 | `@('jobs')` |
+| `IncludeObjects` | 可 | `@()` | 収集するS3の個別オブジェクト。`IncludePrefixes` と合わせて候補を選ぶ。 | `@('releases/app.zip')` |
+| `IncludePrefixes` | 可 | `@()` | 収集するS3のプレフィックス。マーカーと配下のオブジェクトが対象。 | `@('jobs/')` |
 | `ExcludeObjects` | 可 | `@()` | S3で収集しない個別オブジェクトの相対キー。末尾 `/` のオブジェクトも個別指定できる。 | `@('draft.txt', 'logs/')` |
 | `ExcludePrefixes` | 可 | `@()` | S3で収集しない相対プレフィックス。プレフィックスのマーカーと配下のオブジェクトが対象。 | `@('jobs/')` |
 
@@ -255,7 +259,8 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `Schema` | 条件付き可 | `Collect_Schemas` の唯一の値 | テーブルのスキーマ名。`Collect_Schemas` が複数の場合は各テーブルに明示。 | `'dbo'` |
 | `Table` | 不可 | — | テーブル名。 | `'CodeMaster'` |
-| `ExcludeColumns` | 可 | `@()`（全列比較） | 比較から除外する列名。列名は大文字小文字まで一致させる。 | `@('UpdatedAt', 'UpdatedBy')`、`@()` |
+| `IncludeColumns` | 可 | `@()`（列を絞り込まない） | 比較する列名。大文字小文字まで一致させる。 | `@('Id', 'Value')` |
+| `ExcludeColumns` | 可 | `@()` | 比較から除外する列名。大文字小文字まで一致させる。 | `@('UpdatedAt', 'UpdatedBy')` |
 
 <a id="config-compare"></a>
 
@@ -266,7 +271,7 @@ flowchart LR
 | `Compare_CollectLocal` | LOCAL | 可 | `$true` | 比較時にローカルDB・比較元フォルダも収集するかを指定。`$false` でも、設定済みのS3マーカーは各環境の収集結果と照合する。 | `$true`、`$false` |
 | `Compare_FileSets` | LOCAL | 可 | 空（比較IDなし） | 比較実行Windows上にあるFILEの比較元フォルダ。比較IDごとにパス文字列、または下表の `Path`・追加項目を持つ連想配列で指定。※6 | `@{ app='C:/source/shell/scripts' }` |
 | `Compare_S3Sets` | LOCAL | 可 | 空（比較IDなし） | 比較IDごとに、S3の比較元ローカルフォルダや、S3に存在してほしいマーカーを指定。※6 | `@{ assets=@{ Markers=@('', 'logs/') } }` |
-| `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference`・`Exclude` |
+| `Compare_ArchiveFiles` | LOCAL | 可 | `@()` | 内部も比較するJAR・ZIPの配列。収集時にも参照。空配列はアーカイブ全体のハッシュのみ比較。 | 下表の `Type`・`Id`・`Path`・`UseReference`・`Include`・`Exclude` |
 | `Compare_AllowedDifferences` | LOCAL | 可 | `@()` | FILE・S3のテキストの指定部分を許容。 | `Type`・`Id`・`Path`・`AllowedText`・`Reason`。`LOCAL.example.psd1` を参照 |
 | `Compare_EclipseFolder` | LOCAL | 可 | 自動検索 | JAR内のクラスを逆コンパイルするEclipseのフォルダ。省略時は `PATH` の `eclipse.exe`、次に `%LOCALAPPDATA%/Programs/Eclipse` とその直下を検索し、1つに特定できた配置を使用。※3 | `'C:/tools/eclipse'` |
 | `Compare_ReportOrder` | 対象環境 | 可 | `0` | HTMLレポートの環境列の順序。整数で指定し、小さい順。同値なら環境ID順。 | `10`、`20`、`30` |
@@ -276,6 +281,7 @@ flowchart LR
 | 比較ID（連想配列のキー） | FILE・S3 | 不可 | — | 環境側の起点と対応付ける比較ID。値の中にIdを重複記載する必要はない。※6 | `'app'`、`'assets'` |
 | `Path` | FILE・S3 | 条件付き可 | — | ローカルの比較元フォルダ。Git管理・コミット済みかに関係なく実ファイルを比較。S3でマーカーの存在だけを照合する場合は省略できる。パスだけなら文字列形式を使用可。※3 | `'../2_Git資材の取得/outputs/shell/scripts'`、`'C:/source/static'` |
 | `Recursive` | FILE・S3 | 可 | `$true` | LOCALの比較元フォルダで再帰検索するか。このIDにだけ適用。対象環境は各 `Collect_FileRoots / Collect_S3Roots` で独立して指定。 | `$true`、`$false` |
+| `Include` | FILE・S3 | 可 | `@()`（絞り込まない） | このIDで比較する相対パス。FILEの `'logs/'` はフォルダ自体の有無を比較。`PathMapping` の元ファイルを選ぶと、配置先を比較する。 | `@('app.zip')`、FILEの `@('logs/')` |
 | `Exclude` | FILE・S3 | 可 | `@()` | 配布しないGit側のファイルを相対パスで指定。FILEでは、末尾に `/` を付けるとそのフォルダ自体の有無を点検対象から外す。 | `@('draft.txt')`、FILEの `@('logs/')` |
 | `PathMapping` | FILE・S3 | 可 | `@{}` | 環境IDごとに、Git側と配置後の相対パスを指定。元ファイルは共通の配布予定から自動で外れます。[設定例](#release-paths) | `@{ IT1=@{ 'settings-it1.conf'='settings.conf' } }` |
 | `PathAliases` | FILE・S3 | 可 | `@{}` | Git側の実ファイル名を照合名に読み替える。対象環境側の設定と同じ書式。[設定例](#collection-path-rules) | `@{ 'lib/app-*.jar'='lib/app.jar' }` |
@@ -287,9 +293,12 @@ flowchart LR
 | `Id` | 不可 | — | FILE・S3の比較ID。環境間だけで比較する場合は、対象環境の起点に設定したIDを指定し、`UseReference=$false` にする。 | `'app'`、`'assets'` |
 | `Path` | 不可 | — | アーカイブ本体の照合名。`/` 区切りの相対パスで `.jar`・`.zip` を指定。`PathAliases` を使う場合は右辺の名前を指定する。 | `'lib/app.jar'`、`'release.zip'` |
 | `UseReference` | 可 | `$true` | Git正本と比較するか。Gitに比較元がないJAR等はfalseにして環境間で比較。アーカイブ本体と内部ファイルの両方に適用。 | `$true`、`$false` |
+| `Include` | 可 | `@()`（絞り込まない） | 全比較環境で比較する内部ファイルの相対パス。大文字小文字を含めて完全一致。 | `@('conf/app.json')` |
 | `Exclude` | 可 | `@()` | すべての比較環境で除外する内部ファイルの相対パス。大文字小文字を含めて完全一致。 | `@('META-INF/MANIFEST.MF')` |
 
 ### 共通の記述ルール
+
+Includeを省略するか空配列にすると、対象を絞り込みません。IncludeとExcludeの両方に該当した場合は、Excludeを優先します。収集設定のIncludeとExcludeには、`PathAliases` で読み替える前の相対パスを指定します。比較設定のパスは照合名で指定でき、`PathMapping` を使う場合は元ファイルを選びます。
 
 #### ■ FILE・S3の設定例
 
@@ -431,7 +440,7 @@ DB最新化記録には、実際に適用したSQLファイルのパスが適用
 | DB(DDL) | 指定スキーマ | スキーマ名 |
 | DB(DDL) | テーブル | 列・型・NULL可否・既定値・計算列、主キー・一意制約・CHECK制約・外部キー制約、インデックス等の構造化定義。外部キーは参照先スキーマ・テーブル、列の対応と順序、更新・削除時の動作、有効・信頼状態も含む |
 | DB(DDL) | シーケンス | 型・開始値・増分・最小値・最大値・循環・キャッシュ設定。シーケンスごとに独立した資材として収集 |
-| DB(DML) | 指定テーブル | `Collect_DmlTables.ExcludeColumns` で除外した列を除く全登録行。行順に依存せず、重複行の件数も比較 |
+| DB(DML) | 指定テーブル | `IncludeColumns` と `ExcludeColumns` を適用した列の全登録行。行順に依存せず、重複行の件数も比較 |
 | FILE・S3 | 指定起点配下のファイル・オブジェクト | 相対パス・内容のSHA-256と、FILEの最終更新日時またはS3の `LastModified`。拡張子が `sh,json,py,txt,conf,env` のものは本文も保持。指定アーカイブ以外のバイナリはハッシュで比較 |
 | FILE | Linuxの収集起点配下のフォルダ | 空フォルダを含むフォルダの相対パス。Gitの配布予定または同じ比較IDの収集先Linux間で有無を照合 |
 | FILE・S3 | `Compare_ArchiveFiles` で指定したJAR・ZIP | 内部比較用にアーカイブ本体のバイト列も保持。Linuxでは展開せず、比較実行Windowsで内部を読み取る |
@@ -680,7 +689,7 @@ Git側の比較IDを収集していない場合や、Git側の起点が `Recursi
 
 #### ■ 設定変更後の再収集
 
-収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較ID、`PathAliases`、除外キーを変更した場合は、その環境を収集し直してください。`UseReference`・LOCALの `Exclude`・`PathMapping`・`PathAliases`・`Markers` だけの変更では、対象環境の収集結果を再利用できます。
+収集時と比較時で `PlanId` が異なる場合はエラーにします。`PlanId` に含まれる指定を変更した場合は、更新後の設定で各環境を収集し直してください。各環境の `Collect_FileRoots`・`Collect_S3Roots` で比較ID、`PathAliases`、IncludeやExcludeを変更した場合は、その環境を収集し直してください。LOCALの比較設定やJAR・ZIP内部のInclude・Excludeだけを変更した場合は、対象環境の収集結果を再利用できます。
 
 収集結果に記録されたDBの接続先・DB名、FILEの起点、S3のバケット・プレフィックスが、比較時の環境設定と異なる場合は、コマンドウィンドウに対象環境、設定項目、収集時と現在の値を表示します。比較は配置済みの収集結果で続けます。現在の接続先や起点を点検する場合は、その環境を再収集してください。
 
@@ -742,6 +751,35 @@ Compare_ArchiveFiles = @(
 
 `PathMapping` と併用する場合は、左辺をGit側の実ファイルの相対パス、右辺を対象環境での照合名で指定します。Git側のファイル名も読み替える場合は、LOCALの `Compare_FileSets` または `Compare_S3Sets` に `PathAliases` を指定します。
 
+#### ■ 格納先が異なるZIPを1つずつ収集して比較する
+
+```powershell
+# IT1.psd1
+Collect_S3Roots = @{
+    release = @{
+        Path = 's3://example-it1/releases/'
+        IncludeObjects = @('2026/12/app-it1.zip')
+        PathAliases = @{ '2026/12/app-it1.zip'='app.zip' }
+    }
+}
+
+# IT2.psd1
+Collect_S3Roots = @{
+    release = @{
+        Path = 's3://example-it2/deploy/'
+        IncludeObjects = @('archives/stable/app-it2.zip')
+        PathAliases = @{ 'archives/stable/app-it2.zip'='app.zip' }
+    }
+}
+
+# LOCAL.psd1
+Compare_ArchiveFiles = @(
+    @{ Type='S3'; Id='release'; Path='app.zip'; UseReference=$false }
+)
+```
+
+この設定では各環境で指定したZIPだけを取得し、レポートで `release/app.zip` として照合します。ZIP内部の比較も絞る場合は、`Compare_ArchiveFiles` の項目へ `Include=@('conf/app.json')` を追加します。
+
 #### ■ S3マーカーの欠落を設定だけで点検する
 
 ```powershell
@@ -758,7 +796,7 @@ Compare_S3Sets = @{ assets=@{ Markers=@('', 'logs/') } }
 
 FILEで `Recursive=$false` を指定すると、Linuxでは起点直下のファイルとフォルダを、ローカル側では起点直下のファイルを収集します。
 
-S3の通常ファイルは `aws s3 cp --recursive` で比較IDごとに一括ダウンロードします。`Recursive=$false` の場合は `--exclude '*/*'` を付けます。AWS CLIは配下全体を列挙し、ダウンロードは直下のファイルに絞ります。`ExcludeObjects` と `ExcludePrefixes` は引き続き適用します。S3キーがLinux上でファイルとフォルダの両方に当たるなど、一括取得で安全に展開できない起点は `get-object --if-match` で個別取得します。
+S3の通常ファイルは `aws s3 cp --recursive` で比較IDごとに一括ダウンロードします。`Recursive=$false` の場合は `--exclude '*/*'` を付けます。AWS CLIは配下全体を列挙し、ダウンロードは直下のファイルに絞ります。`IncludeObjects` だけで対象を絞る場合は、候補キーを `head-object` で確認し、選択したものを `get-object --if-match` で個別取得します。`IncludePrefixes` を指定した場合は一覧から対象を選んで個別取得します。一括取得で安全に展開できない起点も個別取得になります。
 
 収集前後の照合用一覧は、`Recursive=$false` の場合に `--delimiter /` を付けて直下に絞ります。起点自身のマーカーは一覧から、直下の末尾 `/` オブジェクトは `head-object` で確認します。権限エラーは収集エラーになります。一括取得ではダウンロードしたファイルの有無とサイズを照合し、前後の一覧でキー・ETag・サイズ・更新日時が変わった場合は収集をエラーにします。
 

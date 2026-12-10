@@ -24,9 +24,11 @@ function Write-Asset([string]$Base,[string]$Relative,[string]$Content,[switch]$A
     if(-not $Archive){Write-Utf8 $path $Content;return}
     $zip=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
     try{
-        $entry=$zip.CreateEntry('settings.conf')
-        $writer=[IO.StreamWriter]::new($entry.Open(),[Text.UTF8Encoding]::new($false))
-        try{$writer.Write($Content)}finally{$writer.Dispose()}
+        foreach($name in @('settings.conf','skip.conf','other.conf')){
+            $entry=$zip.CreateEntry($name)
+            $writer=[IO.StreamWriter]::new($entry.Open(),[Text.UTF8Encoding]::new($false))
+            try{$writer.Write($Content)}finally{$writer.Dispose()}
+        }
     }finally{$zip.Dispose()}
 }
 function Get-UnixPath([string]$Path){
@@ -98,10 +100,23 @@ while (($#)); do
 done
 root=$TEST_OBJECT_ROOT/$bucket
 if [[ $operation == list-objects-v2 ]]; then
+    [[ ${TEST_EXACT_ONLY-0} == 0 || $bucket != fixture-it1 ]]
     if [[ $query == length* ]]; then printf '0\n'; exit; fi
     while IFS= read -r -d '' file; do
         printf '%s%s\t"etag"\t%s\t2026-12-01T07:00:00Z\n' "$prefix" "${file#"$root"/}" "$(stat -c %s "$file")"
     done < <(find "$root" -type f -print0)
+elif [[ $operation == head-object || $operation == get-object ]]; then
+    file=$root/${key#release/}
+    if [[ ! -f $file ]]; then
+        printf 'An error occurred (404) when calling the HeadObject operation: Not Found\n' >&2
+        exit 254
+    fi
+    if [[ $operation == head-object ]]; then
+        printf '"etag"\t%s\t2026-12-01T07:00:00Z\n' "$(stat -c %s "$file")"
+    else
+        cp -- "$file" "$output"
+        printf '%s/%s\n' "$bucket" "$key" >> "$TEST_AWS_TRACE"
+    fi
 else
     exit 2
 fi
@@ -251,8 +266,72 @@ try{
     Compare-Selection 'alias-collision' @($conflict,$results[1]) 2 -ExpectedError @(
         "IT1 の PathAliases で照合名 'app/lib/service.jar' が重複",'app/lib/service-[stable]-2.jar','app/lib/service-[stable]-3.jar'
     )
+
+    $local.CollectLocal=$true
+    $local.FileSets[0].Include=@('lib/service.jar','lib/info.conf','draft.txt','empty/')
+    $local.FileSets[0].Exclude=@('draft.txt')
+    [void][IO.Directory]::CreateDirectory((Join-Path $localApp 'empty'))
+    $localAssets=Join-Path $output 'git/assets'
+    Write-Asset $localAssets 'skip1.txt' 'excluded from comparison'
+    $local.S3Sets=@(@{Id='assets';SourcePath=$localAssets;Include=@('packages/edge.zip','skip1.txt');Exclude=@('skip1.txt')})
+    foreach($spec in $local.ArchiveFiles){
+        $spec.Include=@('settings.conf','skip.conf')
+        $spec.Exclude=@('skip.conf')
+    }
+    Save-Config $local
+    if(-not (Collect-LocalInputs $configs $reference)){throw 'The selected LOCAL files were not captured.'}
+    [IO.File]::WriteAllText($tracePath,'')
+    $env:TEST_EXACT_ONLY='1'
+    $filtered=@(foreach($name in @('IT1','IT2')){
+        $cfg=Read-EnvironmentConfig $configs $name
+        $app=$cfg.FileRoots.app
+        $jar=if($name -ceq 'IT1'){'lib/service-[stable]-2.jar'}else{'lib/worker-2.jar'}
+        $app.IncludeFiles=@($jar,'draft.txt')
+        $app.IncludeFolders=@('empty')
+        if($name -ceq 'IT2'){$app.IncludeFiles+=@('lib/info-v2.cfg')}
+        [void][IO.Directory]::CreateDirectory((Join-Path $output ($name+'/empty')))
+        $s3=$cfg.S3Roots.assets
+        $path=if($name -ceq 'IT1'){'packages/remote-IT1.zip'}else{'other-release/deeper/artifact.zip'}
+        $s3.PathAliases=@{$path='packages/edge.zip'}
+        if($name -ceq 'IT1'){
+            $s3.IncludeObjects=@($path,'missing.zip','skip.txt')
+        }else{
+            Write-Asset (Join-Path $objects 'fixture-it2') $path 'edge=IT2' -Archive
+            Write-Asset (Join-Path $objects 'fixture-it2') 'other-release/skip.txt' 'excluded prefix'
+            Write-Asset (Join-Path $objects 'fixture-it2') 'other-release/skipped/child.txt' 'excluded subtree'
+            $s3.IncludePrefixes=@('other-release')
+            $s3.IncludeObjects=@('skip1.txt')
+            $s3.ExcludePrefixes=@('other-release/skipped')
+            $s3.ExcludeObjects=@('other-release/skip.txt')
+        }
+        Save-Config $cfg
+        Collect-TestArchive $name ('included-'+$name)
+    })
+    Remove-Item Env:TEST_EXACT_ONLY
+    $trace=[IO.File]::ReadAllLines($tracePath)
+    $expectedDownloads=@(
+        'fixture-it1/release/packages/remote-IT1.zip',
+        'fixture-it2/release/other-release/deeper/artifact.zip',
+        'fixture-it2/release/skip1.txt'
+    )
+    if(Compare-Object $expectedDownloads $trace){throw 'S3 downloaded an unselected object or skipped a selected one.'}
+    $filteredReport=Compare-Selection 'include-and-exclude' $filtered 1 -WithReference
+    $rows=@(Get-ReportRows $filteredReport)
+    foreach($key in @('app/lib/service.jar!/settings.conf','assets/packages/edge.zip!/settings.conf')){
+        $row=$rows | Where-Object B -CEQ $key
+        if($row.Decision -cne '不一致' -or $row.E -cnotmatch '^[0-9A-F]{64}$' -or $row.F -cnotmatch '^[0-9A-F]{64}$'){
+            throw "Included archive entry was not compared for both environments: $key"
+        }
+    }
+    if(@($rows | Where-Object {$_.B -cmatch '(?:other|skip)\.conf|draft\.txt|skip1\.txt|ignore1|service-\[stable\]-3\.jar'}).Count){
+        throw 'Excluded or unselected entries leaked into the comparison.'
+    }
+    $info=$rows | Where-Object B -CEQ 'app/lib/info.conf'
+    if($info.E -cne '（点検対象外）' -or $info.F -cnotmatch '^[0-9A-F]{64}$'){throw 'An unselected FILE was reported as missing.'}
+    if(($rows | Where-Object B -CEQ 'app/empty/').Decision -cne '一致'){throw 'An explicitly selected empty directory was not matched.'}
 }finally{
     $env:TEST_OBJECT_ROOT=$oldObjectRoot
     $env:TEST_AWS_TRACE=$oldAwsTrace
+    Remove-Item Env:TEST_EXACT_ONLY -ErrorAction SilentlyContinue
 }
-Write-Host "PASS: FILE/S3 aliases and exclusions, collisions, stale settings, and LOCAL-independent markers. Fixtures: $output"
+Write-Host "PASS: FILE/S3 selection and aliases, archive entries, collisions, stale settings, and LOCAL-independent markers. Fixtures: $output"

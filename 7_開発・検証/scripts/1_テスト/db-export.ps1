@@ -169,4 +169,15 @@ Write-Host 'PASS: real DDL hashes ignore generated PK/UNIQUE/default IDs and for
 $dataSnapshot=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$sql.data+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
 Assert-ExportValues $qualified $dataSnapshot $values
 Write-Host 'PASS: real DML export through sqlcmd, snapshot import and detail display preserves NULL, quotes and all string whitespace'
+$plan.DmlTables=@(Resolve-DmlTableSettings @(@{
+    Table=$tableName;IncludeColumns=@('Id','Value');ExcludeColumns=@('Id')
+}) $plan.Schemas)
+$selectedSql=(Get-CollectionSql $plan).data
+$selected=Read-SnapshotRecords @(Invoke-CheckSql ($setup+$selectedSql+$finish) $Server tempdb '' '' -TrustServerCertificate $true)
+$projection=$selected.Records | Where-Object Kind -CEQ 'L'
+$columns=[Text.Encoding]::Unicode.GetString($projection.Body) | ConvertFrom-Json
+if($columns.hasCompleteKey -or @($columns.columns).Count -ne 1 -or $columns.columns[0].name -cne 'Value'){
+    throw 'DML column inclusion or exclusion precedence produced the wrong projection.'
+}
+Write-Host 'PASS: real DML IncludeColumns selects only the listed columns and ExcludeColumns takes precedence'
 Write-Host ('All DB export checks passed. Fixtures: '+$output)

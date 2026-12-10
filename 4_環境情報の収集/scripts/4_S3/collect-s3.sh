@@ -1,6 +1,33 @@
+head_s3_object() {
+    local key=$1 etag size modified extra
+    if aws s3api head-object --bucket "$bucket" --key "$key" --query '[ETag,ContentLength,LastModified]' --output text > "$work/s3.head" 2> "$work/s3.head.error"; then
+        IFS=$'\t' read -r etag size modified extra < "$work/s3.head" || return 2
+        [[ -n $etag && $size =~ ^[0-9]+$ && -z $extra ]] || return 2
+        printf '%s\t%s\t%s\t%s\n' "$key" "$etag" "$size" "$modified"
+    elif ! grep -Eq '^An error occurred \((404|NoSuchKey|NotFound)\) when calling the HeadObject operation:' "$work/s3.head.error"; then
+        cat "$work/s3.head.error" >&2
+        return 2
+    fi
+}
+
 snapshot_s3_objects() {
-    local destination=$1 phase=$2 bad bad_count child relative etag size modified extra key row
+    local destination=$1 phase=$2 bad bad_count child relative key row entry
+    local paths="S3_INCLUDE_PATHS_${id}[@]" trees="S3_INCLUDE_TREES_${id}[@]"
+    local -a included_trees=("${!trees-}")
     printf 'S3 [%s]: %s...\n' "$id" "$phase" >&2
+    if [[ $has_include == 1 && -z ${included_trees[0]-} ]]; then
+        : > "$destination.raw"
+        for entry in "${!paths-}"; do
+            relative=${entry#"$id/"}
+            [[ $recursive == 1 || ${relative%/} != */* ]] || continue
+            is_selected S3 "$id" "$relative" || continue
+            key=$prefix$relative
+            [[ -n $key ]] || continue
+            head_s3_object "$key" >> "$destination.raw" || return $?
+        done
+        sort "$destination.raw" > "$destination"
+        return
+    fi
     local -a list_args=(s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix")
     [[ $recursive == 1 ]] || list_args+=(--delimiter /)
     # Validate row/column separators before reading AWS text output as TSV.
@@ -17,24 +44,17 @@ snapshot_s3_objects() {
             [[ $child == "$prefix"* && $child == */ ]]
             relative=${child#"$prefix"}
             [[ -n $relative && ${relative%/} != */* ]]
-            if is_excluded S3 "$id" "$relative"; then continue; fi
+            is_selected S3 "$id" "$relative" || continue
             # Delimiter results hide folder-marker objects inside CommonPrefixes.
             # HEAD the immediate prefix itself, never list its descendants.
-            if aws s3api head-object --bucket "$bucket" --key "$child" --query '[ETag,ContentLength,LastModified]' --output text > "$work/s3.marker" 2> "$work/s3.marker.error"; then
-                IFS=$'\t' read -r etag size modified extra < "$work/s3.marker"
-                [[ -n $etag && $size =~ ^[0-9]+$ && -z $extra ]]
-                printf '%s\t%s\t%s\t%s\n' "$child" "$etag" "$size" "$modified" >> "$destination.raw"
-            elif ! grep -Eq '^An error occurred \((404|NoSuchKey|NotFound)\) when calling the HeadObject operation:' "$work/s3.marker.error"; then
-                cat "$work/s3.marker.error" >&2
-                return 2
-            fi
+            head_s3_object "$child" >> "$destination.raw" || return $?
         done < "$work/s3.prefixes"
     fi
     while IFS= read -r row; do
         # AWS CLI may print None for an empty list. Real objects have additional TSV fields.
         [[ -n $row && $row != None ]] || continue
         key=${row%%$'\t'*}
-        if ! is_excluded S3 "$id" "${key#"$prefix"}"; then printf '%s\n' "$row"; fi
+        if is_selected S3 "$id" "${key#"$prefix"}"; then printf '%s\n' "$row"; fi
     done < "$destination.raw" | sort > "$destination"
 }
 
@@ -92,6 +112,7 @@ download_s3_files() {
 for id in "${S3_IDS[@]}"; do
     var="S3_$id"; uri=${!var}; location=${uri#s3://}
     recursive_var="S3_RECURSIVE_$id"; recursive=${!recursive_var-1}
+    include_var="S3_HAS_INCLUDE_$id"; has_include=${!include_var-0}
     [[ $recursive == 0 || $recursive == 1 ]]
     [[ $uri == s3://*/* ]]
     bucket=${location%%/*}; prefix=${location#*/}
@@ -103,6 +124,7 @@ for id in "${S3_IDS[@]}"; do
     printf 'S3 [%s]: %s object(s) to collect.\n' "$id" "$object_count" >&2
     download_dir=''
     bulk_files=$(count_s3_bulk_files "$work/s3.before")
+    if [[ $has_include == 1 ]] && (( bulk_files > 0 )); then bulk_files=-1; fi
     # AWS CLI includes the source prefix in its filter pattern.
     case $prefix in *'*'*|*'?'*|*'['*) if (( bulk_files > 0 )); then bulk_files=-1; fi ;; esac
     if (( bulk_files > 0 )); then
@@ -114,7 +136,7 @@ for id in "${S3_IDS[@]}"; do
             exit "$status"
         }
     elif (( bulk_files < 0 )); then
-        printf 'S3 [%s]: downloading individually to preserve object keys...\n' "$id" >&2
+        printf 'S3 [%s]: downloading objects individually...\n' "$id" >&2
     fi
     while IFS=$'\t' read -r key etag size modified; do
         [[ -n $key && $size =~ ^[0-9]+$ && -n $etag ]]

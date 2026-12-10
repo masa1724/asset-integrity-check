@@ -40,8 +40,8 @@ $local=@{
     Compare_FileSets=@{app=@{Path=$gitFiles}}
     Compare_S3Sets=@{assets=@{Path=$gitS3}}
     Compare_ArchiveFiles=@(
-        @{Type='FILE';Id='app';Path='release/app.zip';UseReference=$true}
-        @{Type='FILE';Id='app';Path='variants/it1.zip';UseReference=$true}
+        @{Type='FILE';Id='app';Path='release/app.zip';UseReference=$true;Include=@('snapshot.txt')}
+        @{Type='FILE';Id='app';Path='variants/it1.zip';UseReference=$true;Include=@('unused.txt')}
     )
 }
 Save-Config $local
@@ -155,6 +155,17 @@ foreach($name in $expected){
     if(-not @($rows|Where-Object{$_.B -ceq $name -and $_.Decision.StartsWith('一致')}).Count){throw "Expected a matched release row: $name"}
 }
 if($rows.B -match '^(app|assets)/variants/|^app/draft\.txt$'){throw 'Git-only paths appeared as missing release assets.'}
+$local.Compare_FileSets.app.Include=@('variants/it1.zip','variants/it2.pkg','logging.conf','draft.txt')
+$local.Compare_S3Sets.assets.Include=@('variants/it1.txt','variants/it2.txt')
+Save-Config $local
+$selectedRows=@(Get-ReportRows (Compare-Case 'included-mappings' 0 $equal))
+foreach($name in @('app/release/app.zip!/snapshot.txt（IT1）','app/release/app.zip!/snapshot.txt（IT2）','assets/live/header.txt（IT1）','assets/live/header.txt（IT2）')){
+    if(($selectedRows | Where-Object B -CEQ $name).Decision -cne '一致'){throw "Selected mapping was not compared: $name"}
+}
+if($selectedRows.B -match 'conf/app\.conf|draft\.txt|it1-only|it2-only'){throw 'An unselected mapping or an excluded file was compared.'}
+$local.Compare_FileSets.app.Remove('Include')
+$local.Compare_S3Sets.assets.Remove('Include')
+Save-Config $local
 $identityFile=@($rows|Where-Object{$_.B -ceq 'app/it1-only.conf（IT1）'})[0]
 $identityObject=@($rows|Where-Object{$_.B -ceq 'assets/it2-only.txt（IT2）'})[0]
 if($identityFile.C -cne $identityFile.E -or $identityFile.F -cne '（点検対象外）' -or

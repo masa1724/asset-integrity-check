@@ -85,6 +85,18 @@ is_excluded() {
     done
     return 1
 }
+is_selected() {
+    local kind=$1 id=$2 relative=$3 entry
+    local include_flag="${kind}_HAS_INCLUDE_$id"
+    local paths="${kind}_INCLUDE_PATHS_${id}[@]" trees="${kind}_INCLUDE_TREES_${id}[@]"
+    if is_excluded "$kind" "$id" "$relative"; then return 1; fi
+    [[ ${!include_flag-0} == 1 ]] || return 0
+    for entry in "${!paths-}"; do [[ $id/$relative != "$entry" ]] || return 0; done
+    for entry in "${!trees-}"; do
+        [[ -z $entry || $relative != "$entry"* ]] || return 0
+    done
+    return 1
+}
 aliased_path() {
     local kind=$1 id=$2 relative=$3 pattern candidate='' destination='' index=0
     local patterns="${kind}_ALIAS_PATTERNS_${id}[@]" paths="${kind}_ALIAS_PATHS_${id}[@]"

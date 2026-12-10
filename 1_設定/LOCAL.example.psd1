@@ -56,7 +56,8 @@
     Collect_Schemas = @('dbo')
     # 登録済みの全行が対象。除外する列だけ指定。@()なら全列を比較します。
     # Collect_Schemasが1件ならSchemaを省略可能。複数なら各テーブルにSchemaを指定します。
-    # ExcludeColumnsを省略すると全列を比較。例：@{ Table='OtherMaster' }
+    # IncludeColumns で比較する列、ExcludeColumns で除外する列を指定します。
+    # 例：@{ Table='OtherMaster'; IncludeColumns=@('Id', 'Value') }
     # 除外列名は大文字小文字まで一致させます。
     Collect_DmlTables = @(
         @{ Table='CodeMaster'; ExcludeColumns=@('UpdatedAt', 'UpdatedBy') }
@@ -75,6 +76,7 @@
     # Compare_FileSets = @{ app=@{ Path='C:/source/app'; PathAliases=@{ 'lib/app-*.jar'='lib/app.jar' } } }
     # 環境ごとに配布するファイルや配置先を指定する場合は、上の Compare_FileSets を次の例に置き換えます。
     # Exclude は配布しない Git 側のファイルを指定します。
+    # Include に相対パスを列挙すると、この比較IDの対象を指定した資材に絞ります。重複時は Exclude を優先します。
     # FILE の Exclude で 'logs/' と書くと、そのフォルダ自体の行を除外します。配下の資材は比較します。
     # PathMapping の元ファイルは共通の配布予定から自動で外れ、指定した環境の配置先と照合します。
     # 左辺は Path からの実ファイルの相対パス、右辺は対象環境での照合名。/ 区切りで、左右に同じパスも指定できます。
@@ -108,6 +110,7 @@
     # 対象追加・Path変更時は各環境で再収集してください。UseReferenceだけの変更は再収集不要です。
     # Compare_ArchiveFiles = @(
     #     @{ Type='FILE'; Id='app'; Path='lib/app.jar'; UseReference=$false; Exclude=@('META-INF/MANIFEST.MF') }
+    #     @{ Type='S3'; Id='release'; Path='app.zip'; UseReference=$false; Include=@('conf/app.json') }
     #     @{ Type='S3'; Id='assets'; Path='release.zip'; UseReference=$false }
     # )
     # 許容差分は各環境の実際の文字列を指定します。通常ファイルの Path は起点からの相対パスです。

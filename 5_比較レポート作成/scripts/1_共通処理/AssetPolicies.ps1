@@ -68,6 +68,15 @@ function Test-RelativeCollectionPath($Policy,[string]$Path) {
     foreach($tree in $Policy.ExcludedTrees){
         if($Path.StartsWith($tree,[StringComparison]::Ordinal)){return $false}
     }
+    $includedPaths=[string[]]$Policy['IncludedPaths']
+    $includedTrees=[string[]]$Policy['IncludedTrees']
+    if(($null -ne $includedPaths -and $includedPaths.Length) -or $includedTrees){
+        $included=$Path -cin $includedPaths
+        foreach($tree in $includedTrees){
+            if($Path.StartsWith($tree,[StringComparison]::Ordinal)){$included=$true;break}
+        }
+        if(-not $included){return $false}
+    }
     if($Policy.Recursive){return $true}
     if($Path.EndsWith('/')){$Path=$Path.Substring(0,$Path.Length-1)}
     return -not $Path.Contains('/')
@@ -88,7 +97,10 @@ function Test-AssetInCollectionScope($Policies,[string]$Scope,[string]$Name,[swi
             $matched=$true
             if(Test-RelativeCollectionPath $policy $rule.Key){return $true}
         }
-        if($matched){return $false}
+        foreach($path in $policy['IncludedPaths']){
+            if((Get-AliasedAssetPath $policy.Aliases $path) -ceq $within -and (Test-RelativeCollectionPath $policy $path)){return $true}
+        }
+        if($matched -and $within -cnotin $policy['IncludedPaths']){return $false}
     }
     return Test-RelativeCollectionPath $policy $within
 }
@@ -97,7 +109,7 @@ function Assert-SnapshotAssetPolicies($Actual,$Configured,[string]$Environment) 
     foreach($key in $keys){
         if(-not $Actual.ContainsKey($key) -or -not $Configured.ContainsKey($key)){throw "収集起点のIDが変更されています: $key。$Environment を現在の設定で再収集してください。"}
         if($Actual[$key].Recursive -ne $Configured[$key].Recursive){throw "Recursive の設定が変更されています: $key。$Environment を現在の設定で再収集してください。"}
-        if($Actual[$key].RulesHash -cne $Configured[$key].RulesHash){throw "PathAliases または除外設定が変更されています: $key。$Environment を現在の設定で再収集してください。"}
+        if($Actual[$key].RulesHash -cne $Configured[$key].RulesHash){throw "PathAliases または除外設定が変更されています（Includeによる選択も含む）: $key。$Environment を現在の設定で再収集してください。"}
     }
 }
 

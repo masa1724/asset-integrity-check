@@ -8,7 +8,7 @@
             if($item -is [string]){$set.SourcePath=$item}
             elseif($item -is [Collections.IDictionary]){
                 foreach($key in $item.Keys){
-                    if($key -cnotin @('Path','Recursive','Markers','Exclude','PathMapping','PathAliases') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "$Setting の比較ID ${id} に不明な項目があります: $key"}
+                    if($key -cnotin @('Path','Recursive','Markers','Include','Exclude','PathMapping','PathAliases') -or ($key -ceq 'Markers' -and $Setting -cne 'Compare_S3Sets')){throw "$Setting の比較ID ${id} に不明な項目があります: $key"}
                     if($key -ceq 'Path'){$set.SourcePath=$item[$key]}else{$set[$key]=$item[$key]}
                 }
             }else{throw "$Setting の各項目にはパス文字列か Path を含むハッシュテーブルを指定してください。"}
@@ -30,7 +30,7 @@
             if($set.ContainsKey('GitPath') -or $set.SourcePath -isnot [string] -or -not $set.SourcePath.Trim()){throw "$Setting の Path は空にできません。"}
         }elseif(-not $set.ContainsKey('GitPath')){
             if($Setting -cne 'Compare_S3Sets' -or -not @(Get-ScopedS3Markers $set).Count){throw "$Setting に Path を指定してください。"}
-            foreach($key in @('PathAliases','PathMapping','Exclude')){
+            foreach($key in @('PathAliases','PathMapping','Include','Exclude')){
                 if($set.ContainsKey($key)){throw "$Setting.$($set.Id) で $key を指定する場合は Path が必要です。"}
             }
         }
@@ -46,22 +46,26 @@ function Resolve-DmlTableSettings($Tables,$Schemas) {
     $schemas=@($Schemas)
     foreach($table in @($Tables)){
         if($table -isnot [Collections.IDictionary]){throw 'Collect_DmlTables の各項目はハッシュテーブルで指定してください。'}
-        foreach($key in $table.Keys){if($key -notin @('Schema','Table','ExcludeColumns')){throw "Collect_DmlTables に不明な項目があります: $key"}}
+        foreach($key in $table.Keys){if($key -notin @('Schema','Table','IncludeColumns','ExcludeColumns')){throw "Collect_DmlTables に不明な項目があります: $key"}}
         $schema=if($table.Contains('Schema')){$table.Schema}elseif($schemas.Count -eq 1){$schemas[0]}else{throw 'Collect_Schemas のスキーマが1つに決まらない場合は、各DMLテーブルの Schema を指定してください。'}
         $name=$table['Table']
         foreach($identifier in @($schema,$name)){
             if($identifier -isnot [string] -or [string]::IsNullOrWhiteSpace($identifier) -or $identifier.Length -gt 128 -or $identifier -match '[\x00-\x1f]'){throw 'DMLの Schema と Table に、空でないSQL識別子を指定してください。'}
         }
-        $excluded=@()
-        if($table.Contains('ExcludeColumns')){
-            if($null -eq $table.ExcludeColumns){throw 'ExcludeColumns には列名の配列を指定してください。列を除外しない場合は空の配列を指定します。'}
-            $excluded=@($table.ExcludeColumns)
-            $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-            foreach($column in $excluded){
-                if($column -isnot [string] -or [string]::IsNullOrWhiteSpace($column) -or $column.Length -gt 128 -or $column -match '[\x00-\x1f]' -or -not $seen.Add($column)){throw 'ExcludeColumns の項目が無効か重複しています。'}
+        $normalized=@{Schema=$schema;Table=$name;ExcludeColumns=@()}
+        foreach($option in @('IncludeColumns','ExcludeColumns')){
+            if(-not $table.Contains($option)){continue}
+            if($null -eq $table[$option] -or ($option -ceq 'IncludeColumns' -and $table[$option] -isnot [array])){
+                throw "$option には列名の配列を指定してください。"
             }
+            $columns=@($table[$option])
+            $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+            foreach($column in $columns){
+                if($column -isnot [string] -or [string]::IsNullOrWhiteSpace($column) -or $column.Length -gt 128 -or $column -match '[\x00-\x1f]' -or -not $seen.Add($column)){throw "$option の項目が無効か重複しています。"}
+            }
+            if($columns.Count){$normalized[$option]=$columns}
         }
-        $resolved.Add(@{Schema=$schema;Table=$name;ExcludeColumns=$excluded})
+        $resolved.Add($normalized)
     }
     return $resolved.ToArray()
 }

@@ -1,5 +1,7 @@
 ﻿function Get-AssetReleasePlan($Config,[object[]]$ArchiveSpecs) {
     $excluded=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $included=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $selectionRoots=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $sources=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $targets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $fileDirectories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -22,11 +24,16 @@
                     $signatureInputs['alias|'+$kind+'|'+(Get-HexKey ($prefix+$pattern))]=$aliases[$pattern]
                     $hasAliases=$true
                 }
-                foreach($path in $set['Exclude']){
-                    $excludeKind=if($kind -ceq 'F' -and $path.EndsWith('/')){'R'}else{$kind}
-                    $logical=if($excludeKind -ceq 'R'){$path}else{Get-AliasedAssetPath $aliases $path}
-                    $key=$excludeKind+'|'+(Get-HexKey ($prefix+$logical))
-                    [void]$excluded.Add($key);$signatureInputs['exclude|'+$key]=$true
+                $hasInclude=@($set['Include'] | Where-Object {$_}).Count -gt 0
+                if($hasInclude){[void]$selectionRoots.Add($group.Scope+'|'+$set.Id)}
+                foreach($option in @('Include','Exclude')){
+                    $selection=if($option -ceq 'Include'){,$included}else{,$excluded}
+                    foreach($path in $set[$option]){
+                        $pathKind=if($kind -ceq 'F' -and $path.EndsWith('/')){'R'}else{$kind}
+                        $logical=Get-AliasedAssetPath $aliases $path
+                        $key=$pathKind+'|'+(Get-HexKey ($prefix+$logical))
+                        [void]$selection.Add($key);$signatureInputs[$option.ToLowerInvariant()+'|'+$key]=$true
+                    }
                 }
                 if(-not $set.Contains('PathMapping')){continue}
                 foreach($environment in $set.PathMapping.Keys){
@@ -35,6 +42,8 @@
                         $to=$names[$from]
                         $sourceName=$prefix+(Get-AliasedAssetPath $aliases $from);$targetName=$prefix+$to
                         $sourceKey=$kind+'|'+(Get-HexKey $sourceName);$targetKey=$kind+'|'+(Get-HexKey $targetName)
+                        if($hasInclude -and (-not $signatureInputs.ContainsKey('include|'+$sourceKey) -or $excluded.Contains($sourceKey) -or $excluded.Contains($targetKey))){continue}
+                        if($hasInclude){[void]$included.Add($targetKey)}
                         $physicalSource=$prefix+$from
                         [void]$sources.Add($sourceKey);$signatureInputs['pathMapping|'+$environment+'|'+$kind+'|'+(Get-HexKey $physicalSource)]=$targetKey
                         $archive=$archives[$targetKey]
@@ -44,8 +53,17 @@
                             [void]$bodySources.Add($kind+'|'+$physicalSource)
                             [void]$bodySources.Add($kind+'|'+$sourceName)
                         }
-                        if($archive -and -not $referenceArchives.ContainsKey($sourceKey)){
-                            $referenceArchives.Add($sourceKey,[pscustomobject]@{Kind=$kind;Type=$group.Category;Name=$sourceName;UseReference=$true})
+                        if($archive){
+                            $mappedSpec=$null
+                            [void]$referenceArchives.TryGetValue($sourceKey,[ref]$mappedSpec)
+                            if(-not $mappedSpec -or -not $mappedSpec.PSObject.Properties['EntrySelections']){
+                                $mappedSpec=[pscustomobject]@{
+                                    Kind=$kind;Type=$group.Category;Name=$sourceName;UseReference=$true
+                                    EntrySelections=(New-Object 'Collections.Generic.List[object]')
+                                }
+                                $referenceArchives[$sourceKey]=$mappedSpec
+                            }
+                            $mappedSpec.EntrySelections.Add($archive)
                         }
                         $mapping=[pscustomobject]@{
                             Environment=$environment;Kind=$kind;Scope=$group.Scope;Id=$set.Id
@@ -78,10 +96,19 @@
     }
     $excluded.UnionWith($sources)
     return @{
-        Excluded=$excluded;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
+        Excluded=$excluded;Included=$included;SelectionRoots=$selectionRoots;Sources=$sources;Targets=$targets;FileDirectories=$fileDirectories;Mappings=$mappings.ToArray()
         BodySources=$bodySources;ReferenceArchives=@($referenceArchives.Values);HasAliases=$hasAliases
         Signature=$(if($signatureInputs.Count){Get-CollectionPlanId $signatureInputs}else{''})
     }
+}
+
+function Test-ReleasePlanInclusion($Plan,[string]$Key,$Asset) {
+    if($Asset.Scope -cnotin @('files','s3')){return $true}
+    $name=$Asset.SourceName
+    $id=$name.Substring(0,$name.IndexOf('/'))
+    if(-not $Plan.SelectionRoots.Contains($Asset.Scope+'|'+$id)){return $true}
+    $owner=Get-ReleaseAssetOwner $Key $Asset
+    return $Plan.Included.Contains($owner) -and (-not $Plan.Excluded.Contains($owner) -or $Plan.Targets.ContainsKey($owner))
 }
 
 function Get-AssetParentDirectories([string]$Name) {
@@ -102,8 +129,9 @@ function Get-PlannedFileDirectories($Reference,$ReleasePlan) {
     $directories=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach($key in $ReleasePlan.FileDirectories.Keys){$directories.Add($key,$ReleasePlan.FileDirectories[$key])}
     foreach($key in $Reference.Keys){
-        if(-not $key.StartsWith('F|',[StringComparison]::Ordinal)){continue}
-        foreach($directory in (Get-AssetParentDirectories $Reference[$key].Name)){
+        $names=if($key.StartsWith('F|',[StringComparison]::Ordinal)){Get-AssetParentDirectories $Reference[$key].Name}
+            elseif($key.StartsWith('R|',[StringComparison]::Ordinal)){$Reference[$key].Name}
+        foreach($directory in $names){
             $directoryKey='R|'+(Get-HexKey $directory)
             $directories[$directoryKey]=[pscustomobject]@{
                 Name=$directory;SourceName=$directory;Category='FILE';Scope='files';Environments=$null
@@ -121,6 +149,7 @@ function Get-DirectoryComparisonItems($Keys,$Assets,$DirectoryPlan,$ReleasePlan,
         if(-not $asset){
             foreach($map in $Assets.Values){if($map.ContainsKey($key)){$asset=$map[$key];break}}
         }
+        if(-not (Test-ReleasePlanInclusion $ReleasePlan $key $asset)){continue}
         $useReference=Test-FileDirectoryReference $ReferencePolicies $asset.Name
         $reference=if(-not $useReference){'（点検対象外）'}elseif($planned){'（あり）'}else{'（なし）'}
         $environments=$null
@@ -168,7 +197,7 @@ function Get-PathMappedComparisonAssets($Plan,$RawReference,$ArchiveOwners) {
             if($expected.ContainsKey($mappedKey)){continue}
             $asset=$RawReference[$key]
             $entryPath=$asset.Name.Substring($asset.SourceName.Length+2)
-            if($ArchiveOwners[$mapping.TargetKey].Exclude.Contains($entryPath)){continue}
+            if(-not (Test-ArchiveEntrySelection $ArchiveOwners[$mapping.TargetKey] $entryPath)){continue}
             $expected.Add($mappedKey,[pscustomobject]@{
                 Category=$asset.Category;Name=$mapping.TargetName+$asset.Name.Substring($asset.SourceName.Length);SourceName=$mapping.TargetName
                 Scope=$asset.Scope;ArchiveOwner=$mapping.TargetKey;UseReference=$true
@@ -185,6 +214,7 @@ function Get-AssetComparisonItems($Keys,$Reference,$RawReference,$Assets,[object
             foreach($map in $Assets.Values){if($map.ContainsKey($key)){$found=$map[$key];break}}
             if($found){$found}else{$ConfiguredAssets[$key]}
         }
+        if(-not (Test-ReleasePlanInclusion $ReleasePlan $key $asset)){continue}
         $owner=Get-ReleaseAssetOwner $key $asset
         $referenceKey=if($Reference.ContainsKey($key)){$key}else{''}
         if(-not $ReleasePlan.Targets.ContainsKey($owner)){

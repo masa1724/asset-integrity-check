@@ -1,6 +1,6 @@
 ﻿function Get-AssetSetRecursive($Set) {
     if($Set -isnot [Collections.IDictionary]){throw 'FILE・S3の比較起点はハッシュテーブルで指定してください。'}
-    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive','Exclude','PathMapping','PathAliases')){throw "FILE・S3の比較起点に不明な項目があります: $key"}}
+    foreach($key in $Set.Keys){if($key -cnotin @('Id','SourcePath','GitPath','Markers','Recursive','Include','Exclude','PathMapping','PathAliases')){throw "FILE・S3の比較起点に不明な項目があります: $key"}}
     if(-not $Set.Contains('Recursive')){return $true}
     if($Set.Recursive -isnot [bool]){throw 'FILE・S3の比較起点の Recursive は $true または $false を指定してください。'}
     return $Set.Recursive
@@ -13,16 +13,17 @@ function Assert-AssetRelativeFilePath($Path,[string]$Setting) {
 }
 
 function Assert-AssetReleaseSettings($Set,[string]$Setting,[bool]$AllowDirectoryExclusions) {
-    if($Set.Contains('Exclude')){
-        if($Set.Exclude -isnot [array]){throw "$Setting.Exclude は相対パスの配列で指定してください。"}
+    foreach($selection in @('Include','Exclude')){
+        if(-not $Set.Contains($selection)){continue}
+        if($Set[$selection] -isnot [array]){throw "$Setting.$selection は相対パスの配列で指定してください。"}
         $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-        foreach($path in $Set.Exclude){
+        foreach($path in $Set[$selection]){
             $relative=$path
             if($AllowDirectoryExclusions -and $path -is [string] -and $path.EndsWith('/')){
                 $relative=$path.Substring(0,$path.Length-1)
             }
-            Assert-AssetRelativeFilePath $relative "$Setting.Exclude"
-            if(-not $seen.Add($path)){throw "$Setting.Exclude のパスが重複しています: $path"}
+            Assert-AssetRelativeFilePath $relative "$Setting.$selection"
+            if(-not $seen.Add($path)){throw "$Setting.$selection のパスが重複しています: $path"}
         }
     }
     if(-not $Set.Contains('PathMapping')){return}
@@ -80,28 +81,31 @@ function Get-AliasedAssetPath($Aliases,[string]$Path) {
 function Get-RootCollectionSetting($Value,[string]$Kind) {
     if($Value -is [string]){$Value=@{Path=$Value}}
     if($Value -isnot [Collections.IDictionary] -or -not $Value.Contains('Path') -or $Value.Path -isnot [string]){throw 'Collect_FileRoots・Collect_S3Roots にはパス文字列または @{ Path=...; Recursive=... } を指定してください。'}
-    $exactKey=if($Kind -ceq 'FILE'){'ExcludeFiles'}else{'ExcludeObjects'}
-    $treeKey=if($Kind -ceq 'FILE'){'ExcludeFolders'}else{'ExcludePrefixes'}
-    foreach($key in $Value.Keys){if($key -cnotin @('Path','Recursive','PathAliases',$exactKey,$treeKey)){throw "$Kind の収集起点に不明な項目があります: $key"}}
+    $exactKind=if($Kind -ceq 'FILE'){'Files'}else{'Objects'}
+    $treeKind=if($Kind -ceq 'FILE'){'Folders'}else{'Prefixes'}
+    $exactKeys=@("Exclude$exactKind","Include$exactKind")
+    $treeKeys=@("Exclude$treeKind","Include$treeKind")
+    $pathKeys=$exactKeys+$treeKeys
+    foreach($key in $Value.Keys){if($key -cnotin (@('Path','Recursive','PathAliases')+$pathKeys)){throw "$Kind の収集起点に不明な項目があります: $key"}}
     $recursive=$true
     if($Value.Contains('Recursive')){if($Value.Recursive -isnot [bool]){throw '収集起点の Recursive は $true または $false を指定してください。'};$recursive=$Value.Recursive}
     $rules=@{}
-    $excluded=@{}
-    foreach($key in @($exactKey,$treeKey)){
+    $selection=@{}
+    foreach($key in $pathKeys){
         $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         if($Value.Contains($key)){
             if($Value[$key] -isnot [array]){throw "$key は相対パスの配列で指定してください。"}
             foreach($path in $Value[$key]){
                 if($path -isnot [string]){throw "$key には相対パスを指定してください。"}
                 $relative=$path
-                if(($key -ceq $treeKey -or $Kind -ceq 'S3') -and $relative.EndsWith('/')){$relative=$relative.Substring(0,$relative.Length-1)}
-                if($relative -or $Kind -cne 'S3' -or $key -cne $exactKey -or $path -cne ''){Assert-AssetRelativeFilePath $relative $key}
-                $normalized=if($key -ceq $treeKey){$relative+'/'}else{$path}
+                if(($key -cin $treeKeys -or $Kind -ceq 'S3') -and $relative.EndsWith('/')){$relative=$relative.Substring(0,$relative.Length-1)}
+                if($relative -or $Kind -cne 'S3' -or $key -cnotin $exactKeys -or $path -cne ''){Assert-AssetRelativeFilePath $relative $key}
+                $normalized=if($key -cin $treeKeys){$relative+'/'}else{$path}
                 if(-not $seen.Add($normalized)){throw "$key のパスが重複しています: $path"}
             }
         }
         $paths=[string[]]@($seen);[Array]::Sort($paths,[StringComparer]::Ordinal)
-        $excluded[$key]=$paths
+        $selection[$key]=$paths
         if($paths.Count){$rules[$key]=$paths}
     }
     $aliases=Get-AssetPathAliases $Value $Kind
@@ -111,7 +115,8 @@ function Get-RootCollectionSetting($Value,[string]$Kind) {
     }
     return @{
         Path=$Value.Path;Recursive=$recursive;Aliases=$aliases
-        ExcludedPaths=$excluded[$exactKey];ExcludedTrees=$excluded[$treeKey]
+        ExcludedPaths=$selection[$exactKeys[0]];ExcludedTrees=$selection[$treeKeys[0]]
+        IncludedPaths=$selection[$exactKeys[1]];IncludedTrees=$selection[$treeKeys[1]]
         RulesHash=$(if($rules.Count){Get-CollectionPlanId $rules}else{''})
     }
 }
@@ -122,6 +127,7 @@ function Get-ScopedS3Markers($Set) {
     foreach($marker in @($Set.Markers)){
         if($marker -isnot [string] -or ($marker -and -not $marker.EndsWith('/')) -or -not $seen.Add($marker)){throw 'S3マーカーが無効か重複しています。'}
         if(-not $recursive -and $marker -and $marker.Substring(0,$marker.Length-1).Contains('/')){throw '階層の深いS3マーカーは Recursive=false の対象範囲外です。親プレフィックスを別の起点に指定してください。'}
+        if($Set['Include'] -and $marker -cnotin $Set['Include']){continue}
         $marker
     }
 }

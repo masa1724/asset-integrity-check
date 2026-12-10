@@ -25,6 +25,7 @@
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
     # IT1 の app-*.jar と同じ照合名にします。配置先の異なるジョブは jobs という比較IDで対応させます。
+    # IncludeFiles / IncludeFolders で収集を絞り込めます。両方に該当した場合は Exclude を優先します。
     # Collect_FileRoots = @{
     #     app  = @{ Path='/opt/app'; PathAliases=@{ 'lib/service-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('batch-jobs') }
     #     jobs = '/opt/app/batch-jobs'
@@ -37,6 +38,10 @@
     # Collect_S3Roots = @{
     #     assets = @{ Path='s3://example-it2/assets/'; PathAliases=@{ 'package-*.zip'='release.zip' }; ExcludeObjects=@('draft.txt'); ExcludePrefixes=@('batch-jobs/') }
     #     jobs   = 's3://example-it2/assets/batch-jobs/'
+    # }
+    # IT1と格納場所が異なるZIPを1つだけ取得し、同じ照合名にする例。
+    # Collect_S3Roots = @{
+    #     release = @{ Path='s3://example-it2/deploy/'; IncludeObjects=@('archives/stable/app-it2.zip'); PathAliases=@{ 'archives/stable/app-it2.zip'='app.zip' } }
     # }
 
     # ===== 5_比較レポート作成（Compare_） =====

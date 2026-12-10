@@ -25,7 +25,8 @@
     # 直下のみの例：@{ app=@{ Path='/opt/app'; Recursive=$false } }
     Collect_FileRoots = @{ app='/opt/app' }
     # ファイル名の * は同じフォルダ内で照合します。照合名は IT2 でも lib/app.jar にそろえます。
-    # ExcludeFiles はファイル単位、ExcludeFolders は配下も含みます。どちらも各起点からの相対パスです。
+    # IncludeFiles / ExcludeFiles はファイル単位、IncludeFolders / ExcludeFolders は配下も含みます。
+    # いずれも実際の相対パスで指定し、両方に該当した場合は Exclude を優先します。
     # Collect_FileRoots = @{
     #     app  = @{ Path='/opt/app'; PathAliases=@{ 'lib/app-*.jar'='lib/app.jar' }; ExcludeFiles=@('draft.txt'); ExcludeFolders=@('jobs') }
     #     jobs = '/opt/app/jobs'
@@ -38,6 +39,10 @@
     # Collect_S3Roots = @{
     #     assets = @{ Path='s3://example-it1/assets/'; PathAliases=@{ 'release-*.zip'='release.zip' }; ExcludeObjects=@('draft.txt'); ExcludePrefixes=@('jobs/') }
     #     jobs   = 's3://example-it1/assets/jobs/'
+    # }
+    # ZIPを1つだけ取得してIT2と同じ照合名にする例。IncludePrefixes なら配下をまとめて取得します。
+    # Collect_S3Roots = @{
+    #     release = @{ Path='s3://example-it1/releases/'; IncludeObjects=@('2026/12/app-it1.zip'); PathAliases=@{ '2026/12/app-it1.zip'='app.zip' } }
     # }
 
     # ===== 5_比較レポート作成（Compare_） =====

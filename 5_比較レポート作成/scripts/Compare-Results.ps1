@@ -84,10 +84,15 @@ try {
         $refMeta=$document.Metadata
         if($refMeta.Environment -cne 'LOCAL'){throw 'ローカルの収集結果の環境IDには LOCAL を指定してください。'}
         $capturedReleaseRules=if($refMeta.PSObject.Properties['ReleaseRulesSHA256']){$refMeta.ReleaseRulesSHA256}else{''}
-        if(($capturedReleaseRules -or $releasePlan.HasAliases) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'LOCALを収集した後に Exclude、PathMapping、PathAliases の設定が変更されています。LOCALを再収集してください。'}
+        if(($capturedReleaseRules -or $releasePlan.HasAliases -or $releasePlan.SelectionRoots.Count) -and $capturedReleaseRules -cne $releasePlan.Signature){throw 'LOCALを収集した後に Exclude、PathMapping、PathAliases の設定が変更されています（Includeによる選択も含む）。LOCALを再収集してください。'}
         $refSnapshot=Read-SnapshotRecords $document.RecordLines $releasePlan.BodySources $localAliases
-        if($refSnapshot.Records.Where({$_.Kind -ceq 'R'},'First').Count){throw 'ローカルの収集結果にLinuxのフォルダレコードが含まれています。'}
         $refPolicies=Get-SnapshotAssetPolicies $refSnapshot
+        foreach($record in $refSnapshot.Records.Where({$_.Kind -ceq 'R'})){
+            $key='R|'+$record.Key
+            if(-not $releasePlan.Included.Contains($key) -or $releasePlan.Excluded.Contains($key) -or -not (Test-FileDirectoryReference $refPolicies $record.Name)){
+                throw 'ローカルの収集結果に設定範囲外のフォルダレコードが含まれています。'
+            }
+        }
         foreach($key in $localAliases.Keys){
             if($refPolicies.ContainsKey($key)){$refPolicies[$key].Aliases=$localAliases[$key].Aliases}
         }
@@ -98,6 +103,7 @@ try {
         foreach($key in $rawReference.Keys){
             $asset=$rawReference[$key];$owner=Get-ReleaseAssetOwner $key $asset
             if($releasePlan.Excluded.Contains($owner)){continue}
+            if(-not (Test-ReleasePlanInclusion $releasePlan $key $asset)){continue}
             if($owner -cne $key -and (-not $archiveOwners.ContainsKey($owner) -or -not $archiveOwners[$owner].UseReference)){continue}
             $reference.Add($key,$asset)
         }

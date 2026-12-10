@@ -41,9 +41,13 @@
             $destinations=@(foreach($pattern in $patterns){$setting.Aliases[$pattern]})
             $expressions=@(foreach($pattern in $patterns){'^'+(ConvertTo-AssetPathRegex $pattern)+'$'})
             $exactPaths=@(foreach($path in $setting.ExcludedPaths){$id+'/'+$path})
+            $includedPaths=@(foreach($path in $setting.IncludedPaths){$id+'/'+$path})
+            $lines+=$scope.Type+'_HAS_INCLUDE_'+$id+'='+$(if($includedPaths.Count -or $setting.IncludedTrees.Count){'1'}else{'0'})
             foreach($list in @(
                 @{Name='EXCLUDE_PATHS';Values=$exactPaths},
                 @{Name='EXCLUDE_TREES';Values=$setting.ExcludedTrees},
+                @{Name='INCLUDE_PATHS';Values=$includedPaths},
+                @{Name='INCLUDE_TREES';Values=$setting.IncludedTrees},
                 @{Name='ALIAS_PATTERNS';Values=$expressions},
                 @{Name='ALIAS_PATHS';Values=$destinations}
             )){

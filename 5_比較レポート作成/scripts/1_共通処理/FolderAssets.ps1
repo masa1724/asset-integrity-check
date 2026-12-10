@@ -11,7 +11,7 @@
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "収集元フォルダが見つかりません: $folder" }
     return (Resolve-Path -LiteralPath $folder).Path
 }
-function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
+function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true,$Directories=$null) {
     $root=Get-Item -LiteralPath $Directory -Force
     if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'シンボリックリンクには対応していません。' }
     $pending=New-Object 'Collections.Generic.Stack[string]'
@@ -21,17 +21,24 @@ function Get-FolderAssetPaths([string]$Directory,[bool]$Recursive=$true) {
         foreach ($item in Get-ChildItem -LiteralPath ($pending.Pop()) -Force) {
             if ($item.Name -ieq '.git') { continue }
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'シンボリックリンクには対応していません。' }
-            if ($item.PSIsContainer) { if($Recursive){$pending.Push($item.FullName)} }
+            if ($item.PSIsContainer) {
+                if($Recursive){
+                    $pending.Push($item.FullName)
+                    if($null -ne $Directories){[void]$Directories.Add($item.FullName)}
+                }
+            }
             else { $paths.Add($item.FullName) }
         }
     }
     $sorted=$paths.ToArray(); [Array]::Sort($sorted,[StringComparer]::Ordinal)
     return $sorted
 }
-function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{}) {
+function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$BodyPaths=@(),[bool]$Recursive=$true,[string[]]$ExplicitPaths=@(),[string[]]$Exclude=@(),$PathAliases=@{},[string[]]$Include=@(),$Directories=$null) {
     Write-TaskProgress 'ファイル収集' ("ファイル一覧を取得しています: {0}" -f $Directory)
-    $paths=@(Get-FolderAssetPaths $Directory $Recursive)
+    $paths=@(Get-FolderAssetPaths $Directory $Recursive $Directories)
     $prefix=$Directory.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+    $includedNames=@($Include | ForEach-Object {Get-AliasedAssetPath $PathAliases $_})
+    $excludedNames=@($Exclude | ForEach-Object {Get-AliasedAssetPath $PathAliases $_})
     $selected=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach($path in $paths){[void]$selected.Add($path)}
     foreach($relative in $ExplicitPaths){
@@ -65,6 +72,7 @@ function Get-FolderAssets([string]$Directory,[Alias('ArchivePaths')][string[]]$B
         $within=$path.Substring($prefix.Length).Replace('\','/')
         if($within -cin $Exclude){continue}
         $logical=Get-AliasedAssetPath $PathAliases $within
+        if($Include.Count -and ($logical -cnotin $includedNames -or $logical -cin $excludedNames)){continue}
         $before=Get-Item -LiteralPath $path -Force
         $length=$before.Length; $modified=$before.LastWriteTimeUtc.Ticks
         $body=$null
