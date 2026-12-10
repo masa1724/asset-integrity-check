@@ -103,22 +103,30 @@ CROSS APPLY (SELECT (
         JSON_QUERY((SELECT normalized.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint,
             i.fill_factor, i.is_padded, i.ignore_dup_key, i.allow_row_locks, i.allow_page_locks,
             i.has_filter, i.filter_definition, i.is_disabled, p.data_compression_desc,
-            JSON_QUERY((SELECT c.name, ix.key_ordinal, ix.is_descending_key, ix.is_included_column
+            JSON_QUERY(index_columns.definition) AS columns
+            FROM sys.indexes i JOIN sys.partitions p ON p.object_id=i.object_id AND p.index_id=i.index_id
+            LEFT JOIN sys.key_constraints kc ON kc.parent_object_id=i.object_id AND kc.unique_index_id=i.index_id
+            CROSS APPLY (SELECT (SELECT c.name, ix.key_ordinal, ix.is_descending_key, ix.is_included_column
                 FROM sys.index_columns ix JOIN sys.columns c ON c.object_id=ix.object_id AND c.column_id=ix.column_id
                 WHERE ix.object_id=i.object_id AND ix.index_id=i.index_id
-                ORDER BY ix.index_column_id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS columns
-            FROM sys.indexes i JOIN sys.partitions p ON p.object_id=i.object_id AND p.index_id=i.index_id
+                ORDER BY ix.index_column_id FOR JSON PATH, INCLUDE_NULL_VALUES) AS definition) index_columns
             CROSS APPLY (SELECT CHARINDEX(N'__',REVERSE(i.name)) AS suffix_position) generated
             CROSS APPLY (SELECT CASE
-                -- Strip only the final generated hex ID in PK__<table>__<ID> names.
-                WHEN i.is_primary_key=1 AND LEFT(i.name,4) COLLATE Latin1_General_100_BIN2=N'PK__'
+                -- Keep the constraint prefix and strip only the final generated hex ID.
+                WHEN ((i.is_primary_key=1 AND LEFT(i.name,4) COLLATE Latin1_General_100_BIN2=N'PK__')
+                   OR (i.is_unique_constraint=1 AND kc.is_system_named=1 AND LEFT(i.name,4) COLLATE Latin1_General_100_BIN2=N'UQ__'))
                     AND generated.suffix_position>1 AND LEN(i.name)>generated.suffix_position+5
                     AND RIGHT(i.name,CASE WHEN generated.suffix_position>1 THEN generated.suffix_position-1 ELSE 0 END)
                         COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^0-9A-Fa-f]%'
                 THEN LEFT(i.name,LEN(i.name)-generated.suffix_position-1)
                 ELSE i.name END AS name) normalized
             WHERE i.object_id=t.object_id
-            ORDER BY normalized.name COLLATE Latin1_General_100_BIN2 FOR JSON PATH, INCLUDE_NULL_VALUES)) AS indexes
+            -- Multiple generated UNIQUE constraints on one table can share the normalized name.
+            ORDER BY normalized.name COLLATE Latin1_General_100_BIN2, index_columns.definition COLLATE Latin1_General_100_BIN2,
+                i.type, i.is_unique, i.is_primary_key, i.is_unique_constraint, i.fill_factor, i.is_padded, i.ignore_dup_key,
+                i.allow_row_locks, i.allow_page_locks, i.has_filter, i.filter_definition COLLATE Latin1_General_100_BIN2,
+                i.is_disabled, p.data_compression_desc COLLATE Latin1_General_100_BIN2
+            FOR JSON PATH, INCLUDE_NULL_VALUES)) AS indexes
     FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES
 ) AS definition) j;
 
