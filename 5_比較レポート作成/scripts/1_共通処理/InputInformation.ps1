@@ -179,3 +179,11 @@ function Get-ComparisonAliasRows([object[]]$Sources) {
         }
     }
 }
+
+function Get-GlueJobAliasRows([object[]]$Sources) {
+    foreach($source in $Sources){
+        foreach($record in ($source.Snapshot.Records | Where-Object {$_.Kind -ceq 'G' -and $_.PSObject.Properties['PhysicalName']} | Sort-Object Name)){
+            ,@($record.Name,$source.Name,$record.PhysicalName)
+        }
+    }
+}

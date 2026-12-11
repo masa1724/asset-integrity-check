@@ -19,7 +19,7 @@ foreach($name in @('IT1','IT2','IT3','CICD')){
     $config=$base.Clone()
     $config.Name=$name
     if($name -ceq 'CICD'){$config.Platform='Windows'}
-    else{$config.Glue=@{JobNamesCommand="printf '%s\n' daily-job equal-job only-$name"}}
+    else{$config.Glue=@{JobNamesCommand="printf '%s\n' $name-daily-job,daily-job $name-equal-job,equal-job only-$name"}}
     Save-Config $config
 }
 foreach($name in @('CICD','LOCAL')){
@@ -34,12 +34,12 @@ Write-Utf8 (Join-Path $bin 'aws') @'
 set -eu
 [[ $1 == glue && $2 == get-job && $3 == --job-name=* && $4 == --output && $5 == json ]]
 job=${3#--job-name=}
-if [[ $job == both-failed-job || ($job == failed-job && $TEST_GLUE_ENV == IT2) ]]; then exit 42; fi
+if [[ $job == both-failed-job || $job == IT2-failed-job ]]; then exit 42; fi
 if [[ $job == empty-job ]]; then exit 0; fi
 if [[ $job == malformed-job ]]; then printf '%s\n' 'not JSON'; exit 0; fi
 if [[ $TEST_GLUE_ENV == IT1 ]]; then
     printf '{"Job":{"Name":"%s","CreatedOn":"2026-01-01T00:00:00Z","LastModifiedOn":1767225600,"NumberOfWorkers":2,"DefaultArguments":{"--key":"x","--Key":"y"}}}\n' "$job"
-elif [[ $job == equal-job || $job == zz-later-job ]]; then
+elif [[ $job == "$TEST_GLUE_ENV-equal-job" || $job == zz-later-job ]]; then
     printf '{"Job":{"DefaultArguments":{"--Key":"y","--key":"x"},"LastModifiedOn":"2026-02-02T00:00:00Z","NumberOfWorkers":2,"Name":"%s"}}\n' "$job"
 else
     printf '{"Job":{"Name":"%s","NumberOfWorkers":5}}\n' "$job"
@@ -84,6 +84,13 @@ $it1=Invoke-GlueFixture IT1 'it1'
 $it2=Invoke-GlueFixture IT2 'it2'
 $capture=Read-SnapshotDocument (Read-ArchiveSnapshot $it2)
 if('glue' -cnotin $capture.Metadata.Scopes -or @(($capture.RecordLines) -cmatch '^G\|').Count -ne 3){throw 'Glue scope or report records were not collected.'}
+$snapshot=Read-SnapshotRecords $capture.RecordLines -Metadata $capture.Metadata
+$aliased=$snapshot.Records | Where-Object Name -CEQ 'equal-job'
+if($aliased.PhysicalName -cne 'IT2-equal-job' -or
+   -not [Text.Encoding]::UTF8.GetString($aliased.Body).Contains('"Name":"IT2-equal-job"') -or
+   -not $aliased.GlueDefinition.Json.Contains('"Name":"equal-job"')){
+    throw 'The capture did not preserve the actual name and normalize Job.Name for comparison.'
+}
 $legacyFile=Join-Path $output 'old-it3.zip'
 Write-SnapshotZip $legacyFile (New-SnapshotHeader ([ordered]@{
     Environment='IT3';PlanId=(Get-CollectionContext IT3 $configs).PlanId;Scopes=@('ddl','data');CollectedUTC=[DateTime]::UtcNow.ToString('o')
@@ -108,6 +115,15 @@ if(-not $html.SelectSingleNode('//nav//a[@class="index-file-link" and .="daily-j
    $html.SelectSingleNode('//article[contains(.,"LastModifiedOn")]')){
     throw 'The report used a filename or included timestamps in the JSON comparison.'
 }
+foreach($envName in @('IT1','IT2')){
+    $actual=$envName+'-equal-job'
+    if(-not $html.SelectSingleNode("//section[@id='inputs-view']//tr[td[1]='equal-job' and td[2]='$envName' and td[3]='$actual']")){
+        throw "The report omitted the actual name of a matched Glue job in $envName."
+    }
+    if(-not @($rows | Where-Object B -CEQ "only-$envName").Count){
+        throw "The original one-column format was not compared for $envName."
+    }
+}
 
 $it2Config=Read-EnvironmentConfig $configs 'IT2'
 $it2Config.Glue.JobNamesCommand='true';Save-Config $it2Config
@@ -118,16 +134,21 @@ if('glue' -cnotin $empty.Metadata.Scopes -or ($empty.RecordLines -cmatch '^G\|')
 }
 $it2Config.Glue.JobNamesCommand='false | cat';Save-Config $it2Config
 Invoke-GlueFixture IT2 'list-failure' 'Collect_Glue.JobNamesCommand'
+$it2Config.Glue.JobNamesCommand="printf '%s\n' first,same-name second,same-name";Save-Config $it2Config
+Invoke-GlueFixture IT2 'duplicate-alias' 'Glueの比較用名称が重複しています: same-name'
+$it2Config.Glue.JobNamesCommand="printf '%s\n' 'missing-alias,'";Save-Config $it2Config
+Invoke-GlueFixture IT2 'invalid-alias' '実ジョブ名,比較用名称を出力してください'
 $it1Config=Read-EnvironmentConfig $configs 'IT1'
-$it1Config.Glue.JobNamesCommand="printf '%s\n' failed-job both-failed-job zz-later-job";Save-Config $it1Config
-$it2Config.Glue.JobNamesCommand="printf '%s\n' failed-job both-failed-job empty-job malformed-job zz-later-job";Save-Config $it2Config
+$it1Config.Glue.JobNamesCommand="printf '%s\n' IT1-failed-job,failed-job both-failed-job zz-later-job";Save-Config $it1Config
+$it2Config.Glue.JobNamesCommand="printf '%s\n' IT2-failed-job,failed-job both-failed-job empty-job malformed-job zz-later-job";Save-Config $it2Config
 $withFailures1=Invoke-GlueFixture IT1 'failures-it1'
 $withFailures2=Invoke-GlueFixture IT2 'failures-it2'
 $failedSnapshot=Read-SnapshotRecords (Read-SnapshotDocument (Read-ArchiveSnapshot $withFailures2)).RecordLines
 $jobs=@($failedSnapshot.Records | Where-Object Kind -CEQ 'G')
 if($jobs.Count -ne 5 -or @($jobs | Where-Object {$_.GlueDefinition.Error}).Count -ne 4 -or
    ($jobs | Where-Object Name -CEQ 'zz-later-job').GlueDefinition.Error -or
-   (Get-Content -LiteralPath (Join-Path $output 'failures-it2/mock-linux.log') -Raw) -notmatch '取得できませんでした: failed-job'){
+   ($jobs | Where-Object Name -CEQ 'failed-job').PhysicalName -cne 'IT2-failed-job' -or
+   (Get-Content -LiteralPath (Join-Path $output 'failures-it2/mock-linux.log') -Raw) -notmatch '取得できませんでした: IT2-failed-job'){
     throw 'A failed Glue definition was not recorded or prevented collection of a later job.'
 }
 
@@ -159,4 +180,4 @@ foreach($case in @(
     }
 }
 Write-Host 'PASS: Glue definition failures and invalid output keep collection running and publish mismatches'
-Write-Host "PASS: Glue Linux collection, errors, old result compatibility and job definition comparison. Report: $report"
+Write-Host "PASS: Glue Linux collection, comparison names, old result compatibility and job definition comparison. Report: $report"

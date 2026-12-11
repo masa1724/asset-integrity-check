@@ -277,6 +277,9 @@ function Write-HtmlReport($Details,[object[]]$Rows,[object[]]$Environments,$Inpu
         if($Inputs.Contains('AliasRows') -and $Inputs.AliasRows.Count){
             Write-HtmlInputTable $writer '照合名に読み替えたファイル' @('区分','比較ID','環境','実際の相対パス','照合に使う相対パス') $Inputs.AliasRows
         }
+        if($Inputs.Contains('GlueJobAliasRows') -and $Inputs.GlueJobAliasRows.Count){
+            Write-HtmlInputTable $writer 'Glueジョブの比較用名称' @('比較用名称','環境','実ジョブ名') $Inputs.GlueJobAliasRows
+        }
         $writer.Write($sections[8])
         $attachmentNumber=0;$attachmentProgress=@{}
         foreach($attachment in $Details.Cache.Values){

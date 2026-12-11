@@ -337,6 +337,7 @@ try {
         ,@($(if($mapping.Kind -eq 'F'){'FILE'}else{'S3'}),$mapping.Id,$mapping.Environment,$mapping.From,$mapping.To)
     })
     $reportInputs.AliasRows=@(Get-ComparisonAliasRows $detailSources)
+    $reportInputs.GlueJobAliasRows=@(Get-GlueJobAliasRows $detailSources)
     $reportEnvironments=$profiles
     if($refMeta -or $expectedMarkers.Count){$reportEnvironments=@([pscustomobject]@{Name='LOCAL'})+$profiles}
     $assetTimestamps=Get-AssetTimestamps $rows $snapshots $inputs $reportEnvironments $assets

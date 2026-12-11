@@ -240,7 +240,7 @@ flowchart LR
 | `Collect_SecondSshUser` | 二段階SSHのLinux環境 | 可 | `''` | 2段目のSSHユーザー名。パスワードを設定する場合は必須。 | `'app_user'`、`''` |
 | `Collect_SecondSshPassword` | 二段階SSHのLinux環境 | 可 | `''`（実行時入力） | 2段目のSSHパスワード。 | `'REPLACE_WITH_SECOND_SSH_PASSWORD'` |
 | `Collect_SqlcmdPath` | Linux環境 | 可 | `''`（自動検出） | 収集先Linuxで実行する `sqlcmd` の絶対パス。 | `'/opt/mssql-tools18/bin/sqlcmd'` |
-| `Collect_Glue` | Linux環境 | 可 | 未設定（点検対象外） | `JobNamesCommand` の標準出力からジョブ名を取得し、Glueのジョブ定義を収集。 | `IT1.example.psd1` の設定例を参照 |
+| `Collect_Glue` | Linux環境 | 可 | 未設定（点検対象外） | `JobNamesCommand` の標準出力から実ジョブ名と任意の比較用名称を取得し、Glueのジョブ定義を収集。 | `IT1.example.psd1` の設定例を参照 |
 | `Collect_WinRm` | Windows環境 | 可 | 起動元でDBを収集 | WinRMによるDB収集。`Jump` は踏み台、`Target` は必要な場合に指定する2段目の収集先。 | [Windowsへの接続と認証](#windows-winrm) |
 
 | Collect_FileRoots・Collect_S3Rootsの各IDの値 | 省略可否 | デフォルト値 | 内容 | 設定値・例 |
@@ -531,9 +531,19 @@ DB認証は `Common_DBUser / Common_DBPassword`、S3認証は収集先LinuxのAW
 
 #### ■ AWS Glueの収集と比較
 
-収集先Linuxで、`Collect_Glue.JobNamesCommand` をBashで実行します。標準出力には1行につき1件のジョブ名を出します。例の `aws glue list-jobs` を使う場合は、収集先LinuxのAWS CLI認証にジョブ名の一覧と個別定義の取得権限が必要です。ジョブ名を取得するコマンドが失敗した場合は収集エラーになります。個別定義は `aws glue get-job` で取得し、取得できないジョブは警告とともに収集結果へ記録して、残りのジョブの収集を続けます。対象が0件の場合は警告を表示して、Glueを収集済みとして記録します。Linux以外で `Collect_Glue` を指定すると設定エラーになります。
+収集先Linuxで、`Collect_Glue.JobNamesCommand` をBashで実行します。標準出力には1行につき1件の `実ジョブ名` または `実ジョブ名,比較用名称` を出します。比較用名称を省略すると実ジョブ名で照合します。カンマは列の区切りに使います。同じ環境で複数の実ジョブに同じ比較用名称を付けるとエラーになります。
 
-比較レポートでは `Glue` 区分にジョブ名を表示し、定義の変更・ジョブの追加・欠落を確認できます。取得に失敗した定義は環境欄に「取得失敗」と表示し、そのジョブを「不一致」と判定します。差分詳細のJSONはキー順をそろえ、作成日時・更新日時は差分結果の資材日時欄に表示します。Glue設定済みの環境で旧収集結果を使った場合は、Glueを「未収集」と表示します。
+```powershell
+# IT1.psd1
+Collect_Glue = @{ JobNamesCommand = "printf '%s\n' 'it1-sales-daily,sales-daily'" }
+
+# IT2.psd1
+Collect_Glue = @{ JobNamesCommand = "printf '%s\n' 'it2-sales-daily,sales-daily'" }
+```
+
+例で名前を列挙する部分は、`aws glue list-jobs` などを使った一覧取得コマンドに置き換えられます。一覧と個別定義の取得には、収集先LinuxのAWS CLI認証に対応する権限が必要です。ジョブ名を取得するコマンドが失敗した場合は収集エラーになります。個別定義は実ジョブ名を使って `aws glue get-job` で取得します。取得できないジョブは警告とともに収集結果へ記録し、残りのジョブの収集を続けます。対象が0件の場合は警告を表示して、Glueを収集済みとして記録します。Linux以外で `Collect_Glue` を指定すると設定エラーになります。
+
+比較レポートでは `Glue` 区分に比較用名称を表示し、「比較に使ったデータ」で環境ごとの実ジョブ名を確認できます。定義内の `Job.Name` も比較用名称にそろえて照合します。取得に失敗した定義は環境欄に「取得失敗」と表示し、そのジョブを「不一致」と判定します。差分詳細のJSONはキー順をそろえ、作成日時・更新日時は資材日時欄に表示します。Glueを未収集の旧収集結果では、Glueを「未収集」と表示します。比較用名称を変更した環境は再収集してください。
 
 #### ■ Linuxへの転送・収集・結果受信
 

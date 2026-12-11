@@ -57,6 +57,8 @@
     # Collect_Glue = @{
     #     JobNamesCommand = "aws glue list-jobs --query 'JobNames[]' --output text | tr '\t' '\n'"
     # }
+    # 環境間で名前が異なる場合は JobNamesCommand から 実ジョブ名,比較用名称 を1行につき1件出力します。
+    # コマンド例は "printf '%s\n' 'it1-sales-daily,sales-daily'" です。
     # 二段階SSHでは、上のCollect_SshHostを中継先（例：gateway.example.internal）へ変更します。
     # 二段階SSHを行う場合だけ、2段目の接続先とユーザー名を指定します。
     # Collect_SecondSshHost = 'it1.example.internal'

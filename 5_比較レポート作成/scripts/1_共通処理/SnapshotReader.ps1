@@ -159,8 +159,17 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
     $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $chunks=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $modifiedTimes=New-Object 'Collections.Generic.Dictionary[string,long]' ([StringComparer]::Ordinal)
+    $glueNames=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
     $unicode=New-Object Text.UnicodeEncoding $false,$false,$true
     foreach ($line in $Lines) {
+        if($line.StartsWith('N|',[StringComparison]::Ordinal)){
+            if($line -cnotmatch '\AN\|G\|((?:[0-9A-F]{4})+)\|((?:[0-9A-F]{4})+)\z'){throw 'Glueの実ジョブ名のレコード形式が無効です。'}
+            $key=$Matches[1]
+            $job=$unicode.GetString((Convert-HexBytes $Matches[2]))
+            if([string]::IsNullOrWhiteSpace($job) -or $job -match '[\x00-\x1f\x7f,]' -or $glueNames.ContainsKey($key)){throw 'Glueの実ジョブ名が無効か重複しています。'}
+            $glueNames.Add($key,$job)
+            continue
+        }
         if ($line.StartsWith('U|',[StringComparison]::Ordinal)) {
             if ($line -cnotmatch '\AU\|([FSZ]\|(?:[0-9A-F]{4})+)\|(-?[0-9]{1,12})\z') { throw '資材日時のレコード形式が無効です。' }
             $modifiedTimes.Add($Matches[1],[long]$Matches[2])
@@ -226,12 +235,21 @@ function Read-SnapshotRecords([string[]]$Lines,$AdditionalBodySources,$AssetPoli
         $renamedBody=$AdditionalBodySources -and $AdditionalBodySources.Contains($r.Kind+'|'+$r.Name)
         if (-not $required -and -not $archive -and -not $renamedBody -and $null -ne $body) { throw "ハッシュのみ収集する資材に本文が含まれています: $($r.Name)" }
         $r.Body=$body
-        if($r.Kind -ceq 'G'){$r | Add-Member -NotePropertyName GlueDefinition -NotePropertyValue (Read-GlueJobDefinition $body $r.Name)}
+        if($r.Kind -ceq 'G'){
+            $job=$r.Name
+            if($glueNames.ContainsKey($r.Key)){
+                $job=$glueNames[$r.Key]
+                [void]$glueNames.Remove($r.Key)
+                $r | Add-Member -NotePropertyName PhysicalName -NotePropertyValue $job
+            }
+            $r | Add-Member -NotePropertyName GlueDefinition -NotePropertyValue (Read-GlueJobDefinition $body $job $r.Name)
+        }
         if ($r.Kind -in @('D','M','L','I')) { [void]($unicode.GetString($body) | ConvertFrom-Json -ErrorAction Stop) }
         if ($r.Kind -eq 'Z' -and (-not $r.Name.EndsWith('/') -or $r.Hash -cne $emptyHash)) { throw '0バイトのS3マーカーの形式が無効です。' }
         if ($r.Kind -eq 'R' -and ($r.Name -cnotmatch '\A[a-z][a-z0-9_]*/[\s\S]+/\z' -or $r.Hash -cne $emptyHash)) { throw 'FILEのフォルダレコードが無効です。' }
     }
     if ($matchedTimes -ne $modifiedTimes.Count) { throw '資材日時に対応するファイルまたはオブジェクトがありません。' }
+    if($glueNames.Count){throw 'Glueの実ジョブ名に対応するジョブのレコードがありません。'}
     $tables=@($records | Where-Object { $_.Kind -in @('M','T','L') } | Select-Object -ExpandProperty Key -Unique)
     foreach ($key in $tables) {
         $counts=@($records | Where-Object { $_.Key -ceq $key -and $_.Kind -eq 'T' })
@@ -272,9 +290,13 @@ function Get-SnapshotAssets($Snapshot) {
     $assets=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($r in $Snapshot.Records) {
         if ($r.Kind -in @('M','T','L','I')) { continue }
+        $physical=if($r.PSObject.Properties['PhysicalName']){$r.PhysicalName}else{$r.Name}
         if($r.Kind -ceq 'G'){
             $hash=if(-not $r.GlueDefinition.Error){$r.GlueDefinition.Hash}else{''}
-            $assets.Add(('G|'+$r.Key),[pscustomobject]@{Category='Glue';Name=$r.Name;Hash=$hash;Scope='glue';GlueDefinition=$r.GlueDefinition;CollectionError=$r.GlueDefinition.Error})
+            $assets.Add(('G|'+$r.Key),[pscustomobject]@{
+                Category='Glue';Name=$r.Name;Hash=$hash;Scope='glue';PhysicalName=$physical
+                GlueDefinition=$r.GlueDefinition;CollectionError=$r.GlueDefinition.Error
+            })
             continue
         }
         if($r.Kind -eq 'A'){
@@ -284,7 +306,6 @@ function Get-SnapshotAssets($Snapshot) {
         $category=switch ($r.Kind) { 'D' {'DB(DDL)'} 'F' {'FILE'} 'R' {'FILE'} default {'S3'} }
         $name=$r.Name
         if ($r.Kind -eq 'Z') { $name+='（0byteマーカー）' }
-        $physical=if($r.PSObject.Properties['PhysicalName']){$r.PhysicalName}else{$r.Name}
         $asset=[pscustomobject]@{Category=$category;Name=$name;SourceName=$r.Name;PhysicalName=$physical;Hash=$r.Hash;Scope=$(switch($r.Kind){'D'{'ddl'}'F'{'files'}'R'{'files'}default{'s3'}})}
         if($r.PSObject.Properties['CollectionError']){$asset | Add-Member -NotePropertyName CollectionError -NotePropertyValue $r.CollectionError}
         $assets.Add(($r.Kind+'|'+$r.Key),$asset)

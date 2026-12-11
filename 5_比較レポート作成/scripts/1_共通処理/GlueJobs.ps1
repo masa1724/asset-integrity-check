@@ -41,7 +41,7 @@ function Get-GlueJobDate([Xml.XmlElement]$Node) {
     if($time -ne [DateTimeOffset]::MinValue){return $time.UtcDateTime.AddHours(9).ToString('yyyy-MM-dd HH:mm:ss',$culture)}
 }
 
-function Read-GlueJobDefinition([byte[]]$Bytes,[string]$JobName) {
+function Read-GlueJobDefinition([byte[]]$Bytes,[string]$JobName,[string]$ComparisonName) {
     try {
         $quota=[Xml.XmlDictionaryReaderQuotas]::new()
         $quota.MaxDepth=256
@@ -58,6 +58,7 @@ function Read-GlueJobDefinition([byte[]]$Bytes,[string]$JobName) {
         $job=$jobs[0]
         $names=$job.SelectNodes('./Name[@type="string"]')
         if($names.Count -ne 1 -or $names[0].psbase.InnerText -cne $JobName){throw 'ジョブ名が一覧と一致しません。'}
+        $names[0].psbase.InnerText=$ComparisonName
         $created=Get-GlueJobDate $job.SelectSingleNode('./CreatedOn')
         $modified=Get-GlueJobDate $job.SelectSingleNode('./LastModifiedOn')
         foreach($field in $job.SelectNodes('./CreatedOn | ./LastModifiedOn')){[void]$job.RemoveChild($field)}
